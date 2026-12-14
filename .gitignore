@@ -1,0 +1,10 @@
+node_modules/
+dist/
+out/
+release/
+/contracts/
+.DS_Store
+._*
+*.log
+.env
+.env.*
