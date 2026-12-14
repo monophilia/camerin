@@ -1,6 +1,7 @@
 node_modules/
 dist/
 out/
+test-results/
 release/
 /contracts/
 .DS_Store
