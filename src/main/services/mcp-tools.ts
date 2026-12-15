@@ -1,4 +1,4 @@
-import { ORCA_LINK } from "../../contract/types";
+import { ORCA_CLI, ORCA_LINK } from "../../contract/types";
 import type {
   AppStatus,
   McpToolFailure,
@@ -30,9 +30,8 @@ type Accepts<Out extends OrcaCommandOutput> = (output: OrcaCommandOutput) => out
 const hasId = (output: OrcaCommandOutput): output is McpToolOutputs["notify"] => "id" in output;
 const hasCount = (output: OrcaCommandOutput): output is McpToolOutputs["sync_items"] => "count" in output;
 const hasNumber = (output: OrcaCommandOutput): output is McpToolOutputs["upsert_item"] => "number" in output;
-const hasRequestId = (output: OrcaCommandOutput): output is McpToolOutputs["reply_request"] => "requestId" in output;
 
-const MISMATCH: Result<never, StoreFailure> = { ok: false, code: "store-invalid-input" };
+const INVALID_INPUT: Result<never, StoreFailure> = { ok: false, code: "store-invalid-input" };
 
 const mapOk = <T, U, C extends string>(result: Result<T, C>, convert: (value: T) => U): Result<U, C> =>
   result.ok ? { ok: true, value: convert(result.value) } : result;
@@ -51,7 +50,7 @@ export const createMcpToolHandlers = (deps: McpToolDeps): McpToolHandlers => {
   ): Promise<Result<Out, StoreFailure>> => {
     const applied = await store.command(command);
     if (!applied.ok) return applied;
-    return accepts(applied.value) ? { ok: true, value: applied.value } : MISMATCH;
+    return accepts(applied.value) ? { ok: true, value: applied.value } : INVALID_INPUT;
   };
 
   return {
@@ -81,10 +80,12 @@ export const createMcpToolHandlers = (deps: McpToolDeps): McpToolHandlers => {
         if (input.speak) speech.announce({ kind: "notice", noticeId: output.id });
       }),
     ask_question: async (input) =>
-      tap(await apply({ tool: "ask_question", input }, hasId), () => {
-        deps.onAttention("needs-you", input.text);
-        speech.announce({ kind: "question-asked", questionId: input.id });
-      }),
+      input.id.startsWith(ORCA_CLI.questionIdPrefix)
+        ? INVALID_INPUT
+        : tap(await apply({ tool: "ask_question", input }, hasId), () => {
+            deps.onAttention("needs-you", input.text);
+            speech.announce({ kind: "question-asked", questionId: input.id });
+          }),
     cancel_question: (input) => apply({ tool: "cancel_question", input }, hasId),
     sync_chats: (input) => apply({ tool: "sync_chats", input }, hasCount),
     post_chat_message: async (input) =>
@@ -93,9 +94,5 @@ export const createMcpToolHandlers = (deps: McpToolDeps): McpToolHandlers => {
       }),
     pull_outbox: async (input) => mapOk(await store.pull(input.limit), (entries) => ({ entries })),
     ack_outbox: async (input) => mapOk(await store.ack(input.ids), (acked) => ({ acked })),
-    reply_request: async (input) =>
-      tap(await apply({ tool: "reply_request", input }, hasRequestId), () => {
-        speech.announce({ kind: "request-replied", requestId: input.requestId });
-      }),
   };
 };

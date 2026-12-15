@@ -7,11 +7,12 @@ import type {
   Result,
   StoreData,
   StoreFailure,
+  StoreInternalOp,
   StoreMutation,
 } from "../../contract/types";
 import { applyOrcaCommand } from "./orca-sync";
 import { ackOutbox, pullOutbox } from "./outbox";
-import { applyMutation } from "./store-reducer";
+import { applyInternalOp, applyMutation } from "./store-reducer";
 
 export interface StorePorts {
   read(): Promise<Result<StoreData | null, "store-io">>;
@@ -25,6 +26,7 @@ export interface StoreService {
   load(): Promise<void>;
   snapshot(): StoreData;
   mutate(mutation: StoreMutation): Promise<Result<StoreData, StoreFailure>>;
+  internal(op: StoreInternalOp): Promise<Result<StoreData, StoreFailure>>;
   command(command: OrcaCommand): Promise<Result<OrcaCommandOutput, StoreFailure>>;
   pull(limit: number): Promise<Result<readonly OutboxEntry[], StoreFailure>>;
   ack(ids: readonly string[]): Promise<Result<number, StoreFailure>>;
@@ -36,6 +38,9 @@ type Listener = (store: StoreData) => void;
 type Step<T> = (store: StoreData) => Result<{ readonly store: StoreData; readonly value: T }, StoreFailure>;
 
 const settled = (): void => undefined;
+
+const stored = (applied: Result<StoreData, StoreFailure>): ReturnType<Step<StoreData>> =>
+  applied.ok ? { ok: true, value: { store: applied.value, value: applied.value } } : applied;
 
 const outboxChanged = (before: StoreData, after: StoreData): boolean =>
   after.orca.outbox.some((entry, index) => entry.state !== before.orca.outbox[index]?.state);
@@ -95,11 +100,8 @@ export const createStoreService = (ports: StorePorts): StoreService => {
         adopt(await ports.read());
       }),
     snapshot: () => storeRef.current,
-    mutate: (mutation) =>
-      transact((store) => {
-        const applied = applyMutation(store, mutation, now(), newId);
-        return applied.ok ? { ok: true, value: { store: applied.value, value: applied.value } } : applied;
-      }),
+    mutate: (mutation) => transact((store) => stored(applyMutation(store, mutation, now(), newId))),
+    internal: (op) => transact((store) => stored(applyInternalOp(store, op, now(), newId))),
     command: (command) =>
       transact((store) => {
         const applied = applyOrcaCommand(store, command, now(), newId);

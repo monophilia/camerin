@@ -8,6 +8,7 @@ import type {
   OrcaNotice,
   ScheduleItem,
   StoreData,
+  TodoItem,
   WeatherView,
 } from "../../../src/contract/types";
 import { resolveLine } from "../../../src/main/services/speech-lines";
@@ -31,6 +32,15 @@ const orcaItem = (number: number, status: ItemStatus): OrcaItem => ({
   status,
   chatId: null,
   updatedAt: AT,
+});
+
+const todoItem = (id: string, done: boolean): TodoItem => ({
+  id,
+  title: "牛乳を買う",
+  memo: "",
+  done,
+  createdAt: AT,
+  sentAt: null,
 });
 
 const newsItem = (reactionText: string | null): NewsItem => ({
@@ -89,6 +99,7 @@ const withErrorNotice = contextWith({
   store: { ...baseStore, orca: { ...baseStore.orca, notices: [errorNotice] } },
 });
 const withReaction = contextWith({ store: { ...baseStore, news: [newsItem("すごいですね")] } });
+const withTodos = contextWith({ store: { ...baseStore, todos: [todoItem("t1", false), todoItem("t2", true), todoItem("t3", false)] } });
 
 describe("speech-lines", () => {
   it("ts-speech-greeting: 挨拶は時刻の定型セリフで、origin は fixed", () => {
@@ -115,7 +126,7 @@ describe("speech-lines", () => {
   });
 
   it("tm-lines-panels: 定型セリフを持つパネルは、開くとそのパネルの定型セリフになり、schedule は件数を差し込んだセリフになる", () => {
-    const fixedPanels = PANEL_IDS.filter((panel) => panel !== "schedule");
+    const fixedPanels = PANEL_IDS.filter((panel) => panel !== "schedule" && panel !== "todo");
     const ctx = at(8);
 
     expect(fixedPanels.map((panel) => resolveLine({ kind: "panel-open", panel }, ctx).fixedLineId)).toEqual(
@@ -124,6 +135,21 @@ describe("speech-lines", () => {
     expect(resolveLine({ kind: "panel-open", panel: "schedule" }, ctx).text).toBe(
       "今日の予定は2件あります。チェックで完了にできます。",
     );
+  });
+
+  it("tm-lines-open-panels: panel-open の chat は open-chat、todo は open-todo で、open-todo は完了していない Todo の件数を差し込む。未接続でも open-todo を返す", () => {
+    const chat = resolveLine({ kind: "panel-open", panel: "chat" }, at(8));
+    const todo = resolveLine({ kind: "panel-open", panel: "todo" }, withTodos);
+    const todoDisconnected = resolveLine({ kind: "panel-open", panel: "todo" }, contextWith({ store: withTodos.store, link: "disconnected" }));
+
+    expect([chat.fixedLineId, todo.text]).toEqual(["open-chat", "やることは残り2件です。"]);
+    expect([todoDisconnected.text, todo.origin, ORCA_LINES.includes("open-todo")]).toEqual([todo.text, "template", false]);
+  });
+
+  it("tm-lines-open-panels: PANEL_IDS のすべてのパネルに、開いた時のセリフがある", () => {
+    const lines = PANEL_IDS.map((panel) => resolveLine({ kind: "panel-open", panel }, withTodos).text);
+
+    expect(lines.filter((text) => text === undefined || text === "")).toEqual([]);
   });
 
   it("ts-speech-notice: 通知は種類のテンプレートに題を差し込む", () => {

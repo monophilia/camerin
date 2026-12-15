@@ -31,6 +31,8 @@ const templateLine = (id: TemplateLineId, params: Readonly<Record<string, string
 
 export const countOpenSchedule = (store: StoreData): number => store.schedule.filter((item) => !item.done).length;
 
+const countOpenTodos = (store: StoreData): number => store.todos.filter((todo) => !todo.done).length;
+
 const countNeedsYou = (store: StoreData): number =>
   store.orca.items.filter((item) => item.status === "needs-you").length;
 
@@ -61,9 +63,11 @@ const panelOpenLine = (panel: PanelId, store: StoreData): ResolvedLine => {
   switch (panel) {
     case "schedule":
       return templateLine("open-schedule", { count: String(countOpenSchedule(store)) });
+    case "todo":
+      return templateLine("open-todo", { count: String(countOpenTodos(store)) });
     case "tasks":
     case "news":
-    case "requests":
+    case "chat":
     case "notices":
     case "settings": {
       const id: FixedLineId = `open-${panel}`;
@@ -82,15 +86,6 @@ const newsReactionLine = (newsId: string, store: StoreData): ResolvedLine => {
     origin: "injected",
     fixedLineId: null,
   };
-};
-
-const requestLine = (
-  id: "request-created" | "request-replied",
-  requestId: string,
-  store: StoreData,
-): ResolvedLine => {
-  const request = store.requests.find((item) => item.id === requestId);
-  return request === undefined ? fixedLine(MISSING_TARGET_LINE_ID) : templateLine(id, { title: request.title });
 };
 
 const noticeLine = (noticeId: string, store: StoreData): ResolvedLine => {
@@ -112,9 +107,6 @@ export const resolveLine = (trigger: SpeechTrigger, context: LineContext): Resol
       return weatherLine(context.weather);
     case "news-reaction":
       return newsReactionLine(trigger.newsId, context.store);
-    case "request-created":
-    case "request-replied":
-      return requestLine(trigger.kind, trigger.requestId, context.store);
     case "notice":
       return noticeLine(trigger.noticeId, context.store);
     case "question-asked":

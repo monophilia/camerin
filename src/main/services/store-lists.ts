@@ -1,5 +1,5 @@
 import { LIST_OVERFLOW, STORE_LIMITS } from "../../contract/types";
-import type { ChatMessage, NewsItem, OrcaData, Result, ScheduleItem, StoreData } from "../../contract/types";
+import type { ChatMessage, NewsItem, OrcaData, Result, ScheduleItem, StoreData, TodoItem } from "../../contract/types";
 
 type Overflow = (typeof LIST_OVERFLOW)[keyof typeof LIST_OVERFLOW];
 
@@ -12,6 +12,11 @@ export type Bound<T> = {
 
 export const SCHEDULE_BOUND: Bound<ScheduleItem> = { limit: STORE_LIMITS.schedule, policy: LIST_OVERFLOW.schedule };
 export const NEWS_BOUND: Bound<NewsItem> = { limit: STORE_LIMITS.news, policy: LIST_OVERFLOW.news };
+export const TODO_BOUND: Bound<TodoItem> = {
+  limit: STORE_LIMITS.todos,
+  policy: LIST_OVERFLOW.todos,
+  droppable: (todo) => todo.done,
+};
 export const messageBound = (chatId: string): Bound<ChatMessage> => ({
   limit: STORE_LIMITS.messagesPerChat,
   policy: LIST_OVERFLOW.messagesPerChat,

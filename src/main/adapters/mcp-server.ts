@@ -120,7 +120,6 @@ const INPUT_SHAPES = {
   post_chat_message: { chatId: field("chatId"), text: field("text") },
   pull_outbox: { limit: z.int().min(1).max(MCP.pullOutboxMax) },
   ack_outbox: { ids: z.array(field("ids")).max(STORE_LIMITS.outbox) },
-  reply_request: { requestId: field("requestId"), text: field("text"), done: z.boolean() },
 };
 
 const rejectAtLimit = (limit: number): string =>
@@ -148,9 +147,8 @@ const TOOL_DESCRIPTIONS: Readonly<Record<McpToolName, string>> = {
   cancel_question: "id の質問を取り下げ、回答済みか未回答かにかかわらず保存データから取り除く。無い質問は store-not-found で失敗する。戻りは id。",
   sync_chats: `チャットの全件を、渡した chats で置き換え、戻りに件数 count を返す（chats は ${STORE_LIMITS.chats} 件まで）。新しい chats に無い chatId のメッセージは取り除かれ、isHome が true のチャットが 2 件以上なら store-invalid-input で失敗する。`,
   post_chat_message: `在るチャット chatId に、bot のメッセージとして text を足し、戻りにそのメッセージの id を返す。無いチャットは store-not-found で失敗する。メッセージは chatId ごとに ${STORE_LIMITS.messagesPerChat} 件までで、超える分は古いものから捨てる。足した後にチャットの返信のセリフを話させる（${SPEAK_WHEN_MANUAL}）。`,
-  pull_outbox: `回収待ちのエントリ（kind は request・answer・message）を古い順に limit 件（1 以上 ${MCP.pullOutboxMax} 以下）まで返し、返した queued のエントリを pulled にする。ack_outbox で acked にするまで、同じエントリが何度でも返る。answer のエントリの askedAt は回答した時の質問の askedAt で、受領は、id が questionId と同じでこの askedAt に一致する質問にだけ当たる。`,
-  ack_outbox: `pull_outbox で受け取ったエントリのうち、ids（${STORE_LIMITS.outbox} 件まで）で渡した id のものを受領して acked にし、戻りの acked は queued か pulled から acked になった件数になる。answer のエントリの受領は、id が questionId と同じで askedAt がエントリの askedAt と同じ質問にだけ当たり（回答済みの質問は取り除かれ、未回答の質問は変わらない）、request のエントリの受領は requestId の依頼に当たる（open は claimed になり、完了した依頼は変わらない）。対象の質問・依頼が無い受領は、エントリを acked にするだけ。`,
-  reply_request: `依頼 requestId に text の返信を足し、戻りに requestId を返す。done が true なら依頼を完了（done）にし、false なら依頼の状態を変えない。無い依頼は store-not-found で失敗し、返信は依頼ごとに ${STORE_LIMITS.repliesPerRequest} 件までで、超える分は古いものから捨てる。足した後に依頼への返信のセリフを話させる（${SPEAK_WHEN_MANUAL}）。`,
+  pull_outbox: `回収待ちのエントリ（kind は answer・message）を古い順に limit 件（1 以上 ${MCP.pullOutboxMax} 以下）まで返し、返した queued のエントリを pulled にする。ack_outbox で acked にするまで、同じエントリが何度でも返る。answer のエントリの askedAt は回答した時の質問の askedAt で、受領は、id が questionId と同じでこの askedAt に一致する質問にだけ当たる。`,
+  ack_outbox: `pull_outbox で受け取ったエントリのうち、ids（${STORE_LIMITS.outbox} 件まで）で渡した id のものを受領して acked にし、戻りの acked は queued か pulled から acked になった件数になる。answer のエントリの受領は、id が questionId と同じで askedAt がエントリの askedAt と同じ質問にだけ当たり（回答済みの質問は取り除かれ、未回答の質問は変わらない）。対象の質問が無い受領は、エントリを acked にするだけ。`,
 };
 
 const registerTools = (server: McpServer, run: ToolRunner): void => {
@@ -187,11 +185,6 @@ const registerTools = (server: McpServer, run: ToolRunner): void => {
   );
   server.registerTool("pull_outbox", { description: TOOL_DESCRIPTIONS.pull_outbox, inputSchema: INPUT_SHAPES.pull_outbox }, run("pull_outbox"));
   server.registerTool("ack_outbox", { description: TOOL_DESCRIPTIONS.ack_outbox, inputSchema: INPUT_SHAPES.ack_outbox }, run("ack_outbox"));
-  server.registerTool(
-    "reply_request",
-    { description: TOOL_DESCRIPTIONS.reply_request, inputSchema: INPUT_SHAPES.reply_request },
-    run("reply_request"),
-  );
 };
 
 const rejectEmpty = (res: ServerResponse, status: number, headers: Readonly<Record<string, string>> = {}): void => {
