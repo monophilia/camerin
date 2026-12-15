@@ -183,11 +183,7 @@ export const createItemStack = (root: HTMLElement, actions: Actions): { render(o
     for (const key of cards.keys()) if (!keys.has(key)) cards.delete(key);
     for (const [key, card] of wanted) cards.set(key, card);
     for (const key of blocks.keys()) if (!used.has(key)) blocks.delete(key);
-    const elements = wanted.map(([, card]) => card.element);
-    for (const [index, element] of elements.entries()) {
-      if (stack.children[index] !== element) stack.insertBefore(element, stack.children[index] ?? null);
-    }
-    while (stack.children.length > elements.length) stack.lastElementChild?.remove();
+    syncChildren(stack, wanted.map(([, card]) => card.element));
   };
 
   return {

@@ -119,3 +119,43 @@ describe("item スタックの再描画で、入力中の質問が保たれる",
     expect(freeText(root, "q1")?.value).toBe("");
   });
 });
+
+describe("item スタックの並びの更新で、残るカードの要素は動かない", () => {
+  it("前のカードが消えても、後ろのカードの入力欄のフォーカスが保たれる", () => {
+    const { root, render } = mount();
+    const questions = [question({ id: "q2", itemNumber: 2 })];
+    render({ items: [item(1, "前", "needs-you"), item(2, "後", "needs-you")], questions });
+    const input = freeText(root, "q2");
+    input?.focus();
+    render({ items: [item(2, "後", "needs-you")], questions });
+    expect([document.activeElement === input, freeText(root, "q2") === input]).toEqual([true, true]);
+  });
+
+  it("前に新しいカードが足されても、後ろのカードの入力欄のフォーカスが保たれる", () => {
+    const { root, render } = mount();
+    const questions = [question({ id: "q2", itemNumber: 2 })];
+    render({ items: [item(2, "後", "needs-you")], questions });
+    const input = freeText(root, "q2");
+    input?.focus();
+    render({ items: [item(1, "前", "needs-you"), item(2, "後", "needs-you")], questions });
+    expect([document.activeElement === input, titlesOf(root)]).toEqual([true, ["前", "後"]]);
+  });
+
+  it("status が変わって並びが変わると、カードは status の順に並び直る", () => {
+    const { root, render } = mount();
+    render({ items: [item(1, "一", "needs-you"), item(2, "二", "in-progress"), item(3, "三", "planned")] });
+    render({ items: [item(1, "一", "waiting"), item(2, "二", "in-progress"), item(3, "三", "planned")] });
+    expect(titlesOf(root)).toEqual(["二", "一", "三"]);
+  });
+
+  it("item が閉じても、質問が残っていれば単独の質問カードとして出る", () => {
+    const { root, render } = mount();
+    const questions = [question({ id: "q1", itemNumber: 1 })];
+    render({ items: [item(1, "確認", "needs-you")], questions });
+    render({ items: [item(1, "確認", "done")], questions });
+    expect([
+      Array.from(root.querySelectorAll("[data-card]"), (card) => card.getAttribute("data-card")),
+      freeText(root, "q1") !== null,
+    ]).toEqual([["question"], true]);
+  });
+});
