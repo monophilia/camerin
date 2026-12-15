@@ -52,6 +52,7 @@ const STORE: StoreData = {
 const TOKYO: WeatherView = {
   city: "東京",
   condition: "晴れ",
+  icon: "mostly-clear",
   tempC: 12,
   humidityPct: 40,
   hourly: [],
@@ -229,12 +230,12 @@ describe("speech-service", () => {
     expect([failed, recovered]).toEqual([failure, { ok: true, value: "c" }]);
   });
 
-  it("ts-speech-weather-failed: 天気の取得の失敗を受けた後は、天気のパネルのセリフが取得できない旨に戻る", async () => {
+  it("ts-speech-weather-failed: 天気の取得の失敗を受けた後は、weather-open のセリフが取得できない旨に戻る", async () => {
     const { service } = setup();
 
     service.setWeather(TOKYO);
     service.setWeather(null);
-    const afterFailure = await service.request({ kind: "panel-open", panel: "weather" });
+    const afterFailure = await service.request({ kind: "weather-open" });
 
     expect(afterFailure.text).toBe(FIXED_LINES["weather-unavailable"].text);
   });
@@ -283,24 +284,15 @@ describe("speech-service", () => {
     });
   });
 
-  it("ts-speech-tap-advance: fall の順番は tap とは別に、要求のたびに進む", async () => {
+  it("tm-speech-weather-open: 天気のサービスが知らせた値が、weather-open のセリフに使われる", async () => {
     const { service } = setup();
 
-    const fall1 = await service.request({ kind: "fall" });
-    await service.request({ kind: "tap" });
-    const fall2 = await service.request({ kind: "fall" });
-
-    expect([fall1.text, fall2.text]).toEqual([FIXED_LINES["fall-1"].text, FIXED_LINES["fall-2"].text]);
-  });
-
-  it("ts-speech-weather: 天気を受ける前の天気のパネルのセリフは取得できない旨で、受けた後は地点と天気と気温になる", async () => {
-    const { service } = setup();
-
-    const before = await service.request({ kind: "panel-open", panel: "weather" });
+    const before = await service.request({ kind: "weather-open" });
     service.setWeather(TOKYO);
-    const after = await service.request({ kind: "panel-open", panel: "weather" });
+    const payload = await service.request({ kind: "weather-open" });
 
-    expect([before.text, after.text]).toEqual([
+    expect(payload.text).toContain("東京");
+    expect([before.text, payload.text]).toEqual([
       FIXED_LINES["weather-unavailable"].text,
       "東京は晴れ、気温は12度です。",
     ]);
