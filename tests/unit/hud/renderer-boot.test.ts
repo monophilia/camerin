@@ -618,6 +618,24 @@ describe("renderer の組み立て: 開いているパネルの描き直し", ()
     ]);
   });
 
+  it("パネルをスクロールした状態で保存データの変化を受けて描き直しても、スクロール位置が保たれる。別のパネルを開くと先頭から", async () => {
+    const { api } = await boot({ store: CHAT_STORE, link: "connected" });
+    const body = (): HTMLElement | null => document.querySelector<HTMLElement>(".panel-body");
+    const messages = (): HTMLElement | null => document.querySelector<HTMLElement>(".chat-messages");
+    click("launcher:requests");
+    await flush();
+    const bodyBefore = body();
+    if (bodyBefore !== null) bodyBefore.scrollTop = 120;
+    const messagesBefore = messages();
+    if (messagesBefore !== null) messagesBefore.scrollTop = 45;
+    api.emit.store(storeWith({ chats: CHAT_STORE.orca.chats, messages: [{ id: "m1", chatId: "c1", role: "bot", text: "返信", at: AT }] }));
+    const redrawn = body() !== bodyBefore;
+    const afterRedraw = [body()?.scrollTop, messages()?.scrollTop];
+    click("launcher:tasks");
+    await flush();
+    expect([redrawn, afterRedraw, body()?.scrollTop]).toEqual([true, [120, 45], 0]);
+  });
+
   it("チャットを選ぶと、選んだチャットの会話でパネルが描き直される", async () => {
     const store = storeWith({
       chats: [chat("c1", true), chat("c2", false)],

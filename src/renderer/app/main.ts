@@ -24,8 +24,8 @@ import { parseFeed } from "../hud/rss";
 import { createHudShell } from "../hud/shell";
 import { createCharacterRuntime } from "./character-runtime";
 import type { CharacterRuntime } from "./character-runtime";
-import { captureDrafts, restoreDrafts } from "./drafts";
-import type { Drafts } from "./drafts";
+import { capturePanelState, restorePanelState } from "./panel-state";
+import type { PanelState } from "./panel-state";
 
 export type BootDeps = {
   readonly api: PreloadApi;
@@ -164,17 +164,17 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
       ? renderOrcaPanel(panel, { store: store.current, selectedChatId: selectedChat.current }, orcaActions)
       : renderLocalPanel(panel, { store: store.current, now: deps.clock(), weather: weather.current, mcp: mcp.current }, localActions);
 
-  const draw = (panel: PanelId, drafts: Drafts | null): void => {
+  const draw = (panel: PanelId, kept: PanelState | null): void => {
     shell.openPanel(panel, contentOf(panel));
     const frame = panelFrame();
-    if (drafts !== null && frame !== null) restoreDrafts(frame, drafts);
+    if (kept !== null && frame !== null) restorePanelState(frame, kept);
   };
 
-  const redrawOpenPanel = (keepDrafts: boolean): void => {
+  const redrawOpenPanel = (keepState: boolean): void => {
     const panel = shell.openedPanel();
     if (panel === null) return;
     const frame = panelFrame();
-    draw(panel, keepDrafts && frame !== null ? captureDrafts(frame) : null);
+    draw(panel, keepState && frame !== null ? capturePanelState(frame) : null);
   };
 
   const redrawForStore = async (refetchMcp: boolean): Promise<void> => {

@@ -6,9 +6,10 @@ type Draft = {
   readonly selection: readonly [number, number] | null;
 };
 
-export type Drafts = {
+export type PanelState = {
   readonly fields: ReadonlyMap<string, Draft>;
   readonly focused: string | null;
+  readonly scrolls: ReadonlyMap<string, number>;
 };
 
 const FIELD_SELECTOR = "form input[name], form textarea[name], form select[name]";
@@ -20,6 +21,16 @@ const keyedFields = (frame: HTMLElement): readonly (readonly [string, Field])[] 
     const index = counts.get(name) ?? 0;
     counts.set(name, index + 1);
     return [`${name}#${index}`, field] as const;
+  });
+};
+
+const keyedElements = (frame: HTMLElement): readonly (readonly [string, HTMLElement])[] => {
+  const counts = new Map<string, number>();
+  return [frame, ...Array.from(frame.querySelectorAll<HTMLElement>("*"))].map((element) => {
+    const base = `${element.tagName}|${element.className}`;
+    const index = counts.get(base) ?? 0;
+    counts.set(base, index + 1);
+    return [`${base}#${index}`, element] as const;
   });
 };
 
@@ -54,25 +65,34 @@ const writeDraft = (field: Field, draft: Draft): void => {
 };
 
 const focusWith = (field: Field, draft: Draft): void => {
-  field.focus();
+  field.focus({ preventScroll: true });
   if (draft.selection === null || field instanceof HTMLSelectElement) return;
   field.setSelectionRange(draft.selection[0], draft.selection[1]);
 };
 
-export const captureDrafts = (frame: HTMLElement): Drafts => {
+export const capturePanelState = (frame: HTMLElement): PanelState => {
   const fields = keyedFields(frame);
   const active = frame.ownerDocument.activeElement;
   return {
     fields: new Map(fields.map(([key, field]) => [key, draftOf(field)] as const)),
     focused: fields.find(([, field]) => field === active)?.[0] ?? null,
+    scrolls: new Map(
+      keyedElements(frame)
+        .filter(([, element]) => element.scrollTop > 0)
+        .map(([key, element]) => [key, element.scrollTop] as const),
+    ),
   };
 };
 
-export const restoreDrafts = (frame: HTMLElement, drafts: Drafts): void => {
+export const restorePanelState = (frame: HTMLElement, state: PanelState): void => {
   for (const [key, field] of keyedFields(frame)) {
-    const draft = drafts.fields.get(key);
+    const draft = state.fields.get(key);
     if (draft === undefined) continue;
     writeDraft(field, draft);
-    if (drafts.focused === key) focusWith(field, draft);
+    if (state.focused === key) focusWith(field, draft);
+  }
+  for (const [key, element] of keyedElements(frame)) {
+    const top = state.scrolls.get(key);
+    if (top !== undefined) element.scrollTo(0, top);
   }
 };
