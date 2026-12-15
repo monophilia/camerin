@@ -24,7 +24,7 @@ import { parseFeed } from "../hud/rss";
 import { createHudShell } from "../hud/shell";
 import { createCharacterRuntime } from "./character-runtime";
 import type { CharacterRuntime } from "./character-runtime";
-import { capturePanelState, restorePanelState } from "./panel-state";
+import { capturePanelState, omitPanelFields, restorePanelState } from "./panel-state";
 import type { PanelState } from "./panel-state";
 
 export type BootDeps = {
@@ -42,6 +42,8 @@ const NO_MCP: McpInfo = { state: "disabled", url: "", token: "" };
 const LABELS = {
   orcaMissing: "Orca.app が見つかりませんでした。設定でパスを確かめてください。",
 } as const;
+
+const CHAT_BOUND_FIELDS: readonly string[] = ["chat-text", "request-chat"];
 
 const SCENE_REJECTED: Result<SceneHandles, SceneBootFailure> = { ok: false, code: "asset-load-failed" };
 
@@ -155,7 +157,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     },
     selectChat: (chatId) => {
       selectedChat.current = chatId;
-      redrawOpenPanel(false);
+      redrawOpenPanel(CHAT_BOUND_FIELDS);
     },
   };
 
@@ -170,11 +172,11 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     if (kept !== null && frame !== null) restorePanelState(frame, kept);
   };
 
-  const redrawOpenPanel = (keepState: boolean): void => {
+  const redrawOpenPanel = (dropped: readonly string[]): void => {
     const panel = shell.openedPanel();
     if (panel === null) return;
     const frame = panelFrame();
-    draw(panel, keepState && frame !== null ? capturePanelState(frame) : null);
+    draw(panel, frame === null ? null : omitPanelFields(capturePanelState(frame), dropped));
   };
 
   const redrawForStore = async (refetchMcp: boolean): Promise<void> => {
@@ -184,7 +186,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     const mine = redrawTicket.current;
     if (panel === "settings" && refetchMcp) await loadMcp();
     if (mine !== redrawTicket.current || shell.openedPanel() !== panel) return;
-    redrawOpenPanel(true);
+    redrawOpenPanel([]);
   };
 
   const canOpen = (panel: PanelId): boolean => !isOrcaPanel(panel) || link.current === "connected";

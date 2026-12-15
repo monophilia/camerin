@@ -84,7 +84,16 @@ export const capturePanelState = (frame: HTMLElement): PanelState => {
   };
 };
 
-export const restorePanelState = (frame: HTMLElement, state: PanelState): void => {
+export const omitPanelFields = (state: PanelState, names: readonly string[]): PanelState => {
+  const omitted = (key: string): boolean => names.some((name) => key.startsWith(`${name}#`));
+  return {
+    fields: new Map(Array.from(state.fields).filter(([key]) => !omitted(key))),
+    focused: state.focused !== null && omitted(state.focused) ? null : state.focused,
+    scrolls: state.scrolls,
+  };
+};
+
+export const restorePanelState =(frame: HTMLElement, state: PanelState): void => {
   for (const [key, field] of keyedFields(frame)) {
     const draft = state.fields.get(key);
     if (draft === undefined) continue;

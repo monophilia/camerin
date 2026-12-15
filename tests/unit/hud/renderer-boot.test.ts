@@ -707,6 +707,25 @@ describe("renderer の組み立て: 開いているパネルの描き直し", ()
     expect(Array.from(document.querySelectorAll(".chat-message-text"), (element) => element.textContent)).toEqual(["二番目の会話"]);
   });
 
+  it("チャットを選んでも、依頼フォームの書きかけとパネルのスクロール位置は残り、チャットの入力欄の書きかけは引き継がれず、送り先は選んだチャットになる", async () => {
+    await boot({ store: CHAT_STORE, link: "connected" });
+    click("launcher:requests");
+    await flush();
+    const title = field("request-title");
+    if (title !== null) title.value = "書きかけの依頼";
+    const chatText = field("chat-text");
+    if (chatText !== null) chatText.value = "書きかけの返信";
+    const body = document.querySelector<HTMLElement>(".panel-body");
+    if (body !== null) body.scrollTop = 120;
+    document.querySelector<HTMLElement>('[name="chat-select"][data-chat-id="c2"]')?.click();
+    expect([
+      field("request-title")?.value,
+      field("chat-text")?.value,
+      document.querySelector<HTMLElement>(".panel-body")?.scrollTop,
+      Array.from(document.querySelectorAll('[name="request-chat"] option[selected]'), (option) => option.getAttribute("value")),
+    ]).toEqual(["書きかけの依頼", "", 120, ["c2"]]);
+  });
+
   it("設定の保存で MCP の設定が変わったら、描き直す前に MCP の情報を取り直す", async () => {
     const { api } = await boot();
     click("launcher:settings");
