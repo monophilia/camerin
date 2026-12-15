@@ -58,7 +58,7 @@ describe("髪・服・リボンのバネ", () => {
   it("タップの跳ねは、髪を縦に揺らす（横の入力が無くても変位が出る）", () => {
     const state = lastOf(simulate(() => ({ ...STILL, tapBounce: 1 }), 12));
 
-    expect(Math.abs(state.backMid.pos)).toBeGreaterThan(0.005);
+    expect(Math.abs(state.bangsC.pos)).toBeGreaterThan(0.005);
   });
 
   it("横向きの髪とスカートは、歩行の振幅が 0 なら動かず、振幅が在れば動く", () => {
