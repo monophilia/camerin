@@ -210,6 +210,18 @@ describe("store-reducer", () => {
     expect(isStoreData(created)).toBe(true);
   });
 
+  it("orca.chats に在る chatId を送り先にした依頼は通り、回収キューの request にその chatId が入る", () => {
+    const created = unwrap(applyMutation(withOrca({ chats: [chat] }), { ...createRequest, chatId: "c1" }, now, newId));
+    expect(created.orca.outbox[0]).toEqual(expect.objectContaining({ kind: "request", state: "queued", chatId: "c1" }));
+    expect(created.requests.map((r) => r.status)).toEqual(["open"]);
+  });
+
+  it("orca.chats に無い chatId を送り先にした依頼は store-not-found", () => {
+    const store = withOrca({ chats: [chat] });
+    const result = applyMutation(store, { ...createRequest, chatId: "gone" }, now, newId);
+    expect(result).toEqual({ ok: false, code: "store-not-found" });
+  });
+
   it("質問に回答すると、質問が回答済みになり、回収キューに、質問の askedAt・選択・自由入力が積まれる", () => {
     const asked = question({});
     const answered = unwrap(applyMutation(withOrca({ questions: [asked] }), answerOf("q1", [1], null), now, newId));

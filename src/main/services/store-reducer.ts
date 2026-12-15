@@ -85,6 +85,7 @@ const claimLogin = (store: StoreData, now: Date): Applied => {
 };
 
 const createRequest = (store: StoreData, mutation: Mutation<"request.create">, now: Date, newId: () => string): Applied => {
+  if (mutation.chatId !== null && !store.orca.chats.some((chat) => chat.id === mutation.chatId)) return fail("store-not-found");
   const request: RequestItem = {
     id: newId(),
     title: mutation.title,
