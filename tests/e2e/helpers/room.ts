@@ -4,8 +4,10 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron, expect, test as base } from "@playwright/test";
 import type { ElectronApplication, Page } from "@playwright/test";
-import { APP_PROTOCOL, DEFAULT_SETTINGS, DEV_ENV, EMPTY_STORE, MCP, POSTAL, UI_ATTRIBUTE, WEATHER } from "../../../src/contract/types";
+import { APP_PROTOCOL, DEFAULT_SETTINGS, DEV_ENV, EMPTY_STORE, MCP, MODEL_CATALOG, POSTAL, UI_ATTRIBUTE, WEATHER } from "../../../src/contract/types";
 import type { Json, StoreData } from "../../../src/contract/types";
+import { materializeFixtureModel } from "../../helpers/model-fixtures";
+import type { FixtureModelName } from "../../helpers/model-fixtures";
 import { connectBot } from "./bot";
 import type { Bot } from "./bot";
 import { absentOrca, installFakeOrca } from "./fake-orca";
@@ -72,7 +74,13 @@ export type Room = {
   close(): Promise<void>;
 };
 
+export type UserDataSeed = {
+  readonly models: readonly FixtureModelName[];
+  readonly store?: object;
+};
+
 type Fixtures = {
+  userDataFolder: () => Promise<string>;
   launchRoom: (options?: LaunchOptions) => Promise<Room>;
   connectBot: (port: number, token: string) => Promise<Bot>;
 };
@@ -117,8 +125,23 @@ const blockedRequests = (electronApp: ElectronApplication): Promise<readonly str
 
 const storeJsonOf = (options: LaunchOptions): string => JSON.stringify(options.rawStore ?? { ...SEED_STORE, ...options.store });
 
+export const prepareUserData = async (userData: string, seed: UserDataSeed): Promise<void> => {
+  const modelsDir = join(userData, MODEL_CATALOG.userDir);
+  await Promise.all(seed.models.map((name) => materializeFixtureModel(name, modelsDir)));
+  await writeFile(join(userData, STORE_FILE), JSON.stringify(seed.store ?? SEED_STORE), "utf8");
+};
+
 export const test = base.extend<Fixtures>({
-  launchRoom: async ({}, use) => {
+  userDataFolder: async ({}, use) => {
+    const folders: string[] = [];
+    await use(async () => {
+      const folder = await mkdtemp(join(tmpdir(), USER_DATA_PREFIX));
+      folders.push(folder);
+      return folder;
+    });
+    await Promise.all(folders.map((folder) => rm(folder, { recursive: true, force: true })));
+  },
+  launchRoom: async ({ userDataFolder }, use) => {
     const disposers: (() => Promise<void>)[] = [];
     const apps: ElectronApplication[] = [];
     const closedApps = new Set<ElectronApplication>();
@@ -131,11 +154,8 @@ export const test = base.extend<Fixtures>({
     };
 
     await use(async (options = {}) => {
-      const userData = options.userData ?? (await mkdtemp(join(tmpdir(), USER_DATA_PREFIX)));
-      if (options.userData === undefined) {
-        disposers.push(() => rm(userData, { recursive: true, force: true }));
-        await writeFile(join(userData, STORE_FILE), storeJsonOf(options), "utf8");
-      }
+      const userData = options.userData ?? (await userDataFolder());
+      if (options.userData === undefined) await writeFile(join(userData, STORE_FILE), storeJsonOf(options), "utf8");
       const orca = options.orca === undefined ? absentOrca : await installFakeOrca(options.orca);
       disposers.push(orca.dispose);
       const electronApp = await _electron.launch({
