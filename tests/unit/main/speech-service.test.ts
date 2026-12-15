@@ -68,7 +68,7 @@ const setup = (initial: Partial<World> = {}, lines: SpeechPorts["resolveLine"] =
   const world: World = { mode: "hidden", link: "connected", now: START, ...initial };
   const pushed: SpeechPayload[] = [];
   const ids = { count: 0 };
-  const voice: VoiceService = { obtain: async () => AUDIO };
+  const voice: VoiceService = { obtain: async () => AUDIO, settingsChanged: async () => undefined };
   const service = createSpeechService({
     resolveLine: lines,
     store: () => STORE,

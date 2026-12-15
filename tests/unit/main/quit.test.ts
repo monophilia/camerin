@@ -128,10 +128,12 @@ describe("createQuitControl", () => {
     const graces: number[] = [];
     const lifecycle = createEngineLifecycle({
       health: () => Promise.resolve(false),
+      failed: () => false,
       spawn: (path) => {
         spawned.push(path);
         return { ok: true, value: { stop: async (graceMs) => void graces.push(graceMs) } };
       },
+      startTimeoutMs: TTS.engineStartTimeoutMs,
       clock: { now: () => 0 },
       scheduler: { after: () => () => undefined },
     });
