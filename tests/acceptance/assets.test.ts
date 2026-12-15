@@ -1,6 +1,6 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { validateAssets } from "../../scripts/validate-assets";
@@ -10,6 +10,7 @@ import { isText, listOf, shape } from "../../src/shared/guards/primitives";
 import { parseVoiceManifest } from "../../src/shared/guards/voice";
 
 const bundledAssetRoot = fileURLToPath(new URL("../../assets", import.meta.url));
+const rigGoldenDir = fileURLToPath(new URL("../fixtures/rig-golden", import.meta.url));
 
 type VoiceInspection = {
   readonly shapeValid: boolean;
@@ -68,11 +69,15 @@ afterAll(() => {
   for (const directory of tempRoots) rmSync(directory, { recursive: true, force: true });
 });
 
-describe("同梱のリグの受け入れ", () => {
-  it("ta-rig-assets: assets/ は ASSET_RULE を満たす（正面 47 + 掴み手 2、横向き 17 パーツ / 14 画像、背景 1 枚）", async () => {
+describe("同梱のモデルと背景の受け入れ", () => {
+  it("ta-assets-models: assets/ は VALIDATE_ASSETS_RULE の違反が 0 件で、assets/rig が無く、既定の背景が在り、基準値が assets の下に無い", async () => {
     const violations = await validateAssets(bundledAssetRoot);
+    const goldenNames = readdirSync(rigGoldenDir);
+    const assetNames = readdirSync(bundledAssetRoot, { encoding: "utf8", recursive: true }).map((path) => basename(path));
 
-    expect(violations).toEqual([]);
+    expect([violations, existsSync(join(bundledAssetRoot, "rig"))]).toEqual([[], false]);
+    expect(existsSync(join(bundledAssetRoot, ASSET_PATHS.defaultBackground))).toBe(true);
+    expect([goldenNames.length > 0, goldenNames.filter((name) => assetNames.includes(name))]).toEqual([true, []]);
   });
 });
 
