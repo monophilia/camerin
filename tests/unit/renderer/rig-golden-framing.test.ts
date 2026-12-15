@@ -2,16 +2,13 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { RIG_GOLDEN } from "../../../src/contract/types";
 import { hitRect, stageTransform } from "../../../src/renderer/rig/framing";
 import { FRAMING_CASES } from "../../fixtures/rig-golden/frames";
 import type { GoldenFramingCase } from "../../fixtures/rig-golden/frames";
-import { loadFrontRig, loadSideRig } from "../../helpers/rig-assets";
+import { loadDefaultModel } from "../../helpers/rig-assets";
 
-const RIG_GOLDEN = {
-  file: fileURLToPath(new URL("../../fixtures/rig-golden/violet-gothic.json", import.meta.url)),
-  baseCommit: "37b9858",
-  tolerance: 0.001,
-} as const;
+const GOLDEN_FILE = fileURLToPath(new URL(`../../../${RIG_GOLDEN.file}`, import.meta.url));
 
 const pairSchema = z.tuple([z.number(), z.number()]);
 const boundsSchema = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() });
@@ -31,7 +28,7 @@ const goldenSchema = z.object({ baseCommit: z.string(), framing: z.array(framing
 type FramingValues = z.infer<typeof framingSchema>;
 type Entry = readonly [label: string, value: number];
 
-const loadGolden = () => goldenSchema.parse(JSON.parse(readFileSync(RIG_GOLDEN.file, "utf8")));
+const loadGolden = () => goldenSchema.parse(JSON.parse(readFileSync(GOLDEN_FILE, "utf8")));
 
 type Worst = { readonly delta: number; readonly name: string; readonly label: string };
 
@@ -84,11 +81,11 @@ const worstOfCases = (expected: readonly FramingValues[], actual: readonly Frami
     { delta: 0, name: "", label: "" },
   );
 
-const rigs = { front: loadFrontRig(), side: loadSideRig() };
+const model = loadDefaultModel();
 
 const framingOf = ({ name, pose, framing, view }: GoldenFramingCase): FramingValues => {
   const stageView = { width: view.width, height: view.height, bottomInset: view.bottomInset };
-  const transform = stageTransform(pose, framing, stageView, rigs);
+  const transform = stageTransform(pose, framing, stageView, model);
   return {
     name,
     transform: {
@@ -98,7 +95,7 @@ const framingOf = ({ name, pose, framing, view }: GoldenFramingCase): FramingVal
       rotationRad: transform.rotationRad,
       flipX: transform.flipX,
     },
-    hit: hitRect(pose, framing, transform),
+    hit: hitRect(pose, framing, transform, model.layout),
   };
 };
 

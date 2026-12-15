@@ -1,7 +1,7 @@
 import { readdir, stat } from "node:fs/promises";
 import { basename } from "node:path";
 import type { ElectronApplication, Page } from "@playwright/test";
-import { HUD_LAYOUT, RIG_LAYOUT, STAGE_STATE, UI_MARKS, WINDOW } from "../../src/contract/types";
+import { DEFAULT_MODEL_LAYOUT, HUD_LAYOUT, RIG_LAYOUT, STAGE_STATE, UI_MARKS, WINDOW } from "../../src/contract/types";
 import type { ScheduleItem } from "../../src/contract/types";
 import { closePanel, openPanel, openTodoPanel, showRoom, waitForLink } from "./helpers/flow";
 import { clipTo, outsideViewport, overlapsAmong, overlapsWith, rectOf, rectsOf, settled } from "./helpers/layout-probe";
@@ -118,9 +118,11 @@ const minimumSizeViolations = async (electronApp: ElectronApplication): Promise<
 };
 
 const headTopAt = ({ width, height }: Size): number => {
-  const layout = width < RIG_LAYOUT.narrowBelowPx ? RIG_LAYOUT.front.chest : RIG_LAYOUT.front.waist;
-  const scale = Math.min((height * layout.heightRatio) / layout.refHeight, (width * layout.widthRatio) / layout.refWidth);
-  return height - (layout.bottomY - RIG_LAYOUT.hit.front.minY) * scale;
+  const framing = width < RIG_LAYOUT.narrowBelowPx ? "chest" : "waist";
+  const { heightRatio, widthRatio } = RIG_LAYOUT.front[framing];
+  const { refHeight, refWidth, bottomY } = DEFAULT_MODEL_LAYOUT.front[framing];
+  const scale = Math.min((height * heightRatio) / refHeight, (width * widthRatio) / refWidth);
+  return height - (bottomY - DEFAULT_MODEL_LAYOUT.hit.front.minY) * scale;
 };
 
 test("te-top-bar-row: 幅 1280・900・600 と最小の 480×560 で、時刻のピル・Todo のボタン・天気が同じ行の同じ高さに並び、重ならず、時刻の文字が欠けない", async ({
