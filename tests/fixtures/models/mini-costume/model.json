@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "displayName": "Mini Costume",
+  "layout": {
+    "peek": {
+      "clipY": 335
+    }
+  }
+}

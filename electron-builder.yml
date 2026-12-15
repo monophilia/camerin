@@ -4,7 +4,8 @@ directories:
   output: release
 files:
   - out/**
-  - assets/rig/**
+  - assets/models/**
+  - assets/background/**
   - assets/voice/**
 mac:
   icon: assets/icon/AppIcon.icon
