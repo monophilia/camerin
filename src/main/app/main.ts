@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { app, ipcMain, shell } from "electron";
+import { Menu, app, ipcMain, shell } from "electron";
 import { APP_PROTOCOL, DEV_ENV, IPC_EVENT, MCP, NEWS_FEED, ORCA_LINK, PRESENCE_TIMING, TTS, WEATHER } from "../../contract/types";
 import type {
   AppStatus,
@@ -50,7 +50,9 @@ import { createSpeechService } from "../services/speech";
 import { countOpenSchedule, resolveLine } from "../services/speech-lines";
 import { createStoreService } from "../services/store-service";
 import { createVoiceService } from "../services/voice";
+import { appMenuTemplate } from "./app-menu";
 import { registerAppProtocol } from "./protocol";
+import { createQuitControl } from "./quit";
 import { createRoomWindow } from "./window";
 
 type Ref<T> = { current: T };
@@ -76,8 +78,6 @@ type McpControlDeps = {
 };
 
 type FeedHolder<T> = { readonly feed: FeedProvider<T>; sync(settings: Settings): void };
-
-type QuitPhase = "running" | "stopping" | "stopped";
 
 type Environment = {
   readonly userData: string;
@@ -143,6 +143,7 @@ const createMcpControl = (deps: McpControlDeps): McpControl => {
   const { server, tokenRef } = deps;
   const queueRef = refOf<Promise<void>>(Promise.resolve());
   const runtimeRef = refOf<McpRuntime>({ state: "disabled", port: null });
+  const closedRef = refOf(false);
 
   const stop = async (): Promise<void> => {
     await server.stop();
@@ -174,6 +175,7 @@ const createMcpControl = (deps: McpControlDeps): McpControl => {
 
   return {
     reconcile: (settings) => {
+      if (closedRef.current) return;
       queueRef.current = queueRef.current.then(() => apply(settings)).catch(() => deps.onFailure());
     },
     info,
@@ -182,8 +184,8 @@ const createMcpControl = (deps: McpControlDeps): McpControl => {
       return info();
     },
     shutdown: async () => {
-      await queueRef.current;
-      await server.stop();
+      closedRef.current = true;
+      await Promise.all([server.stop(), queueRef.current.then(() => server.stop())]);
     },
   };
 };
@@ -206,7 +208,6 @@ export const bootstrap = async (): Promise<void> => {
   const presenceRef = refOf<PresenceState>({ mode: "hidden", intent: "autonomous" });
   const batteryRef = refOf(power.onBattery());
   const sentLinkRef = refOf<OrcaLinkState>(link.state());
-  const quitPhaseRef = refOf<QuitPhase>("running");
   const tokenRef = refOf(await loadOrCreateToken(environment.userData));
 
   const sendToRenderer = <T>(channel: string, payload: T): void => {
@@ -274,7 +275,7 @@ export const bootstrap = async (): Promise<void> => {
   const weather = createFeedHolder(weatherKey, buildWeather, store.snapshot().settings);
   const news = createFeedHolder(newsKey, buildNews, store.snapshot().settings);
 
-  const tray = createTray({ open: () => dispatch("open-manual"), quit: () => app.quit() });
+  const tray = createTray({ open: () => dispatch("open-manual"), quit: () => void quit.requestQuit() });
   const refreshTray = (): void => tray.setTitle(trayTitleFor(store.snapshot(), link.state()));
 
   const syncLink = (): void => {
@@ -315,6 +316,8 @@ export const bootstrap = async (): Promise<void> => {
     publishPresence();
     if (state.mode === "manual" && before.mode !== "manual") speech.flush();
   };
+
+  Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate({ close: () => dispatch("close") })));
 
   const status = (): AppStatus => {
     const snapshot = store.snapshot();
@@ -391,26 +394,19 @@ export const bootstrap = async (): Promise<void> => {
     setInterval(() => dispatch(classifyIdleSample(power.idleSeconds(), power.locked())), PRESENCE_TIMING.pollIntervalMs),
     setInterval(syncLink, ORCA_LINK.checkIntervalMs),
   ];
-  const shutdown = async (): Promise<void> => {
-    for (const timer of timers) clearInterval(timer);
-    await mcp.shutdown().catch(() => undefined);
-    await lifecycle.shutdown();
-  };
+  const quit = createQuitControl({
+    app,
+    stopTimers: () => {
+      for (const timer of timers) clearInterval(timer);
+    },
+    closeMcp: () => mcp.shutdown(),
+    closeEngine: () => lifecycle.shutdown(),
+  });
 
   window.on("close", (event) => {
-    if (quitPhaseRef.current === "stopped") return;
+    if (quit.allowsWindowClose()) return;
     event.preventDefault();
     dispatch("close");
-  });
-  app.on("before-quit", (event) => {
-    if (quitPhaseRef.current === "stopped") return;
-    event.preventDefault();
-    if (quitPhaseRef.current === "stopping") return;
-    quitPhaseRef.current = "stopping";
-    void shutdown().then(() => {
-      quitPhaseRef.current = "stopped";
-      app.quit();
-    });
   });
   app.on("window-all-closed", () => undefined);
   app.on("activate", () => dispatch("open-manual"));
