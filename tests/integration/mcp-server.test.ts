@@ -1,0 +1,330 @@
+import { randomUUID } from "node:crypto";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { request } from "node:http";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { MCP, ORCA_LINK, TTS } from "../../src/contract/types";
+import type { LogFields, Logger, McpToolFailure, McpToolName, McpToolOutputs, Result } from "../../src/contract/types";
+import { createMcpHttpServer } from "../../src/main/adapters/mcp-server";
+import { loadOrCreateToken, regenerateToken, tokenMatches } from "../../src/main/adapters/mcp-token";
+
+type Handlers = Parameters<typeof createMcpHttpServer>[0]["handlers"];
+type Limits = Parameters<typeof createMcpHttpServer>[0]["limits"];
+type Calls = { handler: number; authorized: number };
+type LogRecord = { readonly level: "info" | "error"; readonly event: string; readonly fields: LogFields };
+
+const SECRET_BODY = "秘密の本文";
+const MINUTE_MS = 60000;
+const DEFAULT_LIMITS: Limits = { maxCallsPerMinute: MCP.maxCallsPerMinute, maxBodyBytes: MCP.maxBodyBytes };
+
+const RESULTS: { readonly [K in McpToolName]: McpToolOutputs[K] } = {
+  heartbeat: { pendingOutbox: 0, openQuestions: 0, heartbeatHintMs: ORCA_LINK.heartbeatHintMs },
+  get_status: { mode: "manual", link: "connected", openSchedule: 0, pendingOutbox: 0, openQuestions: 0, queuedLines: 0 },
+  speak: { outcome: "played" },
+  add_news: { id: "n1" },
+  upsert_schedule: { id: "s1" },
+  sync_items: { count: 0 },
+  upsert_item: { number: 1 },
+  close_item: { number: 1 },
+  sync_tasks: { count: 0 },
+  upsert_task: { id: "t1" },
+  notify: { id: "no1" },
+  ask_question: { id: "q1" },
+  cancel_question: { id: "q1" },
+  sync_chats: { count: 0 },
+  post_chat_message: { id: "m1" },
+  pull_outbox: { entries: [] },
+  ack_outbox: { acked: 0 },
+  reply_request: { requestId: "r1" },
+};
+
+const counted =
+  <K extends McpToolName>(calls: Calls, name: K) =>
+  async (): Promise<Result<McpToolOutputs[K], McpToolFailure>> => {
+    calls.handler += 1;
+    return { ok: true, value: RESULTS[name] };
+  };
+
+const makeHandlers = (calls: Calls): Handlers => ({
+  heartbeat: counted(calls, "heartbeat"),
+  get_status: counted(calls, "get_status"),
+  speak: counted(calls, "speak"),
+  add_news: counted(calls, "add_news"),
+  upsert_schedule: counted(calls, "upsert_schedule"),
+  sync_items: counted(calls, "sync_items"),
+  upsert_item: counted(calls, "upsert_item"),
+  close_item: counted(calls, "close_item"),
+  sync_tasks: counted(calls, "sync_tasks"),
+  upsert_task: counted(calls, "upsert_task"),
+  notify: counted(calls, "notify"),
+  ask_question: counted(calls, "ask_question"),
+  cancel_question: counted(calls, "cancel_question"),
+  sync_chats: counted(calls, "sync_chats"),
+  post_chat_message: counted(calls, "post_chat_message"),
+  pull_outbox: counted(calls, "pull_outbox"),
+  ack_outbox: counted(calls, "ack_outbox"),
+  reply_request: counted(calls, "reply_request"),
+});
+
+const makeDir = async (): Promise<string> => {
+  const dir = await mkdtemp(join(tmpdir(), "character-room-mcp-"));
+  onTestFinished(() => rm(dir, { recursive: true, force: true }));
+  return dir;
+};
+
+const freePort = (): Promise<number> =>
+  new Promise((resolve, reject) => {
+    const probe = createServer();
+    probe.once("error", reject);
+    probe.listen(0, MCP.host, () => {
+      const address = probe.address();
+      const port = typeof address === "object" && address !== null ? address.port : 0;
+      probe.close(() => resolve(port));
+    });
+  });
+
+const makeLogger = (): { readonly logger: Logger; readonly logged: LogRecord[] } => {
+  const logged: LogRecord[] = [];
+  return {
+    logged,
+    logger: {
+      info: (event, fields) => {
+        logged.push({ level: "info", event, fields });
+      },
+      error: (event, fields) => {
+        logged.push({ level: "error", event, fields });
+      },
+    },
+  };
+};
+
+type StartOptions = { readonly limits?: Limits; readonly handlers?: Partial<Handlers> };
+
+const makeServer = (options: StartOptions = {}) => {
+  const token = `token-${randomUUID()}`;
+  const calls: Calls = { handler: 0, authorized: 0 };
+  const clock = { current: 0 };
+  const { logger, logged } = makeLogger();
+  const server = createMcpHttpServer({
+    token: () => token,
+    handlers: { ...makeHandlers(calls), ...options.handlers },
+    onAuthorized: () => {
+      calls.authorized += 1;
+    },
+    clock: { now: () => clock.current },
+    logger,
+    limits: options.limits ?? DEFAULT_LIMITS,
+  });
+  onTestFinished(() => server.stop());
+  return { token, calls, clock, logged, server };
+};
+
+const startServer = async (options: StartOptions = {}) => {
+  const port = await freePort();
+  const made = makeServer(options);
+  expect(await made.server.start(port)).toEqual({ ok: true, value: true });
+  return { ...made, port };
+};
+
+const rpc = (method: string, params: object): string => JSON.stringify({ jsonrpc: "2.0", id: 1, method, params });
+const toolCall = (name: string, args: object): string => rpc("tools/call", { name, arguments: args });
+const HEARTBEAT_CALL = toolCall("heartbeat", {});
+
+const mcpHeaders = (authorization?: string): Record<string, string> => ({
+  "content-type": "application/json",
+  accept: "application/json, text/event-stream",
+  ...(authorization === undefined ? {} : { authorization }),
+});
+
+const post = async (port: number, body: string, authorization?: string, path: string = MCP.path) => {
+  const response = await fetch(`http://${MCP.host}:${port}${path}`, { method: "POST", headers: mcpHeaders(authorization), body });
+  return { status: response.status, text: await response.text() };
+};
+
+const postWithHost = (port: number, host: string, body: string, authorization: string): Promise<number> =>
+  new Promise((resolve, reject) => {
+    const outgoing = request({ host: MCP.host, port, path: MCP.path, method: "POST", headers: { ...mcpHeaders(authorization), host } }, (response) => {
+      response.resume();
+      response.on("end", () => resolve(response.statusCode ?? 0));
+    });
+    outgoing.on("error", reject);
+    outgoing.end(body);
+  });
+
+const connectClient = async (port: number, token: string): Promise<Client> => {
+  const client = new Client({ name: "mcp-server-test", version: "1.0.0" });
+  const transport = new StreamableHTTPClientTransport(new URL(`http://${MCP.host}:${port}${MCP.path}`), {
+    requestInit: { headers: { authorization: `Bearer ${token}` } },
+  });
+  await client.connect(transport);
+  onTestFinished(() => client.close());
+  return client;
+};
+
+type ToolReply = { readonly isError?: boolean; readonly content?: readonly { readonly text?: string }[] };
+
+const textOf = (result: ToolReply | null): string => result?.content?.[0]?.text ?? "";
+
+const parseReply = (text: string): ToolReply | null => {
+  try {
+    return JSON.parse(text).result ?? null;
+  } catch {
+    return null;
+  }
+};
+
+const callTool = async (port: number, token: string, name: string, args: object): Promise<ToolReply | null> =>
+  parseReply((await post(port, toolCall(name, args), `Bearer ${token}`)).text);
+
+describe("mcp-token", () => {
+  it("ts-mcp-token: トークンはモード 0600 で作られ、同じ値は照合を通り、違う値は通らない", async () => {
+    const dir = await makeDir();
+    const token = await loadOrCreateToken(dir);
+    const mode = (await stat(join(dir, MCP.tokenFile))).mode & 0o777;
+
+    expect([mode, tokenMatches(`Bearer ${token}`, token), tokenMatches("Bearer wrong", token), tokenMatches(undefined, token)]).toEqual([
+      0o600,
+      true,
+      false,
+      false,
+    ]);
+    expect(tokenMatches(token, token)).toBe(false);
+  });
+
+  it("ts-mcp-token: 保存済みのトークンは読み戻され、作り直すと新しい値がモード 0600 で保存される", async () => {
+    const dir = await makeDir();
+    const first = await loadOrCreateToken(dir);
+    const again = await loadOrCreateToken(dir);
+    const regenerated = await regenerateToken(dir);
+    const file = join(dir, MCP.tokenFile);
+
+    expect([again, regenerated === first, (await readFile(file, "utf8")).trim()]).toEqual([first, false, regenerated]);
+    expect([(await stat(file)).mode & 0o777, await loadOrCreateToken(dir)]).toEqual([0o600, regenerated]);
+  });
+});
+
+describe("createMcpHttpServer", () => {
+  it("ts-mcp-unauthorized: トークンなしと誤ったトークンは同じ 401 で、ツールも接続の通知も呼ばれない", async () => {
+    const { port, calls } = await startServer();
+
+    const noToken = await post(port, HEARTBEAT_CALL);
+    const wrongToken = await post(port, HEARTBEAT_CALL, "Bearer wrong");
+    const handlerCalls = calls.handler;
+    const authorizedCalls = calls.authorized;
+
+    expect([noToken.status, noToken.text, handlerCalls, authorizedCalls]).toEqual([401, wrongToken.text, 0, 0]);
+    expect(wrongToken.status).toBe(401);
+  });
+
+  it("ts-mcp-rate: 1 分あたりの上限を 2 にすると、3 回目は 429 でツールを実行しない。1 分たつと通る", async () => {
+    const { port, token, calls, clock } = await startServer({ limits: { ...DEFAULT_LIMITS, maxCallsPerMinute: 2 } });
+    const auth = `Bearer ${token}`;
+
+    await post(port, HEARTBEAT_CALL, auth);
+    await post(port, HEARTBEAT_CALL, auth);
+    const third = await post(port, HEARTBEAT_CALL, auth);
+    const handlerCalls = calls.handler;
+    clock.current += MINUTE_MS;
+    const afterMinute = await post(port, HEARTBEAT_CALL, auth);
+
+    expect([third.status, handlerCalls]).toEqual([429, 2]);
+    expect([afterMinute.status, calls.handler]).toEqual([200, 3]);
+  });
+
+  it("ts-mcp-body: 本文が上限を超えると 413 でツールを実行しない", async () => {
+    const { port, token, calls } = await startServer({ limits: { ...DEFAULT_LIMITS, maxBodyBytes: 256 } });
+    const oversized = toolCall("heartbeat", { padding: "x".repeat(512) });
+
+    const response = await post(port, oversized, `Bearer ${token}`);
+    const handlerCalls = calls.handler;
+    const within = await post(port, HEARTBEAT_CALL, `Bearer ${token}`);
+
+    expect([response.status, handlerCalls]).toEqual([413, 0]);
+    expect(within.status).toBe(200);
+  });
+
+  it("ts-mcp-port: 使用中のポートでの開始は mcp-port-in-use", async () => {
+    const { port } = await startServer();
+    const { server: second } = makeServer();
+
+    expect(await second.start(port)).toEqual({ ok: false, code: "mcp-port-in-use" });
+  });
+
+  it("ts-mcp-host: Host がローカル以外の要求は 403、/mcp 以外のパスは 404", async () => {
+    const { port, token } = await startServer();
+    const auth = `Bearer ${token}`;
+
+    const badHost = await postWithHost(port, `evil.example:${port}`, HEARTBEAT_CALL, auth);
+    const badPath = await post(port, HEARTBEAT_CALL, auth, "/other");
+    const localhost = await postWithHost(port, `localhost:${port}`, HEARTBEAT_CALL, auth);
+
+    const getRequest = await fetch(`http://${MCP.host}:${port}${MCP.path}`, { method: "GET", headers: mcpHeaders(auth) });
+
+    expect([badHost, badPath.status]).toEqual([403, 404]);
+    expect([localhost, getRequest.status]).toEqual([200, 405]);
+  });
+
+  it("ts-mcp-schema: speak の 400 文字は通り、401 文字は isError でツールを実行しない", async () => {
+    const { port, token, calls } = await startServer();
+
+    const ok = await callTool(port, token, "speak", { text: "あ".repeat(TTS.maxTextChars), expression: "happy" });
+    const tooLong = await callTool(port, token, "speak", { text: "あ".repeat(TTS.maxTextChars + 1), expression: "happy" });
+    const speakCalls = calls.handler;
+
+    expect([ok?.isError ?? false, tooLong?.isError, speakCalls]).toEqual([false, true, 1]);
+  });
+
+  it("ts-mcp-failure-shape: ツールの失敗は isError で、本文は失敗コードの JSON", async () => {
+    const { port, token } = await startServer({ handlers: { close_item: async () => ({ ok: false, code: "store-not-found" }) } });
+
+    const result = await callTool(port, token, "close_item", { number: 1, status: "done" });
+    const text = textOf(result);
+
+    expect([result?.isError, text === "" ? null : JSON.parse(text)]).toEqual([true, { code: "store-not-found" }]);
+  });
+
+  it("ts-mcp-log-secret: 認証の成功と失敗の後のログ全体に、トークンも要求の本文も含まれない", async () => {
+    const { port, token, logged } = await startServer();
+    const speak = toolCall("speak", { text: SECRET_BODY, expression: "neutral" });
+
+    const accepted = await post(port, speak, `Bearer ${token}`);
+    const rejected = await post(port, speak, "Bearer wrong");
+    const serialized = JSON.stringify(logged);
+
+    expect([accepted.status, rejected.status]).toEqual([200, 401]);
+    expect([serialized.includes(token), serialized.includes(SECRET_BODY), logged.length > 0]).toEqual([false, false, true]);
+  });
+
+  it("ts-mcp-roundtrip: SDK のクライアントから 18 個のツールが見え、呼び出しの結果が JSON で返り、接続の通知が呼ばれる", async () => {
+    const { port, token, calls } = await startServer();
+    const client = await connectClient(port, token);
+
+    const { tools } = await client.listTools();
+    const result = await client.callTool({ name: "heartbeat", arguments: {} });
+    const content = "content" in result && Array.isArray(result.content) ? result.content : [];
+    const text = typeof content[0]?.text === "string" ? content[0].text : "";
+
+    expect([tools.length, JSON.parse(text), calls.authorized > 0]).toEqual([
+      18,
+      { pendingOutbox: 0, openQuestions: 0, heartbeatHintMs: ORCA_LINK.heartbeatHintMs },
+      true,
+    ]);
+  });
+
+  it("ts-mcp-pull-limit: pull_outbox の limit が 0 と MCP.pullOutboxMax + 1 の呼び出しは、入力の誤りとして失敗し、ツールの手順を呼ばない", async () => {
+    const { port, token, calls } = await startServer();
+
+    const zero = await callTool(port, token, "pull_outbox", { limit: 0 });
+    const over = await callTool(port, token, "pull_outbox", { limit: MCP.pullOutboxMax + 1 });
+    const handlerCalls = calls.handler;
+    const lowest = await callTool(port, token, "pull_outbox", { limit: 1 });
+    const highest = await callTool(port, token, "pull_outbox", { limit: MCP.pullOutboxMax });
+
+    expect([zero?.isError, over?.isError, handlerCalls]).toEqual([true, true, 0]);
+    expect([lowest?.isError ?? false, highest?.isError ?? false, calls.handler]).toEqual([false, false, 2]);
+  });
+});
