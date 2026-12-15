@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { APP_PROTOCOL, EMPTY_STORE, IPC_EVENT, IPC_INVOKE, PRELOAD_GLOBAL } from "../../../src/contract/types";
+import {
+  APP_PROTOCOL,
+  DEFAULT_SETTINGS,
+  EMPTY_STORE,
+  IPC_EVENT,
+  IPC_INVOKE,
+  PRELOAD_GLOBAL,
+  STORE_LIMITS,
+} from "../../../src/contract/types";
 import type {
   IpcReply,
   Json,
@@ -9,6 +17,7 @@ import type {
   RendererBoot,
   SpeechPayload,
   SpeechTrigger,
+  StoreData,
   StoreMutation,
   WeatherView,
 } from "../../../src/contract/types";
@@ -75,11 +84,23 @@ const PRELOAD_API_KEYS: Readonly<Record<keyof PreloadApi, true>> = {
   onSpeechPush: true,
 };
 
+const feedUrlsOf = (count: number): readonly string[] =>
+  Array.from({ length: count }, (_, index) => `https://example.com/${index}.xml`);
+
+const settingsUpdate = (feedCount: number): Json => ({
+  op: "settings.update",
+  settings: { ...DEFAULT_SETTINGS, news: { feedUrls: feedUrlsOf(feedCount) } },
+});
+
 const createStore = async () => {
   const ids = { current: 0 };
+  const writes: StoreData[] = [];
   const store = createStoreService({
     read: async () => ({ ok: true, value: null }),
-    write: async () => ({ ok: true, value: true }),
+    write: async (written) => {
+      writes.push(written);
+      return { ok: true, value: true };
+    },
     validate: isStoreData,
     clock: { now: () => NOW_MS },
     newId: () => {
@@ -88,11 +109,11 @@ const createStore = async () => {
     },
   });
   await store.load();
-  return store;
+  return { store, writes };
 };
 
 const harness = async () => {
-  const store = await createStore();
+  const { store, writes } = await createStore();
   const calls: string[] = [];
   const registered: string[] = [];
   const handlers = new Map<string, Parameters<IpcRegistrar["handle"]>[1]>();
@@ -154,7 +175,7 @@ const harness = async () => {
   registerIpc(ipc, deps);
   const call = async (channel: string, payload: Json = null, url: string | null = APP_PROTOCOL.entry): Promise<IpcReply | undefined> =>
     handlers.get(channel)?.({ senderFrame: url === null ? null : { url } }, payload);
-  return { store, calls, registered, call };
+  return { store, writes, calls, registered, call };
 };
 
 const expose = (): readonly { readonly name: string; readonly api: PreloadApi }[] => {
@@ -187,6 +208,26 @@ describe("registerIpc: store:mutate", () => {
     const result = await call(channel, payload);
     expect([result, store.snapshot().schedule.length]).toEqual([INVALID, 0]);
     expect(calls).toEqual([]);
+  });
+
+  it("ts-ipc-invalid: feedUrls が STORE_LIMITS.feedUrls 件の settings.update は、保存データを変え、1 回保存する", async () => {
+    const { writes, call } = await harness();
+    const result = await call(IPC_INVOKE.storeMutate, settingsUpdate(STORE_LIMITS.feedUrls));
+    expect([result, writes.length]).toEqual([
+      {
+        ok: true,
+        value: expect.objectContaining({
+          settings: expect.objectContaining({ news: { feedUrls: feedUrlsOf(STORE_LIMITS.feedUrls) } }),
+        }),
+      },
+      1,
+    ]);
+  });
+
+  it("ts-ipc-invalid: feedUrls が STORE_LIMITS.feedUrls + 1 件の settings.update は ipc-invalid-payload で、services を呼ばず、保存データも保存先も変わらない", async () => {
+    const { store, writes, calls, call } = await harness();
+    const result = await call(IPC_INVOKE.storeMutate, settingsUpdate(STORE_LIMITS.feedUrls + 1));
+    expect([result, calls, writes.length, store.snapshot().settings]).toEqual([INVALID, [], 0, EMPTY_STORE.settings]);
   });
 
   it.each([
