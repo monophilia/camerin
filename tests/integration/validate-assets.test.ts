@@ -41,9 +41,15 @@ const addDefaultModel = (assetRoot: string): string => {
   return folder;
 };
 
-const runCli = (args: readonly string[], cwd: string = repoRoot) => {
-  const result = spawnSync("bun", [scriptPath, ...args], { encoding: "utf8", cwd });
+const CLI_TIMEOUT_MS = 20_000;
+
+const runCli = (args: readonly string[], cwd: string = repoRoot, timeout: number = CLI_TIMEOUT_MS) => {
+  const result = spawnSync("bun", [scriptPath, ...args], { encoding: "utf8", cwd, timeout });
   return { exitCode: result.status, stderr: result.stderr };
+};
+
+const makeNamedPipe = (path: string): void => {
+  expect(spawnSync("mkfifo", [path]).status).toBe(0);
 };
 
 const fileKindsOf = async (assetRoot: string): Promise<readonly (readonly string[])[]> =>
@@ -193,6 +199,41 @@ describe("モデルのフォルダの口", () => {
 
     expect(await fileKindsOf(assetRoot)).toEqual([[`${MODEL_FILES.partsDir}nose.png`, "file-missing"]]);
   });
+
+  it("ti-validate-port: 画像と既定の背景の名前でフォルダが在れば、画像は file-missing、背景は background-invalid", async () => {
+    const assetRoot = makeAssetRoot();
+    const folder = addDefaultModel(assetRoot);
+    const image = join(folder, MODEL_FILES.partsDir, "nose.png");
+    const background = join(assetRoot, ASSET_PATHS.defaultBackground);
+    rmSync(image);
+    rmSync(background);
+    mkdirSync(image);
+    mkdirSync(background);
+
+    expect(await fileKindsOf(assetRoot)).toEqual([
+      [`${MODEL_FILES.partsDir}nose.png`, "file-missing"],
+      [ASSET_PATHS.defaultBackground, "background-invalid"],
+    ]);
+  });
+
+  it("ti-validate-port: 画像と既定の背景の名前で名前付きパイプが在っても、読まずに止まらず file-missing と background-invalid の行を書く", () => {
+    const assetRoot = makeAssetRoot();
+    const folder = addDefaultModel(assetRoot);
+    const image = join(folder, MODEL_FILES.partsDir, "nose.png");
+    const background = join(assetRoot, ASSET_PATHS.defaultBackground);
+    rmSync(image);
+    rmSync(background);
+    makeNamedPipe(image);
+    makeNamedPipe(background);
+
+    const run = runCli([assetRoot], repoRoot, 5_000);
+    const fileAndKind = run.stderr.split("\n").map((line) => line.split(" ").slice(1, 3).join(" "));
+
+    expect(run.exitCode).toBe(1);
+    expect(fileAndKind).toEqual(
+      expect.arrayContaining([`${MODEL_FILES.partsDir}nose.png file-missing`, `${ASSET_PATHS.defaultBackground} background-invalid`]),
+    );
+  }, 15_000);
 
   it("ti-validate-port: 上限を超える大きさの定義ファイルは file-too-large", async () => {
     const assetRoot = makeAssetRoot();
