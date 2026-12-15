@@ -47,8 +47,8 @@ export interface OrcaCliSync {
 
 type SlowRead = {
   readonly bot: string;
-  readonly chats: readonly OrcaCliChat[];
-  readonly work: readonly OrcaCliWork[];
+  readonly chats: readonly OrcaCliChat[] | null;
+  readonly work: readonly OrcaCliWork[] | null;
   readonly agents: readonly OrcaCliAgent[];
 };
 
@@ -115,18 +115,22 @@ export const createOrcaCliSync = (ports: OrcaCliSyncPorts): OrcaCliSync => {
     const bot = chooseBot(bots.value, ports.settings().botName);
     if (bot === null) return null;
     const chats = await cli.listChats(bot);
-    if (!chats.ok) return null;
     const work = await cli.listWork(bot);
-    if (!work.ok) return null;
     const agents = await cli.listAgents();
-    if (!agents.ok) return null;
-    return { bot, chats: chats.value, work: work.value, agents: agents.value };
+    return {
+      bot,
+      chats: chats.ok && agents.ok ? chats.value : null,
+      work: work.ok ? work.value : null,
+      agents: agents.ok ? agents.value : [],
+    };
   };
 
-  const homeIdOf = (slow: SlowRead | null, current: StoreData): string | null =>
-    slow === null
+  const homeIdOf = (slow: SlowRead | null, current: StoreData): string | null => {
+    const chats = slow?.chats ?? null;
+    return chats === null
       ? (current.orca.chats.find((chat) => chat.isHome)?.id ?? null)
-      : (slow.chats.find((chat) => chat.home && !chat.closed)?.id ?? null);
+      : (chats.find((chat) => chat.home && !chat.closed)?.id ?? null);
+  };
 
   const readTranscripts = async (chatIds: readonly string[]): Promise<readonly Transcript[]> => {
     const [chatId, ...rest] = chatIds;
