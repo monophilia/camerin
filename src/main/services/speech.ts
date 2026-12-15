@@ -39,12 +39,12 @@ export interface SpeechService {
 
 type QueuedLine = { readonly line: ResolvedLine; readonly queuedAt: number };
 
-type RotationIndexes = { readonly tap: number; readonly fall: number };
+type RotationIndexes = { readonly tap: number };
 
 export const createSpeechService = (ports: SpeechPorts): SpeechService => {
   const queueRef: { current: readonly QueuedLine[] } = { current: [] };
   const weatherRef: { current: WeatherView | null } = { current: null };
-  const indexesRef: { current: RotationIndexes } = { current: { tap: 0, fall: 0 } };
+  const indexesRef: { current: RotationIndexes } = { current: { tap: 0 } };
   const deliveryRef: { current: Promise<void> } = { current: Promise.resolve() };
 
   const context = (): LineContext => ({
@@ -52,13 +52,11 @@ export const createSpeechService = (ports: SpeechPorts): SpeechService => {
     store: ports.store(),
     weather: weatherRef.current,
     tapIndex: indexesRef.current.tap,
-    fallIndex: indexesRef.current.fall,
     link: ports.link(),
   });
 
   const advanceIndexes = (trigger: SpeechTrigger): void => {
-    if (trigger.kind === "tap") indexesRef.current = { ...indexesRef.current, tap: indexesRef.current.tap + 1 };
-    if (trigger.kind === "fall") indexesRef.current = { ...indexesRef.current, fall: indexesRef.current.fall + 1 };
+    if (trigger.kind === "tap") indexesRef.current = { tap: indexesRef.current.tap + 1 };
   };
 
   const toPayload = async (line: ResolvedLine): Promise<SpeechPayload> => {

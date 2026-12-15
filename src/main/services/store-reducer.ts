@@ -40,12 +40,6 @@ const enqueue = (store: StoreData, entry: OutboxEntry): Applied => {
   return outbox.ok ? ok(withOrca(store, { outbox: outbox.value })) : outbox;
 };
 
-const pad = (value: number, width: number): string => String(value).padStart(width, "0");
-
-const localDate = (date: Date): string => `${pad(date.getFullYear(), 4)}-${pad(date.getMonth() + 1, 2)}-${pad(date.getDate(), 2)}`;
-
-const previousDay = (date: Date): Date => new Date(date.getFullYear(), date.getMonth(), date.getDate() - 1);
-
 const violatesQuestionRule = (question: OrcaQuestion, selected: readonly number[], freeText: string | null): boolean =>
   (!question.multi && selected.length > 1) ||
   (selected.length === 0 && freeText === null) ||
@@ -75,14 +69,6 @@ const deleteSchedule = (store: StoreData, id: string): Applied =>
   store.schedule.some((item) => item.id === id)
     ? ok({ ...store, schedule: store.schedule.filter((item) => item.id !== id) })
     : fail("store-not-found");
-
-const claimLogin = (store: StoreData, now: Date): Applied => {
-  const today = localDate(now);
-  const { lastClaimDate, streakDays } = store.login;
-  if (lastClaimDate === today) return fail("store-conflict");
-  const continued = lastClaimDate === localDate(previousDay(now));
-  return ok({ ...store, login: { streakDays: continued ? streakDays + 1 : 1, lastClaimDate: today } });
-};
 
 const createRequest = (store: StoreData, mutation: Mutation<"request.create">, now: Date, newId: () => string): Applied => {
   if (mutation.chatId !== null && !store.orca.chats.some((chat) => chat.id === mutation.chatId)) return fail("store-not-found");
@@ -212,8 +198,6 @@ const apply = (store: StoreData, mutation: StoreMutation, now: Date, newId: () =
       return readNotice(store, mutation.id);
     case "notice.read-all":
       return readAllNotices(store);
-    case "login.claim":
-      return claimLogin(store, now);
     case "news.ingest-rss":
       return ingestRss(store, mutation, newId);
     case "settings.update":

@@ -1,4 +1,4 @@
-import { FALL_ROTATION, FIXED_LINES, ORCA_LINES, TAP_ROTATION, TEMPLATE_LINES } from "../../contract/types";
+import { FIXED_LINES, ORCA_LINES, TAP_ROTATION, TEMPLATE_LINES } from "../../contract/types";
 import type {
   FixedLineId,
   LineContext,
@@ -57,17 +57,14 @@ const weatherLine = (weather: WeatherView | null): ResolvedLine =>
         tempC: String(weather.tempC),
       });
 
-const panelOpenLine = (panel: PanelId, store: StoreData, weather: WeatherView | null): ResolvedLine => {
+const panelOpenLine = (panel: PanelId, store: StoreData): ResolvedLine => {
   switch (panel) {
-    case "weather":
-      return weatherLine(weather);
     case "schedule":
       return templateLine("open-schedule", { count: String(countOpenSchedule(store)) });
     case "tasks":
     case "news":
     case "requests":
     case "notices":
-    case "login":
     case "settings": {
       const id: FixedLineId = `open-${panel}`;
       return fixedLine(id);
@@ -109,10 +106,10 @@ export const resolveLine = (trigger: SpeechTrigger, context: LineContext): Resol
       return fixedLine(greetingLineId(context.hour));
     case "tap":
       return tapLine(context);
-    case "fall":
-      return fixedLine(rotate(FALL_ROTATION, context.fallIndex));
     case "panel-open":
-      return panelOpenLine(trigger.panel, context.store, context.weather);
+      return panelOpenLine(trigger.panel, context.store);
+    case "weather-open":
+      return weatherLine(context.weather);
     case "news-reaction":
       return newsReactionLine(trigger.newsId, context.store);
     case "request-created":
@@ -122,7 +119,6 @@ export const resolveLine = (trigger: SpeechTrigger, context: LineContext): Resol
       return noticeLine(trigger.noticeId, context.store);
     case "question-asked":
     case "chat-replied":
-    case "login-claimed":
       return fixedLine(trigger.kind);
   }
 };

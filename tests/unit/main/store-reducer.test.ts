@@ -176,30 +176,6 @@ describe("store-reducer", () => {
     expect(applyMutation(fullStore, addSchedule("会議"), now, newId)).toEqual({ ok: false, code: "store-limit-exceeded" });
   });
 
-  it("同じ日の 2 回目のログインの受け取りは store-conflict", () => {
-    const first = unwrap(applyMutation(EMPTY_STORE, { op: "login.claim" }, new Date(2026, 11, 15, 9, 0), newId));
-    const second = applyMutation(first, { op: "login.claim" }, new Date(2026, 11, 15, 21, 0), newId);
-    expect(second).toEqual({ ok: false, code: "store-conflict" });
-  });
-
-  it("前日に続く受け取りは連続日数が 1 増え、1 日空くと 1 に戻る", () => {
-    const claim: StoreMutation = { op: "login.claim" };
-    const first = unwrap(applyMutation(EMPTY_STORE, claim, new Date(2026, 11, 14, 23, 59), newId));
-    const nextDay = unwrap(applyMutation(first, claim, new Date(2026, 11, 15, 0, 1), newId));
-    const afterGap = unwrap(applyMutation(nextDay, claim, new Date(2026, 11, 17, 9, 0), newId));
-    expect([nextDay.login.streakDays, afterGap.login.streakDays]).toEqual([2, 1]);
-
-    const overYear = unwrap(
-      applyMutation(
-        withStore({ login: { streakDays: 4, lastClaimDate: "2026-12-31" } }),
-        claim,
-        new Date(2027, 0, 1, 9, 0),
-        newId,
-      ),
-    );
-    expect(overYear.login).toEqual({ streakDays: 5, lastClaimDate: "2027-01-01" });
-  });
-
   it("依頼を作ると、依頼が open で入り、回収キューに request が queued で積まれる", () => {
     const created = unwrap(applyMutation(EMPTY_STORE, createRequest, now, newId));
     expect(created.orca.outbox.map((e) => [e.kind, e.state])).toEqual([["request", "queued"]]);
@@ -400,6 +376,15 @@ describe("store-reducer", () => {
       updated.settings.weather.cityLabel,
       applyMutation(EMPTY_STORE, { op: "settings.update", settings: broken }, now, newId),
     ]).toEqual(["大阪", { ok: false, code: "store-invalid-input" }]);
+  });
+
+  it("tm-reducer-settings-display: settings.update は、display.framing を含めて設定を置き換える", () => {
+    const chest: Settings = { ...DEFAULT_SETTINGS, display: { framing: "chest" } };
+
+    const next = unwrap(applyMutation(EMPTY_STORE, { op: "settings.update", settings: chest }, now, newId));
+
+    expect(next.settings.display.framing).toBe("chest");
+    expect(next.settings).toEqual(chest);
   });
 
   it("RSS の URL は上限ちょうどの件数なら更新でき、上限 + 1 件は store-limit-exceeded。件数が上限以内で形が誤っていれば store-invalid-input", () => {

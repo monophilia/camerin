@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY_STORE, FIXED_LINES, ORCA_LINES, TAP_ROTATION } from "../../../src/contract/types";
+import { EMPTY_STORE, FIXED_LINES, ORCA_LINES, PANEL_IDS, TAP_ROTATION } from "../../../src/contract/types";
 import type {
   ItemStatus,
   LineContext,
@@ -64,7 +64,8 @@ const baseStore: StoreData = {
 const weather: WeatherView = {
   city: "東京",
   condition: "晴れ",
-  tempC: 12,
+  icon: "mostly-clear",
+  tempC: 18,
   humidityPct: 40,
   hourly: [],
   fetchedAt: AT,
@@ -75,7 +76,6 @@ const contextWith = (overrides: Partial<LineContext>): LineContext => ({
   store: baseStore,
   weather,
   tapIndex: 0,
-  fallIndex: 0,
   link: "connected",
   ...overrides,
 });
@@ -104,9 +104,25 @@ describe("speech-lines", () => {
     expect(resolveLine({ kind: "tap" }, withTapIndex(1)).text).toBe("未完了の予定は2件、確認待ちは1件です。");
   });
 
-  it("ts-speech-weather-unavailable: 天気が取れていない時の天気のパネルは、取得できない旨の定型セリフ", () => {
-    expect(resolveLine({ kind: "panel-open", panel: "weather" }, withoutWeather).fixedLineId).toBe(
-      "weather-unavailable",
+  it("tm-lines-weather-open: weather-open は、天気が在れば都市名・状態・気温を差し込んだセリフ、無ければ取得できない旨のセリフ", () => {
+    const withWeather = resolveLine({ kind: "weather-open" }, at(8));
+    const withoutWeatherLine = resolveLine({ kind: "weather-open" }, withoutWeather);
+
+    expect([withWeather, withoutWeatherLine]).toEqual([
+      expect.objectContaining({ text: "東京は晴れ、気温は18度です。", origin: "template" }),
+      expect.objectContaining({ fixedLineId: "weather-unavailable", origin: "fixed" }),
+    ]);
+  });
+
+  it("tm-lines-panels: 定型セリフを持つパネルは、開くとそのパネルの定型セリフになり、schedule は件数を差し込んだセリフになる", () => {
+    const fixedPanels = PANEL_IDS.filter((panel) => panel !== "schedule");
+    const ctx = at(8);
+
+    expect(fixedPanels.map((panel) => resolveLine({ kind: "panel-open", panel }, ctx).fixedLineId)).toEqual(
+      fixedPanels.map((panel) => `open-${panel}`),
+    );
+    expect(resolveLine({ kind: "panel-open", panel: "schedule" }, ctx).text).toBe(
+      "今日の予定は2件あります。チェックで完了にできます。",
     );
   });
 
