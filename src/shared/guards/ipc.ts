@@ -41,7 +41,6 @@ const MUTATION_GUARDS: { readonly [Op in StoreMutation["op"]]: Guard<MutationOf<
   "chat.send": shape<MutationOf<"chat.send">>({ op: literal("chat.send"), chatId: limited("chatId"), text: limited("text") }),
   "notice.read": shape<MutationOf<"notice.read">>({ op: literal("notice.read"), id: limited("id") }),
   "notice.read-all": shape<MutationOf<"notice.read-all">>({ op: literal("notice.read-all") }),
-  "login.claim": shape<MutationOf<"login.claim">>({ op: literal("login.claim") }),
   "news.ingest-rss": shape<MutationOf<"news.ingest-rss">>({ op: literal("news.ingest-rss"), items: listOf(isRssNewsInput) }),
   "settings.update": shape<MutationOf<"settings.update">>({ op: literal("settings.update"), settings: isSettings }),
 };
@@ -49,12 +48,11 @@ const MUTATION_GUARDS: { readonly [Op in StoreMutation["op"]]: Guard<MutationOf<
 const TRIGGER_GUARDS: { readonly [Kind in SpeechTrigger["kind"]]: Guard<TriggerOf<Kind>> } = {
   greeting: shape<TriggerOf<"greeting">>({ kind: literal("greeting") }),
   tap: shape<TriggerOf<"tap">>({ kind: literal("tap") }),
-  fall: shape<TriggerOf<"fall">>({ kind: literal("fall") }),
   "panel-open": shape<TriggerOf<"panel-open">>({ kind: literal("panel-open"), panel: oneOf(PANEL_IDS) }),
+  "weather-open": shape<TriggerOf<"weather-open">>({ kind: literal("weather-open") }),
   "news-reaction": shape<TriggerOf<"news-reaction">>({ kind: literal("news-reaction"), newsId: limited("newsId") }),
   "request-created": shape<TriggerOf<"request-created">>({ kind: literal("request-created"), requestId: limited("requestId") }),
   "request-replied": shape<TriggerOf<"request-replied">>({ kind: literal("request-replied"), requestId: limited("requestId") }),
-  "login-claimed": shape<TriggerOf<"login-claimed">>({ kind: literal("login-claimed") }),
   notice: shape<TriggerOf<"notice">>({ kind: literal("notice"), noticeId: limited("noticeId") }),
   "question-asked": shape<TriggerOf<"question-asked">>({ kind: literal("question-asked"), questionId: limited("questionId") }),
   "chat-replied": shape<TriggerOf<"chat-replied">>({ kind: literal("chat-replied"), chatId: limited("chatId") }),

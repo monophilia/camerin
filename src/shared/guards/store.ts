@@ -1,7 +1,10 @@
 import {
   CHAT_ROLES,
   CHAT_STATES,
+  DEFAULT_SETTINGS,
+  FRAMING_PREFERENCES,
   ITEM_STATUSES,
+  LEGACY_STORE_KEYS,
   NEWS_SOURCES,
   NOTICE_KINDS,
   OUTBOX_STATES,
@@ -14,7 +17,7 @@ import {
 } from "../../contract/types";
 import type {
   ChatMessage,
-  LoginState,
+  Json,
   NewsItem,
   OrcaChat,
   OrcaData,
@@ -85,11 +88,6 @@ const isRequestItem = shape<RequestItem>({
   replies: listOf(isRequestReply, STORE_LIMITS.repliesPerRequest),
 });
 
-const isLoginState = shape<LoginState>({
-  streakDays: isFiniteNumber,
-  lastClaimDate: nullable(limited("lastClaimDate")),
-});
-
 const within =
   (bounds: Bounds): Guard<number> =>
   (value): value is number =>
@@ -111,6 +109,7 @@ export const isSettings = shape<Settings>({
   news: shape<Settings["news"]>({ feedUrls: listOf(limited("feedUrls"), STORE_LIMITS.feedUrls) }),
   mcp: shape<Settings["mcp"]>({ enabled: isBoolean, port: within(PORT_BOUNDS) }),
   orca: shape<Settings["orca"]>({ appPath: limited("appPath") }),
+  display: shape<Settings["display"]>({ framing: oneOf(FRAMING_PREFERENCES) }),
 });
 
 const isOrcaItem = shape<OrcaItem>({
@@ -236,12 +235,32 @@ const messagesBelongToChats = (orca: OrcaData): boolean => {
 
 const isOrcaData: Guard<OrcaData> = (value): value is OrcaData => isOrcaShape(value) && messagesBelongToChats(value);
 
+type JsonObject = { readonly [key: string]: Json };
+
+const isJsonObject = (value: Json): value is JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
+
+const legacyKeys: readonly string[] = LEGACY_STORE_KEYS;
+
+const withDefaultDisplay = (settings: Json): Json =>
+  isJsonObject(settings) && !Object.hasOwn(settings, "display") ? { ...settings, display: DEFAULT_SETTINGS.display } : settings;
+
+const normalizeEntry = ([key, entry]: readonly [string, Json]): readonly [string, Json] =>
+  key === "settings" ? [key, withDefaultDisplay(entry)] : [key, entry];
+
+export const normalizeStoreJson = (value: Json): Json =>
+  isJsonObject(value)
+    ? Object.fromEntries(
+        Object.entries(value)
+          .filter(([key]) => !legacyKeys.includes(key))
+          .map(normalizeEntry),
+      )
+    : value;
+
 export const isStoreData = shape<StoreData>({
   version: literal(1),
   schedule: listOf(isScheduleItem, STORE_LIMITS.schedule),
   news: listOf(isNewsItem, STORE_LIMITS.news),
   requests: listOf(isRequestItem, STORE_LIMITS.requests),
-  login: isLoginState,
   settings: isSettings,
   orca: isOrcaData,
 });

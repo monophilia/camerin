@@ -1,28 +1,30 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import {
-  DEFAULT_ROOM_LAYOUT,
-  DEFAULT_SETTINGS,
-  EMPTY_STORE,
-  FIELD_CHAR_LIMITS,
-  NAVIGATION,
-  STORE_LIMITS,
-} from "../../../src/contract/types";
+import { ASSET_PATHS, DEFAULT_SETTINGS, EMPTY_STORE, FIELD_CHAR_LIMITS, STORE_LIMITS } from "../../../src/contract/types";
 import type {
   ChatMessage,
   Json,
   OrcaChat,
   OrcaItem,
+  RigManifest,
+  RigPartSpec,
   ScheduleItem,
+  SideRigManifest,
   SpeechTrigger,
   StoreData,
   StoreMutation,
   VoiceManifest,
 } from "../../../src/contract/types";
 import { isSpeechTrigger, isStoreMutation } from "../../../src/shared/guards/ipc";
-import { isRoomLayout, isVoiceManifest, parseRoomLayout } from "../../../src/shared/guards/layout";
-import { isSettings, isStoreData } from "../../../src/shared/guards/store";
+import { isRigManifest, isSideRigManifest } from "../../../src/shared/guards/rig";
+import { isSettings, isStoreData, normalizeStoreJson } from "../../../src/shared/guards/store";
+import { parseVoiceManifest } from "../../../src/shared/guards/voice";
 
 const AT = "2026-12-15T09:00:00+09:00";
+
+const bundledAssetRoot = fileURLToPath(new URL("../../../assets", import.meta.url));
 
 const scheduleItem = (n: number): ScheduleItem => ({
   id: `s${n}`,
@@ -72,13 +74,13 @@ const fullStore: StoreData = {
       replies: [{ at: AT, text: "了解" }],
     },
   ],
-  login: { streakDays: 3, lastClaimDate: "2026-12-14" },
   settings: {
     voice: { enabled: false, volume: 0.5, engine: "aivis", enginePath: "/path/to/run", speakerStyleId: 3 },
     weather: { latitude: 35.68, longitude: 139.76, cityLabel: "東京" },
     news: { feedUrls: ["https://example.com/feed.xml"] },
     mcp: { enabled: true, port: 47821 },
     orca: { appPath: "/Applications/Orca.app" },
+    display: { framing: "waist" },
   },
   orca: {
     items: [orcaItem, { ...orcaItem, number: 2, chatId: "c1" }],
@@ -130,7 +132,6 @@ const validMutations: readonly StoreMutation[] = [
   { op: "chat.send", chatId: "c1", text: "こんにちは" },
   { op: "notice.read", id: "no1" },
   { op: "notice.read-all" },
-  { op: "login.claim" },
   { op: "news.ingest-rss", items: [{ title: "見出し", url: "https://example.com/a", publishedAt: AT, tag: "tech" }] },
   { op: "settings.update", settings: DEFAULT_SETTINGS },
 ];
@@ -138,18 +139,27 @@ const validMutations: readonly StoreMutation[] = [
 const validTriggers: readonly SpeechTrigger[] = [
   { kind: "greeting" },
   { kind: "tap" },
-  { kind: "fall" },
   { kind: "panel-open", panel: "schedule" },
+  { kind: "weather-open" },
   { kind: "news-reaction", newsId: "n1" },
   { kind: "request-created", requestId: "r1" },
   { kind: "request-replied", requestId: "r1" },
-  { kind: "login-claimed" },
   { kind: "notice", noticeId: "no1" },
   { kind: "question-asked", questionId: "q1" },
   { kind: "chat-replied", chatId: "c1" },
 ];
 
-const layoutJson = (): Json => JSON.parse(JSON.stringify(DEFAULT_ROOM_LAYOUT));
+const legacyLogin = { streakDays: 3, lastClaimDate: "2026-12-14" };
+
+const settingsWithoutDisplay = {
+  voice: fullStore.settings.voice,
+  weather: fullStore.settings.weather,
+  news: fullStore.settings.news,
+  mcp: fullStore.settings.mcp,
+  orca: fullStore.settings.orca,
+};
+
+const hasKey = (value: Json, key: string): boolean => typeof value === "object" && value !== null && Object.hasOwn(value, key);
 
 describe("保存データの型ガード", () => {
   it("ts-guard-store-limit: 予定が上限ちょうどは通り、上限より 1 件多いと通らない", () => {
@@ -224,6 +234,29 @@ describe("保存データの型ガード", () => {
       false,
     ]);
   });
+
+  it("ts-settings-framing: display.framing が 3 つの値のどれでもない設定は型ガードを通らない", () => {
+    expect(isSettings({ ...DEFAULT_SETTINGS, display: { framing: "full" } })).toBe(false);
+  });
+});
+
+describe("保存データの正規化", () => {
+  it("ts-store-normalize-login: login の鍵が在る古い保存データは、正規化の後に型ガードを通り、login を持たない", () => {
+    const normalized = normalizeStoreJson({ ...fullStore, login: legacyLogin });
+    expect({ valid: isStoreData(normalized), hasLogin: hasKey(normalized, "login") }).toEqual({ valid: true, hasLogin: false });
+  });
+
+  it("ts-store-normalize-display: settings に display が無い古い保存データは、正規化で既定の画角（auto）が入る", () => {
+    const normalized = normalizeStoreJson({ ...fullStore, settings: settingsWithoutDisplay });
+    expect(normalized).toHaveProperty(["settings", "display"], { framing: "auto" });
+  });
+
+  it("ts-store-normalize-keep: 正規化は、いまの形の保存データを変えず、引数を書き換えない", () => {
+    const legacy = { ...fullStore, login: legacyLogin, settings: settingsWithoutDisplay };
+    const legacyBefore = structuredClone(legacy);
+    normalizeStoreJson(legacy);
+    expect([normalizeStoreJson(fullStore), legacy]).toEqual([fullStore, legacyBefore]);
+  });
 });
 
 describe("IPC の引数の型ガード", () => {
@@ -259,48 +292,75 @@ describe("IPC の引数の型ガード", () => {
       false,
     ]);
   });
+
+  it("tm-ipc-no-login: login.claim の操作と、fall・login-claimed のきっかけは型ガードを通らない", () => {
+    expect([isStoreMutation({ op: "login.claim" }), isSpeechTrigger({ kind: "fall" }), isSpeechTrigger({ kind: "login-claimed" })]).toEqual([
+      false,
+      false,
+      false,
+    ]);
+  });
+
+  it("tm-ipc-weather-open: weather-open のきっかけは型ガードを通り、消したパネル（weather・login）の panel-open は通らない", () => {
+    expect([
+      isSpeechTrigger({ kind: "weather-open" }),
+      isSpeechTrigger({ kind: "panel-open", panel: "weather" }),
+      isSpeechTrigger({ kind: "panel-open", panel: "login" }),
+    ]).toEqual([true, false, false]);
+  });
 });
 
-describe("部屋の配置と音声の一覧の型ガード", () => {
-  it("ts-guard-layout-ok: DEFAULT_ROOM_LAYOUT を JSON にして読み戻すと通る", () => {
-    expect(parseRoomLayout(JSON.parse(JSON.stringify(DEFAULT_ROOM_LAYOUT))).ok).toBe(true);
-  });
+describe("音声の一覧の読み取り", () => {
+  const voiceEntry = (lineId: string) => ({ lineId, textSha256: "ab".repeat(32), speakerStyleId: 1, file: `voice/${lineId}.wav` });
 
-  it("ts-guard-layout-unknown: 未知のインタラクションの種類、未知のクリップ名、上限を超えるグリッドは layout-invalid", () => {
-    const unknownInteraction: Json = {
-      ...DEFAULT_ROOM_LAYOUT,
-      nodes: DEFAULT_ROOM_LAYOUT.nodes.map((node) => ({
-        ...node,
-        interactions: node.interactions.map((interaction) => ({ ...interaction, type: "stand" })),
-      })),
-    };
-    const unknownClip: Json = {
-      ...DEFAULT_ROOM_LAYOUT,
-      peekSpots: DEFAULT_ROOM_LAYOUT.peekSpots.map((spot) => ({ ...spot, clip: "dance" })),
-    };
-    const overGrid: Json = {
-      ...DEFAULT_ROOM_LAYOUT,
-      grid: { ...DEFAULT_ROOM_LAYOUT.grid, cols: NAVIGATION.maxCols + 1 },
-    };
-    const results = [unknownInteraction, unknownClip, overGrid].map(parseRoomLayout);
-    expect(results.map((r) => (r.ok ? "ok" : r.code))).toEqual(["layout-invalid", "layout-invalid", "layout-invalid"]);
-  });
+  const voiceManifestOf = (lineIds: readonly string[]) => ({ version: 1, engine: "aivis", entries: lineIds.map(voiceEntry) });
 
-  it("経由地がセルの中心から外れた配置は layout-invalid", () => {
-    const offCenter: Json = {
-      ...DEFAULT_ROOM_LAYOUT,
-      waypoints: DEFAULT_ROOM_LAYOUT.waypoints.map((waypoint) => ({ ...waypoint, x: waypoint.x + NAVIGATION.cellSizeM / 2 })),
-    };
-    expect([parseRoomLayout(layoutJson()).ok, isRoomLayout(offCenter)]).toEqual([true, false]);
-  });
-
-  it("音声の一覧は契約の型どおりなら通り、未知のセリフの ID があれば通らない", () => {
+  it("契約の型どおりの音声の一覧は、そのまま返る", () => {
     const manifest: VoiceManifest = {
       version: 1,
       engine: "aivis",
-      entries: [{ lineId: "greet-morning", textSha256: "ab".repeat(32), speakerStyleId: 1, file: "voice/greet-morning.wav" }],
+      entries: [
+        { lineId: "greet-morning", textSha256: "ab".repeat(32), speakerStyleId: 1, file: "voice/greet-morning.wav" },
+        { lineId: "tap-1", textSha256: "cd".repeat(32), speakerStyleId: 1, file: "voice/tap-1.wav" },
+      ],
     };
-    const unknownLine = { ...manifest, entries: [{ ...manifest.entries[0], lineId: "unknown-line" }] };
-    expect([isVoiceManifest(manifest), isVoiceManifest(unknownLine)]).toEqual([true, false]);
+    expect(parseVoiceManifest(manifest)).toEqual(manifest);
+  });
+
+  it("ts-voice-unknown-line: 音声の一覧は、台帳に無い lineId のエントリだけを捨て、残りを返す", () => {
+    const withLoginEntry = voiceManifestOf(["login-claimed", "tap-1"]);
+    expect(parseVoiceManifest(withLoginEntry)?.entries.map((entry) => entry.lineId)).toEqual(["tap-1"]);
+  });
+
+  it("ts-voice-invalid: 形の合わない音声の一覧は null", () => {
+    const unknownEngine = { ...voiceManifestOf(["tap-1"]), engine: "unknown-engine" };
+    expect([parseVoiceManifest({ entries: 1 }), parseVoiceManifest(unknownEngine)]).toEqual([null, null]);
+  });
+});
+
+describe("リグの定義の型ガード", () => {
+  const readRigJson = (path: string) => JSON.parse(readFileSync(join(bundledAssetRoot, path), "utf8"));
+
+  const front: RigManifest = readRigJson(ASSET_PATHS.rig);
+  const side: SideRigManifest = readRigJson(ASSET_PATHS.sideRig);
+
+  const omitKey = (record: object, key: string) => Object.fromEntries(Object.entries(record).filter(([name]) => name !== key));
+
+  const withFirstPart = (change: (part: RigPartSpec) => unknown) => ({
+    ...front,
+    parts: front.parts.map((part, index) => (index === 0 ? change(part) : part)),
+  });
+
+  it("ts-rig-guard-ok: assets/rig の rig.json と side_rig.json は型ガードを通る（型に無い鍵が在っても通る）", () => {
+    expect([isRigManifest(front), isSideRigManifest(side)]).toEqual([true, true]);
+  });
+
+  it("ts-rig-guard-ng: parts が配列でない・bounds の欠け・pivot が 2 要素でない定義は型ガードを通らない", () => {
+    const broken = [
+      { ...front, parts: "none" },
+      withFirstPart((part) => omitKey(part, "bounds")),
+      withFirstPart((part) => ({ ...part, pivot: [1, 2, 3] })),
+    ];
+    expect(broken.map(isRigManifest)).toEqual([false, false, false]);
   });
 });

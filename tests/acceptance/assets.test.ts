@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { ASSET_PATHS } from "../../src/contract/types";
 import type { Json, VoiceManifest, VoiceManifestEntry } from "../../src/contract/types";
-import { isVoiceManifest } from "../../src/shared/guards/layout";
+import { parseVoiceManifest } from "../../src/shared/guards/voice";
 
 const bundledAssetRoot = fileURLToPath(new URL("../../assets", import.meta.url));
 
@@ -19,8 +19,9 @@ const isFileUnderVoiceDir = (assetRoot: string, file: string): boolean => {
 
 const inspectVoiceAssets = (assetRoot: string): VoiceInspection => {
   const parsed: Json = JSON.parse(readFileSync(join(assetRoot, ASSET_PATHS.voiceManifest), "utf8"));
-  return isVoiceManifest(parsed)
-    ? { shapeValid: true, missingFiles: parsed.entries.map(({ file }) => file).filter((file) => !isFileUnderVoiceDir(assetRoot, file)) }
+  const manifest = parseVoiceManifest(parsed);
+  return manifest !== null
+    ? { shapeValid: true, missingFiles: manifest.entries.map(({ file }) => file).filter((file) => !isFileUnderVoiceDir(assetRoot, file)) }
     : { shapeValid: false, missingFiles: [] };
 };
 
@@ -59,13 +60,13 @@ describe("同梱の音声の受け入れ", () => {
     expect(missingFiles).toEqual([]);
   });
 
-  it("ta-prebuild-voice-manifest: 形の誤った manifest は shapeValid が false になる", () => {
+  it("ta-prebuild-voice-manifest: 形の誤った manifest は shapeValid が false になり、台帳に無い lineId のエントリは捨てられて形の誤りにならない", () => {
     const wrongEngine = makeAssetRoot({ version: 1, engine: "unknown-engine", entries: [] }, []);
     const unknownLine = makeAssetRoot({ ...manifestOf([]), entries: [{ ...entry("voice/greet-morning.wav"), lineId: "unknown-line" }] }, [
       "voice/greet-morning.wav",
     ]);
 
-    expect([inspectVoiceAssets(wrongEngine).shapeValid, inspectVoiceAssets(unknownLine).shapeValid]).toEqual([false, false]);
+    expect([inspectVoiceAssets(wrongEngine).shapeValid, inspectVoiceAssets(unknownLine).shapeValid]).toEqual([false, true]);
   });
 
   it("ta-prebuild-voice-manifest: 存在しないファイルを指すエントリと voice/ の外を指すエントリは missingFiles に入り、voice/ の下に在るファイルは入らない", () => {
