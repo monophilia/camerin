@@ -83,9 +83,18 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     character.current?.requestSpeech(trigger);
   };
 
+  const announce = (text: string): void => {
+    const runtime = character.current;
+    if (runtime === null) {
+      shell.setBubble(text, false);
+      return;
+    }
+    runtime.announce(text);
+  };
+
   const send = async (mutation: StoreMutation): Promise<Result<StoreData, StoreFailure | IpcFailure>> => {
     const reply = await api.storeMutate(mutation);
-    if (!reply.ok && reply.code === "store-io") shell.setBubble(LABELS.storeFailed, false);
+    if (!reply.ok && reply.code === "store-io") announce(LABELS.storeFailed);
     return reply;
   };
 
@@ -140,7 +149,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const openOrca = async (): Promise<void> => {
     try {
       const reply = await api.orcaOpen();
-      if (!reply.ok) shell.setBubble(LABELS.orcaMissing, false);
+      if (!reply.ok) announce(LABELS.orcaMissing);
     } catch {
       return;
     }

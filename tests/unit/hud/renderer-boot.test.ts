@@ -46,6 +46,7 @@ const AT = "2026-12-15T09:00:00.000Z";
 const NOW = new Date(2026, 11, 15, 9, 0);
 const LINE_MS = 1000;
 const STEP_MS = 100;
+const TELL_MS = 5000;
 
 const AUTO: PresenceNotice = { mode: "auto", intent: "autonomous", onBattery: false };
 const MANUAL: PresenceNotice = { mode: "manual", intent: "attentive", onBattery: false };
@@ -735,27 +736,113 @@ describe("renderer の組み立て: 保存の失敗", () => {
   };
 
   it("予定の追加が store-io で失敗すると、吹き出しに保存できなかった旨が出る", async () => {
-    const { api } = await addSchedule("store-io");
+    const { api, advance } = await addSchedule("store-io");
+    await advance(TELL_MS);
     expect([api.mutations.map((mutation) => mutation.op), text("bubble")]).toEqual([["schedule.add"], "保存できませんでした。"]);
   });
 
   it("予定の追加がほかの失敗コード（store-limit-exceeded）で失敗した時は、吹き出しに出さない", async () => {
-    await addSchedule("store-limit-exceeded");
-    expect(text("bubble")).toBe("");
+    const { advance } = await addSchedule("store-limit-exceeded");
+    await advance(TELL_MS);
+    expect(text("bubble")).toBe("panel-open");
+  });
+
+  it("シーンの起動を待っている間に予定の追加が store-io で失敗しても、吹き出しに保存できなかった旨がすぐ出る", async () => {
+    const studio = createStudio();
+    const scene = createScene();
+    const api = createApi(studio, { store: EMPTY_STORE, presence: AUTO, link: "disconnected" });
+    api.mutateReply.current = () => ({ ok: false, code: "store-io" });
+    const canvas = document.createElement("canvas");
+    const hudRoot = document.createElement("div");
+    document.body.replaceChildren(canvas, hudRoot);
+    const sceneReady = gate();
+    const booted = bootRenderer({
+      api: api.api,
+      canvas,
+      hudRoot,
+      audio: studio.audio,
+      rng: createRng(7),
+      clock: () => NOW,
+      bootScene: async () => {
+        await sceneReady.promise;
+        return { ok: true, value: scene.handles };
+      },
+    });
+    click("launcher:schedule");
+    await flush();
+    const title = field("title");
+    if (title !== null) title.value = "会議";
+    document.querySelector<HTMLElement>('[name="add"]')?.click();
+    await flush();
+    const whileWaiting = text("bubble");
+    sceneReady.open();
+    await booted;
+    expect([api.mutations.map((mutation) => mutation.op), whileWaiting]).toEqual([["schedule.add"], "保存できませんでした。"]);
   });
 });
 
 describe("renderer の組み立て: 「Orca を開く」", () => {
   it("開く操作が orca-app-missing を返すと、吹き出しに見つからなかった旨が出る。成功した時は出ない", async () => {
-    const { api } = await boot({ store: ORCA_STORE, link: "connected" });
+    const { api, advance } = await boot({ store: ORCA_STORE, link: "connected" });
     click("orca-open-button");
     await flush();
+    await advance(TELL_MS);
     const afterSuccess = text("bubble");
     api.orcaOpenReply.current = { ok: false, code: "orca-app-missing" };
     click("orca-open-button");
     await flush();
+    await advance(TELL_MS);
     expect([afterSuccess, text("bubble")]).toEqual(["", "Orca.app が見つかりませんでした。設定でパスを確かめてください。"]);
   });
+});
+
+describe("renderer の組み立て: セリフの再生中の失敗の知らせ", () => {
+  type Harness = Awaited<ReturnType<typeof boot>>;
+
+  const FAILURES = [
+    {
+      name: "保存の失敗（store-io）",
+      message: "保存できませんでした。",
+      ready: async (): Promise<Harness> => {
+        const harness = await boot();
+        click("launcher:schedule");
+        await flush();
+        await harness.advance(TELL_MS);
+        return harness;
+      },
+      fail: async ({ api }: Harness): Promise<void> => {
+        api.mutateReply.current = () => ({ ok: false, code: "store-io" });
+        const title = field("title");
+        if (title !== null) title.value = "会議";
+        document.querySelector<HTMLElement>('[name="add"]')?.click();
+        await flush();
+      },
+    },
+    {
+      name: "Orca.app が見つからない（orca-app-missing）",
+      message: "Orca.app が見つかりませんでした。設定でパスを確かめてください。",
+      ready: (): Promise<Harness> => boot({ store: ORCA_STORE, link: "connected" }),
+      fail: async ({ api }: Harness): Promise<void> => {
+        api.orcaOpenReply.current = { ok: false, code: "orca-app-missing" };
+        click("orca-open-button");
+        await flush();
+      },
+    },
+  ];
+
+  it.each(FAILURES)(
+    "$name: セリフの再生中に起きても、次の tick で失敗の文言の先頭から出て、文字送りが終わると全文が残る",
+    async ({ message, ready, fail }) => {
+      const harness = await ready();
+      harness.api.emit.push(harness.studio.payloadOf("お知らせです"));
+      await harness.advance(300);
+      await fail(harness);
+      await harness.advance(STEP_MS);
+      const afterTick = text("bubble") ?? "";
+      await harness.advance(TELL_MS);
+      expect([afterTick !== "" && message.startsWith(afterTick), text("bubble")]).toEqual([true, message]);
+    },
+  );
 });
 
 describe("renderer の組み立て: 通知のパネルの既読", () => {

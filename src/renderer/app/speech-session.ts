@@ -20,6 +20,7 @@ type Slot = { readonly entry: Entry };
 export type SpeechSession = {
   request(trigger: SpeechTrigger): void;
   push(payload: SpeechPayload): void;
+  announce(text: string): void;
   tick(dtMs: number): void;
   speaking(): boolean;
   discard(): void;
@@ -46,6 +47,7 @@ export const createSpeechSession = (deps: SessionDeps): SpeechSession => {
   const playing: { current: Slot | null } = { current: null };
   const waiting: { current: readonly Entry[] } = { current: [] };
   const held = { current: false };
+  const announced = { current: 0 };
 
   const settle = (slot: Slot): void => {
     if (current.current !== slot) return;
@@ -118,6 +120,21 @@ export const createSpeechSession = (deps: SessionDeps): SpeechSession => {
     push: (payload) => {
       if (!deps.canSpeak()) return;
       enqueue({ payload: Promise.resolve(payload), interrupts: false });
+    },
+    announce: (text) => {
+      if (!deps.canSpeak()) return;
+      announced.current += 1;
+      const payload: SpeechPayload = {
+        utteranceId: `announce-${announced.current}`,
+        text,
+        expression: "neutral",
+        origin: "fixed",
+        wav: null,
+        timeline: null,
+        voiceStatus: "muted",
+      };
+      const place = held.current ? enqueue : interrupt;
+      place({ payload: Promise.resolve(payload), interrupts: true });
     },
     tick: (dtMs) => {
       deps.player.tick(dtMs);
