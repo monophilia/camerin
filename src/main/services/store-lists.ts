@@ -20,6 +20,8 @@ export const messageBound = (chatId: string): Bound<ChatMessage> => ({
 
 export const withOrca = (store: StoreData, orca: Partial<OrcaData>): StoreData => ({ ...store, orca: { ...store.orca, ...orca } });
 
+export const outOfRange = (index: number, length: number): boolean => !Number.isInteger(index) || index < 0 || index >= length;
+
 export const exceedsRejectBound = <T>(list: readonly T[], bound: Bound<T>): boolean =>
   bound.policy === "reject" && list.length > bound.limit;
 

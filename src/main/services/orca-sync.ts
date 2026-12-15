@@ -18,7 +18,7 @@ import type {
 } from "../../contract/types";
 import { isStoreData } from "../../shared/guards/store";
 import { questionTransition, stepQuestions, stepRequests } from "./lifecycle";
-import { type Bound, NEWS_BOUND, SCHEDULE_BOUND, appendBounded, exceedsRejectBound, messageBound, withOrca } from "./store-lists";
+import { type Bound, NEWS_BOUND, SCHEDULE_BOUND, appendBounded, exceedsRejectBound, messageBound, outOfRange, withOrca } from "./store-lists";
 
 type Applied = Result<{ readonly store: StoreData; readonly output: OrcaCommandOutput }, StoreFailure>;
 type Input<Tool extends keyof McpToolInputs> = McpToolInputs[Tool];
@@ -45,8 +45,6 @@ const byStatusThenNewest = (a: OrcaItem, b: OrcaItem): number =>
   ITEM_STATUSES.indexOf(a.status) - ITEM_STATUSES.indexOf(b.status) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || 0;
 
 const sortItems = (items: readonly OrcaItem[]): readonly OrcaItem[] => items.toSorted(byStatusThenNewest);
-
-const outOfRange = (index: number, length: number): boolean => !Number.isInteger(index) || index < 0 || index >= length;
 
 const violatesAskRule = (input: Input<"ask_question">): boolean =>
   (input.options.length === 0 && !input.allowFreeText) ||

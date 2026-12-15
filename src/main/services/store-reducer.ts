@@ -15,7 +15,7 @@ import type {
 } from "../../contract/types";
 import { isStoreData } from "../../shared/guards/store";
 import { stepQuestions } from "./lifecycle";
-import { type Bound, NEWS_BOUND, SCHEDULE_BOUND, appendBounded, exceedsRejectBound, messageBound, withOrca } from "./store-lists";
+import { type Bound, NEWS_BOUND, SCHEDULE_BOUND, appendBounded, exceedsRejectBound, messageBound, outOfRange, withOrca } from "./store-lists";
 
 type Applied = Result<StoreData, StoreFailure>;
 type Mutation<Op extends StoreMutation["op"]> = Extract<StoreMutation, { readonly op: Op }>;
@@ -49,6 +49,8 @@ const previousDay = (date: Date): Date => new Date(date.getFullYear(), date.getM
 const violatesQuestionRule = (question: OrcaQuestion, selected: readonly number[], freeText: string | null): boolean =>
   (!question.multi && selected.length > 1) ||
   (selected.length === 0 && freeText === null) ||
+  selected.some((index) => outOfRange(index, question.options.length)) ||
+  new Set(selected).size !== selected.length ||
   (!question.allowFreeText && freeText !== null);
 
 const addSchedule = (store: StoreData, mutation: Mutation<"schedule.add">, newId: () => string): Applied => {

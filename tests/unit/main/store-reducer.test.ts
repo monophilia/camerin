@@ -240,6 +240,42 @@ describe("store-reducer", () => {
     ]);
   });
 
+  it("選択の添字が options の件数以上、または重複していると store-invalid-input で、回収キューに積まれない", () => {
+    const store = withOrca({
+      questions: [question({ id: "single" }), question({ id: "multi", multi: true })],
+    });
+    const outOfRange = applyMutation(store, answerOf("single", [3], null), now, newId);
+    const duplicated = applyMutation(store, answerOf("multi", [1, 1], null), now, newId);
+    expect([codeOf(outOfRange), codeOf(duplicated)]).toEqual(["store-invalid-input", "store-invalid-input"]);
+  });
+
+  it("選択の添字が options の範囲内で重複が無ければ、回収キューに積まれる", () => {
+    const store = withOrca({
+      questions: [question({ id: "single" }), question({ id: "multi", multi: true })],
+    });
+    const single = unwrap(applyMutation(store, answerOf("single", [0], null), now, newId));
+    const multi = unwrap(applyMutation(store, answerOf("multi", [0, 2], null), now, newId));
+    expect([single.orca.outbox[0], multi.orca.outbox[0]]).toEqual([
+      expect.objectContaining({ kind: "answer", questionId: "single", selected: [0] }),
+      expect.objectContaining({ kind: "answer", questionId: "multi", selected: [0, 2] }),
+    ]);
+  });
+
+  it.each([
+    { name: "負の添字", options: 3, selected: [-1], freeText: null, expected: "store-invalid-input" },
+    { name: "整数でない添字", options: 3, selected: [1.5], freeText: null, expected: "store-invalid-input" },
+    { name: "options が 0 件の質問への添字", options: 0, selected: [0], freeText: "自由入力", expected: "store-invalid-input" },
+    { name: "options が 0 件で選択なし・自由入力あり", options: 0, selected: [], freeText: "自由入力", expected: "ok" },
+  ])("選択の添字の境界: $name は $expected", ({ options, selected, freeText, expected }) => {
+    const target = question({
+      allowFreeText: true,
+      recommended: null,
+      options: Array.from({ length: options }, (_, index) => ({ label: `選択${index}`, detail: null })),
+    });
+    const result = applyMutation(withOrca({ questions: [target] }), answerOf("q1", selected, freeText), now, newId);
+    expect(codeOf(result)).toBe(expected);
+  });
+
   it("無いチャット・無い質問・無い通知は store-not-found、回答済みの質問への回答は store-conflict", () => {
     const store = withOrca({ chats: [chat], questions: [question({ answered: true })], notices: [notice(1, false)] });
     expect([
