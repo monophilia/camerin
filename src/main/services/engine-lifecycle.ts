@@ -17,7 +17,10 @@ export interface EngineLifecycle {
 
 type EnsureResult = Result<EngineOwnership, TtsFailure>;
 
+const CLOSED: EnsureResult = { ok: false, code: "tts-engine-missing" };
+
 export const createEngineLifecycle = (ports: EngineLifecyclePorts): EngineLifecycle => {
+  const closedRef: { current: boolean } = { current: false };
   const ownershipRef: { current: EngineOwnership } = { current: "stopped" };
   const handleRef: { current: EngineHandle | null } = { current: null };
   const startRef: { current: Promise<EnsureResult> | null } = { current: null };
@@ -54,25 +57,34 @@ export const createEngineLifecycle = (ports: EngineLifecyclePorts): EngineLifecy
 
   const waitHealthy = async (deadline: number): Promise<boolean> => {
     if (await ports.health()) return true;
-    if (ports.clock.now() >= deadline) return false;
+    if (closedRef.current || ports.clock.now() >= deadline) return false;
     await sleep(TTS.healthPollMs);
     return waitHealthy(deadline);
   };
 
   const start = async (path: string): Promise<EnsureResult> => {
     await stopRef.current;
-    if (await ports.health()) {
+    if (closedRef.current) return CLOSED;
+    const healthy = await ports.health();
+    if (closedRef.current) return CLOSED;
+    if (healthy) {
       ownershipRef.current = ownershipRef.current === "owned" ? "owned" : "external";
       noteUse();
       return { ok: true, value: ownershipRef.current };
     }
     await stopOwned();
+    if (closedRef.current) return CLOSED;
     ownershipRef.current = "stopped";
     const spawned = ports.spawn(path);
     if (!spawned.ok) return { ok: false, code: spawned.code };
     handleRef.current = spawned.value;
     ownershipRef.current = "starting";
-    if (!(await waitHealthy(ports.clock.now() + TTS.engineStartTimeoutMs))) {
+    const ready = await waitHealthy(ports.clock.now() + TTS.engineStartTimeoutMs);
+    if (closedRef.current) {
+      await stopOwned();
+      return CLOSED;
+    }
+    if (!ready) {
       await stopOwned();
       return { ok: false, code: "tts-start-timeout" };
     }
@@ -81,7 +93,13 @@ export const createEngineLifecycle = (ports: EngineLifecyclePorts): EngineLifecy
     return { ok: true, value: "owned" };
   };
 
+  const shutdown = (): Promise<void> => {
+    closedRef.current = true;
+    return stopOwned();
+  };
+
   const ensureRunning = (path: string): Promise<EnsureResult> => {
+    if (closedRef.current) return Promise.resolve(CLOSED);
     if (startRef.current !== null) return startRef.current;
     const running = start(path).finally(() => {
       startRef.current = null;
@@ -90,5 +108,5 @@ export const createEngineLifecycle = (ports: EngineLifecyclePorts): EngineLifecy
     return running;
   };
 
-  return { ensureRunning, noteUse, shutdown: stopOwned, ownership: () => ownershipRef.current };
+  return { ensureRunning, noteUse, shutdown, ownership: () => ownershipRef.current };
 };

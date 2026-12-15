@@ -1,5 +1,6 @@
 import { BrowserWindow } from "electron";
 import { APP_DISPLAY_NAME } from "../../shared/app-identity";
+import { isPermissionAllowed } from "./permission";
 
 const WINDOW_SIZE = { width: 1280, height: 800 } as const;
 
@@ -17,9 +18,11 @@ export const createRoomWindow = (preloadPath: string): BrowserWindow => {
     event.preventDefault();
   });
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  window.webContents.session.setPermissionRequestHandler((_webContents, _permission, callback) => {
-    callback(false);
+  window.webContents.session.setPermissionRequestHandler((_webContents, permission, callback, details) => {
+    callback(isPermissionAllowed(permission, details.requestingUrl));
   });
-  window.webContents.session.setPermissionCheckHandler(() => false);
+  window.webContents.session.setPermissionCheckHandler((_webContents, permission, _requestingOrigin, details) =>
+    isPermissionAllowed(permission, details.requestingUrl ?? ""),
+  );
   return window;
 };
