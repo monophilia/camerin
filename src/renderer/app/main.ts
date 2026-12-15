@@ -207,6 +207,10 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     if (!canOpen(panel)) return;
     openTicket.current += 1;
     const mine = openTicket.current;
+    if (shell.openedPanel() === panel) {
+      shell.closePanel();
+      return;
+    }
     await prepare(panel);
     if (mine !== openTicket.current || !canOpen(panel)) return;
     draw(panel, null);

@@ -395,6 +395,20 @@ describe("renderer の組み立て: HUD", () => {
     expect([api.requests[0], scheduleCount]).toEqual([{ kind: "greeting" }, "2"]);
   });
 
+  it("ランチャーで、開いているパネルと同じ項目をもう一度押すとパネルが閉じ、panel-open のセリフの要求は最初の 1 回だけになる", async () => {
+    const { api } = await boot({ store: ORCA_STORE, link: "connected" });
+    click("launcher:tasks");
+    await flush();
+    const opened = marks().includes("panel");
+    click("launcher:tasks");
+    await flush();
+    expect([
+      opened,
+      marks().includes("panel"),
+      api.requests.filter((trigger) => trigger.kind === "panel-open").length,
+    ]).toEqual([true, false, 1]);
+  });
+
   it("ts-boot-panel: 天気のパネルは天気の取得が終わってから panel-open のセリフを要求し、ニュースのパネルは取得した RSS を保存する", async () => {
     const { api } = await boot();
     click("launcher:weather");
