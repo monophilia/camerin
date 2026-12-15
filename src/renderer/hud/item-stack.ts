@@ -8,7 +8,8 @@ type Actions = {
   openOrca(): void;
 };
 type OpenStatus = (typeof OPEN_ITEM_STATUSES)[number];
-type WantedCard = { readonly key: string; readonly signature: string; build(): HTMLElement };
+type Header = { readonly signature: string; readonly element: HTMLElement };
+type Card = { readonly element: HTMLElement; readonly header: Header | null; readonly button: HTMLButtonElement };
 
 const orcaMark = (mark: (typeof ORCA_ONLY_UI)[number]): string => mark;
 const ITEM_STACK = orcaMark("item-stack");
@@ -90,82 +91,112 @@ const openButton = (actions: Actions): HTMLButtonElement => {
   return element;
 };
 
-const itemCard = (
-  item: OrcaItem,
-  status: OpenStatus,
-  questions: readonly OrcaQuestion[],
-  actions: Actions,
-  onAnswered: () => void,
-): HTMLElement => {
-  const marks: Attributes = questions.length === 0 ? {} : { [UI_ATTRIBUTE]: QUESTION_CARD };
-  return make("article", { class: "stack-card", "data-card": "item", "data-status": status, ...marks }, [
-    make("header", { class: "card-header" }, [
-      make("span", { class: "card-status" }, [STATUS_LABELS[status]]),
-      make("h3", { class: "card-title" }, [item.title]),
-    ]),
-    ...questions.map((question) => questionBlock(question, actions, onAnswered)),
-    openButton(actions),
-  ]);
+const itemHeader = (item: OrcaItem, status: OpenStatus): Header => ({
+  signature: JSON.stringify([status, item.title]),
+  element: make("header", { class: "card-header" }, [
+    make("span", { class: "card-status" }, [STATUS_LABELS[status]]),
+    make("h3", { class: "card-title" }, [item.title]),
+  ]),
+});
+
+const setMark = (element: HTMLElement, mark: string | null): void => {
+  if (mark === null) return element.removeAttribute(UI_ATTRIBUTE);
+  element.setAttribute(UI_ATTRIBUTE, mark);
 };
 
-const questionCard = (question: OrcaQuestion, actions: Actions, onAnswered: () => void): HTMLElement =>
-  make("article", { class: "stack-card", "data-card": "question", [UI_ATTRIBUTE]: QUESTION_CARD }, [
-    questionBlock(question, actions, onAnswered),
-    openButton(actions),
-  ]);
+const syncChildren = (parent: HTMLElement, wanted: readonly HTMLElement[]): void => {
+  const keep = new Set<Element>(wanted);
+  for (const child of Array.from(parent.children)) if (!keep.has(child)) child.remove();
+  for (const [index, element] of wanted.entries()) {
+    if (parent.children[index] !== element) parent.insertBefore(element, parent.children[index] ?? null);
+  }
+};
 
 export const createItemStack = (root: HTMLElement, actions: Actions): { render(orca: OrcaData, link: OrcaLinkState): void } => {
   const stack = make("section", { [UI_ATTRIBUTE]: ITEM_STACK, "aria-label": LABELS.stack });
-  const cards = new Map<string, { readonly signature: string; readonly element: HTMLElement }>();
+  const cards = new Map<string, Card>();
+  const blocks = new Map<string, HTMLElement>();
 
-  const wantedCards = (orca: OrcaData): readonly WantedCard[] => {
+  const blockFor = (question: OrcaQuestion, used: Set<string>): HTMLElement => {
+    const key = JSON.stringify([question.id, question.askedAt, question.answered]);
+    used.add(key);
+    const cached = blocks.get(key);
+    if (cached !== undefined) return cached;
+    const element = questionBlock(question, actions, () => {
+      blocks.delete(key);
+    });
+    blocks.set(key, element);
+    return element;
+  };
+
+  const newCard = (kind: "item" | "question", header: Header | null): Card => ({
+    element: make("article", { class: "stack-card", "data-card": kind }),
+    header,
+    button: openButton(actions),
+  });
+
+  const itemCardFor = (
+    previous: Card | undefined,
+    item: OrcaItem,
+    status: OpenStatus,
+    own: readonly OrcaQuestion[],
+    used: Set<string>,
+  ): Card => {
+    const base = previous ?? newCard("item", null);
+    const header = base.header?.signature === JSON.stringify([status, item.title]) ? base.header : itemHeader(item, status);
+    base.element.setAttribute("data-status", status);
+    setMark(base.element, own.length === 0 ? null : QUESTION_CARD);
+    syncChildren(base.element, [header.element, ...own.map((question) => blockFor(question, used)), base.button]);
+    return { ...base, header };
+  };
+
+  const questionCardFor = (previous: Card | undefined, question: OrcaQuestion, used: Set<string>): Card => {
+    const base = previous ?? newCard("question", null);
+    setMark(base.element, QUESTION_CARD);
+    syncChildren(base.element, [blockFor(question, used), base.button]);
+    return base;
+  };
+
+  const wantedCards = (orca: OrcaData, used: Set<string>): readonly (readonly [string, Card])[] => {
     const openItems = OPEN_ITEM_STATUSES.flatMap((status) =>
       orca.items.filter((item) => item.status === status).map((item) => ({ item, status })),
     );
     const openNumbers = new Set(openItems.map(({ item }) => item.number));
     const orphans = orca.questions.filter((question) => question.itemNumber === null || !openNumbers.has(question.itemNumber));
-    const forget = (key: string) => () => {
-      cards.delete(key);
-    };
     return [
       ...orphans.map((question) => {
         const key = `question:${question.id}`;
-        return { key, signature: JSON.stringify(question), build: () => questionCard(question, actions, forget(key)) };
+        return [key, questionCardFor(cards.get(key), question, used)] as const;
       }),
       ...openItems.map(({ item, status }) => {
         const key = `item:${item.number}`;
         const own = orca.questions.filter((question) => question.itemNumber === item.number);
-        return { key, signature: JSON.stringify([item, own]), build: () => itemCard(item, status, own, actions, forget(key)) };
+        return [key, itemCardFor(cards.get(key), item, status, own, used)] as const;
       }),
     ];
   };
 
-  const reconcile = (wanted: readonly WantedCard[]): void => {
-    const elements = wanted.map(({ key, signature, build }) => {
-      const cached = cards.get(key);
-      if (cached?.signature === signature) return cached.element;
-      const element = build();
-      cards.set(key, { signature, element });
-      return element;
-    });
-    const keys = new Set(wanted.map((card) => card.key));
+  const reconcile = (orca: OrcaData): void => {
+    const used = new Set<string>();
+    const wanted = wantedCards(orca, used);
+    const keys = new Set(wanted.map(([key]) => key));
     for (const key of cards.keys()) if (!keys.has(key)) cards.delete(key);
-    for (const [index, element] of elements.entries()) {
-      if (stack.children[index] !== element) stack.insertBefore(element, stack.children[index] ?? null);
-    }
-    while (stack.children.length > elements.length) stack.lastElementChild?.remove();
+    for (const [key, card] of wanted) cards.set(key, card);
+    for (const key of blocks.keys()) if (!used.has(key)) blocks.delete(key);
+    syncChildren(stack, wanted.map(([, card]) => card.element));
   };
 
   return {
     render(orca: OrcaData, link: OrcaLinkState): void {
       if (link === "disconnected") {
         cards.clear();
+        blocks.clear();
         stack.replaceChildren();
         stack.remove();
         return;
       }
       if (stack.parentElement === null) root.append(stack);
-      reconcile(wantedCards(orca));
+      reconcile(orca);
     },
   };
 };

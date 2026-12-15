@@ -199,6 +199,31 @@ describe("保存データの型ガード", () => {
     const wrongType = { ...DEFAULT_SETTINGS, mcp: { enabled: "yes", port: 47821 } };
     expect([isSettings(DEFAULT_SETTINGS), isSettings(wrongType)]).toEqual([true, false]);
   });
+
+  const settingsWith = (section: "voice" | "weather" | "mcp", patch: object): unknown => ({
+    ...DEFAULT_SETTINGS,
+    [section]: { ...DEFAULT_SETTINGS[section], ...patch },
+  });
+
+  it.each([
+    { field: "mcp.port", section: "mcp", key: "port", accepted: [1, 65535], rejected: [0, 65536, 47821.5] },
+    { field: "voice.volume", section: "voice", key: "volume", accepted: [0, 1], rejected: [-0.01, 1.01] },
+    { field: "voice.speakerStyleId", section: "voice", key: "speakerStyleId", accepted: [0, 3, null], rejected: [-1, 1.5] },
+    { field: "weather.latitude", section: "weather", key: "latitude", accepted: [-90, 90], rejected: [-90.01, 90.01] },
+    { field: "weather.longitude", section: "weather", key: "longitude", accepted: [-180, 180], rejected: [-180.01, 180.01] },
+  ] as const)("設定の $field は、範囲の端ちょうどは通り、範囲を超えると通らない", ({ section, key, accepted, rejected }) => {
+    const verdicts = (values: readonly (number | null)[]): readonly boolean[] =>
+      values.map((value) => isSettings(settingsWith(section, { [key]: value })));
+    expect([verdicts(accepted), verdicts(rejected)]).toEqual([accepted.map(() => true), rejected.map(() => false)]);
+  });
+
+  it("範囲外の設定は、設定の更新の変更としても通らない", () => {
+    const outOfRange = settingsWith("mcp", { port: 65536 });
+    expect([isStoreMutation({ op: "settings.update", settings: DEFAULT_SETTINGS }), isStoreMutation({ op: "settings.update", settings: outOfRange })]).toEqual([
+      true,
+      false,
+    ]);
+  });
 });
 
 describe("IPC の引数の型ガード", () => {
