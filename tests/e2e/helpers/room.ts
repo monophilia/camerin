@@ -4,20 +4,26 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron, expect, test as base } from "@playwright/test";
 import type { ElectronApplication, Page } from "@playwright/test";
-import { APP_PROTOCOL, DEFAULT_SETTINGS, DEV_ENV, EMPTY_STORE, MCP, UI_ATTRIBUTE, WEATHER } from "../../../src/contract/types";
-import type { StoreData } from "../../../src/contract/types";
+import { APP_PROTOCOL, DEFAULT_SETTINGS, DEV_ENV, EMPTY_STORE, MCP, POSTAL, UI_ATTRIBUTE, WEATHER } from "../../../src/contract/types";
+import type { Json, StoreData } from "../../../src/contract/types";
 import { connectBot } from "./bot";
 import type { Bot } from "./bot";
+import { absentOrca, installFakeOrca } from "./fake-orca";
+import type { FakeOrca, OrcaOptions } from "./fake-orca";
+import type { Network, Stub } from "./network-preload";
 
 const PROJECT_ROOT = resolve(import.meta.dirname, "..", "..", "..");
+const NETWORK_PRELOAD = join(import.meta.dirname, "network-preload.ts");
+const STUBS_ENV = "CHARACTER_ROOM_E2E_STUBS";
+const NETWORK_KEY = "__characterRoomE2eNetwork";
 const DEFAULT_ASSET_ROOT = "assets";
 const STORE_FILE = "store.json";
 const USER_DATA_PREFIX = "character-room-e2e-";
+const ABSENT_CLI_FILE = "orca-cli-absent";
 
-const SEED_STORE: StoreData = {
-  ...EMPTY_STORE,
-  settings: { ...DEFAULT_SETTINGS, voice: { ...DEFAULT_SETTINGS.voice, enabled: false } },
-};
+export const SEED_SETTINGS = { ...DEFAULT_SETTINGS, voice: { ...DEFAULT_SETTINGS.voice, enabled: false } };
+
+export const SEED_STORE: StoreData = { ...EMPTY_STORE, settings: SEED_SETTINGS };
 
 export const STUB_FORECAST = { tempC: 18, humidityPct: 55, precipPct: 10, weatherCode: 1 } as const;
 
@@ -41,21 +47,33 @@ const FORECAST_BODY = JSON.stringify({
   },
 });
 
+const LAUNCH_STUBS: readonly Stub[] = [{ prefix: WEATHER.endpoint, status: 200, body: FORECAST_BODY }];
+
+export type LaunchOptions = {
+  readonly orca?: OrcaOptions;
+  readonly store?: Partial<StoreData>;
+  readonly rawStore?: Json;
+  readonly userData?: string;
+};
+
 export type Room = {
   readonly electronApp: ElectronApplication;
   readonly page: Page;
   readonly userData: string;
   readonly problems: readonly string[];
+  readonly orca: FakeOrca;
   setIdleSeconds(seconds: number): Promise<void>;
   windowVisible(): Promise<boolean>;
   openManually(): Promise<void>;
   resize(width: number, height: number): Promise<void>;
   readStore(): Promise<StoreData>;
   readToken(): Promise<string>;
+  stubPostal(body: Json): Promise<void>;
+  close(): Promise<void>;
 };
 
 type Fixtures = {
-  launchRoom: () => Promise<Room>;
+  launchRoom: (options?: LaunchOptions) => Promise<Room>;
   connectBot: (port: number, token: string) => Promise<Bot>;
 };
 
@@ -80,40 +98,60 @@ const stubIdle = (electronApp: ElectronApplication, seconds: number): Promise<vo
     Object.defineProperty(powerMonitor, "getSystemIdleState", { value: () => "active", configurable: true });
   }, seconds);
 
-const stubWeather = (electronApp: ElectronApplication): Promise<void> =>
+const stubFetch = (electronApp: ElectronApplication, entry: Stub): Promise<void> =>
   electronApp.evaluate(
-    (_electron, { endpoint, body }) => {
-      const realFetch = globalThis.fetch;
-      Object.defineProperty(globalThis, "fetch", {
-        configurable: true,
-        writable: true,
-        value: (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]): Promise<Response> => {
-          const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-          return url.startsWith(endpoint)
-            ? Promise.resolve(new Response(body, { status: 200, headers: { "content-type": "application/json" } }))
-            : realFetch(input, init);
-        },
-      });
+    (_electron, { key, stub }) => {
+      const network: Network = Reflect.get(globalThis, key);
+      network.stubs.push(stub);
     },
-    { endpoint: WEATHER.endpoint, body: FORECAST_BODY },
+    { key: NETWORK_KEY, stub: entry },
   );
+
+const blockedRequests = (electronApp: ElectronApplication): Promise<readonly string[]> =>
+  electronApp
+    .evaluate((_electron, key) => {
+      const network: Network = Reflect.get(globalThis, key);
+      return [...network.blocked];
+    }, NETWORK_KEY)
+    .catch(() => []);
+
+const storeJsonOf = (options: LaunchOptions): string => JSON.stringify(options.rawStore ?? { ...SEED_STORE, ...options.store });
 
 export const test = base.extend<Fixtures>({
   launchRoom: async ({}, use) => {
     const disposers: (() => Promise<void>)[] = [];
-    await use(async () => {
-      const userData = await mkdtemp(join(tmpdir(), USER_DATA_PREFIX));
-      disposers.push(() => rm(userData, { recursive: true, force: true }));
-      await writeFile(join(userData, STORE_FILE), JSON.stringify(SEED_STORE), "utf8");
+    const apps: ElectronApplication[] = [];
+    const closedApps = new Set<ElectronApplication>();
+    const blocked: string[] = [];
+    const closeApp = async (electronApp: ElectronApplication): Promise<void> => {
+      if (closedApps.has(electronApp)) return;
+      closedApps.add(electronApp);
+      blocked.push(...(await blockedRequests(electronApp)));
+      await electronApp.close().catch(() => undefined);
+    };
+
+    await use(async (options = {}) => {
+      const userData = options.userData ?? (await mkdtemp(join(tmpdir(), USER_DATA_PREFIX)));
+      if (options.userData === undefined) {
+        disposers.push(() => rm(userData, { recursive: true, force: true }));
+        await writeFile(join(userData, STORE_FILE), storeJsonOf(options), "utf8");
+      }
+      const orca = options.orca === undefined ? absentOrca : await installFakeOrca(options.orca);
+      disposers.push(orca.dispose);
       const electronApp = await _electron.launch({
-        args: [PROJECT_ROOT],
+        args: ["-r", NETWORK_PRELOAD, PROJECT_ROOT],
         cwd: PROJECT_ROOT,
         chromiumSandbox: true,
-        env: { ...process.env, [DEV_ENV.userData]: userData, [DEV_ENV.assetRoot]: assetRootOf() },
+        env: {
+          ...process.env,
+          [DEV_ENV.userData]: userData,
+          [DEV_ENV.assetRoot]: assetRootOf(),
+          [DEV_ENV.orcaCli]: orca.binPath ?? join(userData, ABSENT_CLI_FILE),
+          [STUBS_ENV]: JSON.stringify(LAUNCH_STUBS),
+        },
       });
-      disposers.push(() => electronApp.close().catch(() => undefined));
+      apps.push(electronApp);
       await stubIdle(electronApp, 0);
-      await stubWeather(electronApp);
       const page = await electronApp.firstWindow();
       const problems: string[] = [];
       page.on("pageerror", (error) => problems.push(`pageerror: ${error.message}`));
@@ -126,6 +164,7 @@ export const test = base.extend<Fixtures>({
         page,
         userData,
         problems,
+        orca,
         setIdleSeconds: (seconds) => stubIdle(electronApp, seconds),
         windowVisible: () =>
           electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((window) => window.isVisible())),
@@ -144,9 +183,17 @@ export const test = base.extend<Fixtures>({
         },
         readStore: async () => JSON.parse(await readFile(join(userData, STORE_FILE), "utf8")),
         readToken: async () => (await readFile(join(userData, MCP.tokenFile), "utf8")).trim(),
+        stubPostal: (body) => stubFetch(electronApp, { prefix: POSTAL.endpoint, status: 200, body: JSON.stringify(body) }),
+        close: () => closeApp(electronApp),
       };
     });
-    for (const dispose of disposers.toReversed()) await dispose();
+
+    try {
+      await Promise.all(apps.map(closeApp));
+      expect(blocked, "外部への要求が差し替えられずに出ようとした").toEqual([]);
+    } finally {
+      for (const dispose of disposers.toReversed()) await dispose();
+    }
   },
   connectBot: async ({}, use) => {
     const bots: Bot[] = [];
