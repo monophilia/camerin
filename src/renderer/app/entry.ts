@@ -6,8 +6,11 @@ import { getPreloadApi } from "../bridge/api";
 import { bootStage } from "../rig/stage";
 import { createWebAudioPort } from "../speech/web-audio";
 import { bootRenderer } from "./main";
+import { createVersionedUrls } from "./versioned-url";
 
 const HUD_ROOT_ID = "hud-root";
+
+const versioned = createVersionedUrls();
 
 const requireElement = <T extends Element>(element: T | null, name: string): T => {
   if (element === null) throw new Error(`index.html に ${name} が無い`);
@@ -25,8 +28,8 @@ const loadJson = async (url: string): Promise<Json> => {
 
 const loadImage = async (url: string): Promise<TexImageSource | null> => {
   const image = new Image();
-  image.setAttribute("src", url);
   try {
+    image.setAttribute("src", versioned(url));
     await image.decode();
     return image;
   } catch {
@@ -73,7 +76,7 @@ export const start = async (): Promise<void> => {
         },
         model,
       ),
-    setBackground: (url) => background.setAttribute("src", url),
+    setBackground: (url) => background.setAttribute("src", versioned(url)),
   });
 };
 
