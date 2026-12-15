@@ -1,30 +1,38 @@
-import { LIST_OVERFLOW, STORE_LIMITS } from "../../contract/types";
+import { FIELD_CHAR_LIMITS, LIST_OVERFLOW, STORE_LIMITS } from "../../contract/types";
 import type {
   ChatMessage,
   NewsItem,
   OrcaQuestion,
   OutboxEntry,
-  RequestItem,
   Result,
   RssNewsInput,
   ScheduleItem,
   Settings,
   StoreData,
   StoreFailure,
+  StoreInternalOp,
   StoreMutation,
+  TodoItem,
 } from "../../contract/types";
 import { isStoreData } from "../../shared/guards/store";
+import { truncateTail } from "../../shared/lines";
 import { stepQuestions } from "./lifecycle";
-import { type Bound, NEWS_BOUND, SCHEDULE_BOUND, appendBounded, exceedsRejectBound, messageBound, outOfRange, withOrca } from "./store-lists";
+import {
+  type Bound,
+  NEWS_BOUND,
+  SCHEDULE_BOUND,
+  TODO_BOUND,
+  appendBounded,
+  exceedsRejectBound,
+  messageBound,
+  outOfRange,
+  withOrca,
+} from "./store-lists";
 
 type Applied = Result<StoreData, StoreFailure>;
 type Mutation<Op extends StoreMutation["op"]> = Extract<StoreMutation, { readonly op: Op }>;
+type InternalOp<Op extends StoreInternalOp["op"]> = Extract<StoreInternalOp, { readonly op: Op }>;
 
-const REQUEST_BOUND: Bound<RequestItem> = {
-  limit: STORE_LIMITS.requests,
-  policy: LIST_OVERFLOW.requests,
-  droppable: (request) => request.status === "done",
-};
 const FEED_URL_BOUND: Bound<string> = { limit: STORE_LIMITS.feedUrls, policy: LIST_OVERFLOW.feedUrls };
 const OUTBOX_BOUND: Bound<OutboxEntry> = {
   limit: STORE_LIMITS.outbox,
@@ -32,7 +40,7 @@ const OUTBOX_BOUND: Bound<OutboxEntry> = {
   droppable: (entry) => entry.state === "acked",
 };
 
-const ok =(value: StoreData): Applied => ({ ok: true, value });
+const ok = (value: StoreData): Applied => ({ ok: true, value });
 const fail = (code: StoreFailure): Applied => ({ ok: false, code });
 
 const enqueue = (store: StoreData, entry: OutboxEntry): Applied => {
@@ -70,69 +78,72 @@ const deleteSchedule = (store: StoreData, id: string): Applied =>
     ? ok({ ...store, schedule: store.schedule.filter((item) => item.id !== id) })
     : fail("store-not-found");
 
-const createRequest = (store: StoreData, mutation: Mutation<"request.create">, now: Date, newId: () => string): Applied => {
-  if (mutation.chatId !== null && !store.orca.chats.some((chat) => chat.id === mutation.chatId)) return fail("store-not-found");
-  const request: RequestItem = {
+const addTodo = (store: StoreData, mutation: Mutation<"todo.add">, now: Date, newId: () => string): Applied => {
+  const title = truncateTail(mutation.title.trim(), FIELD_CHAR_LIMITS.title);
+  if (title === "") return fail("store-invalid-input");
+  const todo: TodoItem = {
     id: newId(),
-    title: mutation.title,
-    kind: mutation.kind,
-    priority: mutation.priority,
-    detail: mutation.detail,
+    title,
+    memo: truncateTail(mutation.memo.trim(), FIELD_CHAR_LIMITS.memo),
+    done: false,
     createdAt: now.toISOString(),
-    status: "open",
-    claimedBy: null,
-    replies: [],
+    sentAt: null,
   };
-  const requests = appendBounded(store.requests, request, REQUEST_BOUND);
-  return requests.ok
-    ? enqueue(
-        { ...store, requests: requests.value },
-        {
-          id: newId(),
-          kind: "request",
-          state: "queued",
-          createdAt: request.createdAt,
-          requestId: request.id,
-          chatId: mutation.chatId,
-          title: mutation.title,
-          requestKind: mutation.kind,
-          priority: mutation.priority,
-          detail: mutation.detail,
-        },
-      )
-    : requests;
+  const todos = appendBounded(store.todos, todo, TODO_BOUND);
+  return todos.ok ? ok({ ...store, todos: todos.value }) : todos;
 };
 
-const answerQuestion = (store: StoreData, mutation: Mutation<"question.answer">, now: Date, newId: () => string): Applied => {
-  const question = store.orca.questions.find((entry) => entry.id === mutation.questionId);
+const toggleTodo = (store: StoreData, id: string): Applied =>
+  store.todos.some((todo) => todo.id === id)
+    ? ok({ ...store, todos: store.todos.map((todo) => (todo.id === id ? { ...todo, done: !todo.done } : todo)) })
+    : fail("store-not-found");
+
+const deleteTodo = (store: StoreData, id: string): Applied =>
+  store.todos.some((todo) => todo.id === id)
+    ? ok({ ...store, todos: store.todos.filter((todo) => todo.id !== id) })
+    : fail("store-not-found");
+
+const markTodoSent = (store: StoreData, id: string, now: Date): Applied =>
+  store.todos.some((todo) => todo.id === id)
+    ? ok({ ...store, todos: store.todos.map((todo) => (todo.id === id ? { ...todo, sentAt: now.toISOString() } : todo)) })
+    : fail("store-not-found");
+
+const markAnswered = (store: StoreData, questionId: string): Applied => {
+  const questions = stepQuestions(store.orca.questions, (entry) => entry.id === questionId, "answer");
+  return questions.ok ? ok(withOrca(store, { questions: questions.value })) : questions;
+};
+
+const answerQuestion = (store: StoreData, op: InternalOp<"outbox.answer">, now: Date, newId: () => string): Applied => {
+  const question = store.orca.questions.find((entry) => entry.id === op.questionId);
   if (question === undefined) return fail("store-not-found");
-  const freeText = mutation.freeText === "" ? null : mutation.freeText;
-  if (violatesQuestionRule(question, mutation.selected, freeText)) return fail("store-invalid-input");
-  const questions = stepQuestions(store.orca.questions, (entry) => entry.id === question.id, "answer");
-  if (!questions.ok) return questions;
-  return enqueue(withOrca(store, { questions: questions.value }), {
-    id: newId(),
-    kind: "answer",
-    state: "queued",
-    createdAt: now.toISOString(),
-    questionId: question.id,
-    askedAt: question.askedAt,
-    itemNumber: question.itemNumber,
-    selected: mutation.selected,
-    freeText,
-  });
+  const freeText = op.freeText === "" ? null : op.freeText;
+  if (violatesQuestionRule(question, op.selected, freeText)) return fail("store-invalid-input");
+  const answered = markAnswered(store, question.id);
+  return answered.ok
+    ? enqueue(answered.value, {
+        id: newId(),
+        kind: "answer",
+        state: "queued",
+        createdAt: now.toISOString(),
+        questionId: question.id,
+        askedAt: question.askedAt,
+        itemNumber: question.itemNumber,
+        selected: op.selected,
+        freeText,
+      })
+    : answered;
 };
 
-const sendChat = (store: StoreData, mutation: Mutation<"chat.send">, now: Date, newId: () => string): Applied => {
-  if (!store.orca.chats.some((chat) => chat.id === mutation.chatId)) return fail("store-not-found");
+const sendChat = (store: StoreData, op: InternalOp<"outbox.chat">, now: Date, newId: () => string): Applied => {
+  if (!store.orca.chats.some((chat) => chat.id === op.chatId)) return fail("store-not-found");
   const message: ChatMessage = {
     id: newId(),
-    chatId: mutation.chatId,
+    chatId: op.chatId,
     role: "user",
-    text: mutation.text,
+    text: op.text,
     at: now.toISOString(),
   };
-  const messages = appendBounded(store.orca.messages, message, messageBound(mutation.chatId));
+  const messages = appendBounded(store.orca.messages, message, messageBound(op.chatId));
   return messages.ok
     ? enqueue(withOrca(store, { messages: messages.value }), {
         id: newId(),
@@ -188,12 +199,12 @@ const apply = (store: StoreData, mutation: StoreMutation, now: Date, newId: () =
       return toggleSchedule(store, mutation.id);
     case "schedule.delete":
       return deleteSchedule(store, mutation.id);
-    case "request.create":
-      return createRequest(store, mutation, now, newId);
-    case "question.answer":
-      return answerQuestion(store, mutation, now, newId);
-    case "chat.send":
-      return sendChat(store, mutation, now, newId);
+    case "todo.add":
+      return addTodo(store, mutation, now, newId);
+    case "todo.toggle":
+      return toggleTodo(store, mutation.id);
+    case "todo.delete":
+      return deleteTodo(store, mutation.id);
     case "notice.read":
       return readNotice(store, mutation.id);
     case "notice.read-all":
@@ -205,12 +216,33 @@ const apply = (store: StoreData, mutation: StoreMutation, now: Date, newId: () =
   }
 };
 
+const applyInternal = (store: StoreData, op: StoreInternalOp, now: Date, newId: () => string): Applied => {
+  switch (op.op) {
+    case "outbox.chat":
+      return sendChat(store, op, now, newId);
+    case "outbox.answer":
+      return answerQuestion(store, op, now, newId);
+    case "question.mark-answered":
+      return markAnswered(store, op.questionId);
+    case "todo.mark-sent":
+      return markTodoSent(store, op.id, now);
+    case "orca.mirror":
+      return fail("store-invalid-input");
+  }
+};
+
+const validated = (applied: Applied): Applied => (applied.ok && !isStoreData(applied.value) ? fail("store-invalid-input") : applied);
+
 export const applyMutation = (
   store: StoreData,
   mutation: StoreMutation,
   now: Date,
   newId: () => string,
-): Result<StoreData, StoreFailure> => {
-  const applied = apply(store, mutation, now, newId);
-  return applied.ok && !isStoreData(applied.value) ? fail("store-invalid-input") : applied;
-};
+): Result<StoreData, StoreFailure> => validated(apply(store, mutation, now, newId));
+
+export const applyInternalOp = (
+  store: StoreData,
+  op: StoreInternalOp,
+  now: Date,
+  newId: () => string,
+): Result<StoreData, StoreFailure> => validated(applyInternal(store, op, now, newId));

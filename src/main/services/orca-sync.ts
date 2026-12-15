@@ -1,4 +1,4 @@
-import { ITEM_STATUSES, LIST_OVERFLOW, STORE_LIMITS } from "../../contract/types";
+import { ITEM_STATUSES, LIST_OVERFLOW, ORCA_CLI, STORE_LIMITS } from "../../contract/types";
 import type {
   ChatMessage,
   McpToolInputs,
@@ -10,14 +10,13 @@ import type {
   OrcaNotice,
   OrcaQuestion,
   OrcaTask,
-  RequestReply,
   Result,
   ScheduleItem,
   StoreData,
   StoreFailure,
 } from "../../contract/types";
 import { isStoreData } from "../../shared/guards/store";
-import { questionTransition, stepQuestions, stepRequests } from "./lifecycle";
+import { questionTransition, stepQuestions } from "./lifecycle";
 import { type Bound, NEWS_BOUND, SCHEDULE_BOUND, appendBounded, exceedsRejectBound, messageBound, outOfRange, withOrca } from "./store-lists";
 
 type Applied = Result<{ readonly store: StoreData; readonly output: OrcaCommandOutput }, StoreFailure>;
@@ -28,7 +27,6 @@ const TASK_BOUND: Bound<OrcaTask> = { limit: STORE_LIMITS.tasks, policy: LIST_OV
 const CHAT_BOUND: Bound<OrcaChat> = { limit: STORE_LIMITS.chats, policy: LIST_OVERFLOW.chats };
 const NOTICE_BOUND: Bound<OrcaNotice> = { limit: STORE_LIMITS.notices, policy: LIST_OVERFLOW.notices };
 const QUESTION_BOUND: Bound<OrcaQuestion> = { limit: STORE_LIMITS.questions, policy: LIST_OVERFLOW.questions };
-const REPLY_BOUND: Bound<RequestReply> = { limit: STORE_LIMITS.repliesPerRequest, policy: LIST_OVERFLOW.repliesPerRequest };
 
 const done = (store: StoreData, output: OrcaCommandOutput): Applied => ({ ok: true, value: { store, output } });
 const fail = (code: StoreFailure): Applied => ({ ok: false, code });
@@ -62,7 +60,11 @@ const upsertItem = (store: StoreData, input: Input<"upsert_item">): Applied => {
 
 const closeItem = (store: StoreData, input: Input<"close_item">): Applied => {
   if (!store.orca.items.some((entry) => entry.number === input.number)) return fail("store-not-found");
-  const questions = stepQuestions(store.orca.questions, (entry) => entry.itemNumber === input.number, "close-item");
+  const questions = stepQuestions(
+    store.orca.questions,
+    (entry) => entry.itemNumber === input.number && !entry.id.startsWith(ORCA_CLI.questionIdPrefix),
+    "close-item",
+  );
   if (!questions.ok) return questions;
   const items = store.orca.items.map((entry) => (entry.number === input.number ? { ...entry, status: input.status } : entry));
   return done(withOrca(store, { items: sortItems(items), questions: questions.value }), { number: input.number });
@@ -131,15 +133,6 @@ const postChatMessage = (store: StoreData, input: Input<"post_chat_message">, no
   return messages.ok ? done(withOrca(store, { messages: messages.value }), { id: message.id }) : messages;
 };
 
-const replyRequest = (store: StoreData, input: Input<"reply_request">, now: Date): Applied => {
-  const reply: RequestReply = { at: now.toISOString(), text: input.text };
-  const requests = stepRequests(store.requests, input.requestId, input.done ? "reply-done" : "reply", (request) => {
-    const replies = appendBounded(request.replies, reply, REPLY_BOUND);
-    return replies.ok ? { ok: true, value: { ...request, replies: replies.value } } : replies;
-  });
-  return requests.ok ? done({ ...store, requests: requests.value }, { requestId: input.requestId }) : requests;
-};
-
 const addNews = (store: StoreData, input: Input<"add_news">, now: Date, newId: () => string): Applied => {
   const news: NewsItem = {
     id: newId(),
@@ -188,8 +181,6 @@ const dispatch = (store: StoreData, command: OrcaCommand, now: Date, newId: () =
       return syncChats(store, command.input);
     case "post_chat_message":
       return postChatMessage(store, command.input, now, newId);
-    case "reply_request":
-      return replyRequest(store, command.input, now);
   }
 };
 

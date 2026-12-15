@@ -1,13 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SETTINGS, EMPTY_STORE, ORCA_LINK } from "../../../src/contract/types";
-import type {
-  AppStatus,
-  NoticeKind,
-  SpeechPayload,
-  SpeechTrigger,
-  StoreData,
-  StoreMutation,
-} from "../../../src/contract/types";
+import { DEFAULT_SETTINGS, EMPTY_STORE, ORCA_CLI, ORCA_LINK } from "../../../src/contract/types";
+import type { AppStatus, NoticeKind, OrcaChat, SpeechPayload, SpeechTrigger, StoreData } from "../../../src/contract/types";
 import { createMcpToolHandlers } from "../../../src/main/services/mcp-tools";
 import type { SpeechService } from "../../../src/main/services/speech";
 import { createStoreService } from "../../../src/main/services/store-service";
@@ -36,18 +29,12 @@ const STATUS: AppStatus = {
   queuedLines: 0,
 };
 
+const CHAT: OrcaChat = { id: "c1", title: "相談", state: "active", isHome: true, summary: null, lastActivityAt: "2026-12-15T09:00:00+09:00" };
+
 const STORED: StoreData = {
   ...EMPTY_STORE,
   settings: { ...DEFAULT_SETTINGS, voice: { ...DEFAULT_SETTINGS.voice, enginePath: ENGINE_PATH } },
-};
-
-const createRequest: StoreMutation = {
-  op: "request.create",
-  title: "ロゴの調整",
-  kind: "デザイン",
-  priority: "高",
-  detail: "余白を広げる",
-  chatId: null,
+  orca: { ...EMPTY_STORE.orca, chats: [CHAT] },
 };
 
 const setup = async (stored: StoreData = EMPTY_STORE) => {
@@ -86,6 +73,9 @@ const setup = async (stored: StoreData = EMPTY_STORE) => {
   });
   return { store, handlers, announced, attention };
 };
+
+const queueMessage = async (store: Awaited<ReturnType<typeof setup>>["store"]) =>
+  store.internal({ op: "outbox.chat", chatId: "c1", text: "お願いします" });
 
 describe("mcp-tools", () => {
   it("ts-tools-notify: notify は通知を保存し、注意の通知を呼び、speak が true なら知らせる", async () => {
@@ -131,32 +121,41 @@ describe("mcp-tools", () => {
     expect(announced).toEqual([{ kind: "question-asked", questionId: "q1" }]);
   });
 
-  it("ts-tools-outbox: アプリで作った依頼を pull_outbox で回収し、ack_outbox で受領すると、次の回収には出ない", async () => {
-    const { store, handlers } = await setup();
-    await store.mutate(createRequest);
+  it("tm-mcp-cli-prefix: ask_question の id が cli: で始まると store-invalid-input で、質問は足されず、知らせも出さない", async () => {
+    const { store, handlers, announced, attention } = await setup();
+
+    const result = await handlers.ask_question({
+      id: `${ORCA_CLI.questionIdPrefix}7:e2:0`,
+      itemNumber: 7,
+      text: "進めてよいですか",
+      options: [{ label: "はい", detail: null }],
+      recommended: null,
+      multi: false,
+      allowFreeText: false,
+    });
+
+    expect(result).toEqual({ ok: false, code: "store-invalid-input" });
+    expect([store.snapshot().orca.questions, attention, announced]).toEqual([[], [], []]);
+  });
+
+  it("ts-tools-outbox: アプリで積んだチャットのメッセージを pull_outbox で回収し、ack_outbox で受領すると、次の回収には出ない", async () => {
+    const { store, handlers } = await setup(STORED);
+    await queueMessage(store);
 
     const pulled = await handlers.pull_outbox({ limit: 10 });
     const acked = await handlers.ack_outbox({ ids: pulled.ok ? pulled.value.entries.map((entry) => entry.id) : [] });
     const again = await handlers.pull_outbox({ limit: 10 });
 
-    expect([pulled.ok && pulled.value.entries.length, acked, again.ok && again.value.entries.length]).toEqual([
-      1,
+    expect([pulled.ok && pulled.value.entries.map((entry) => entry.kind), acked, again.ok && again.value.entries.length]).toEqual([
+      ["message"],
       { ok: true, value: { acked: 1 } },
       0,
     ]);
   });
 
-  it("ts-tools-failure: 無い依頼への reply_request は store-not-found を返し、知らせを出さない", async () => {
-    const { handlers, announced } = await setup();
-
-    const result = await handlers.reply_request({ requestId: "none", text: "できました", done: true });
-
-    expect([result, announced]).toEqual([{ ok: false, code: "store-not-found" }, []]);
-  });
-
   it("ts-tools-secret: get_status・heartbeat・pull_outbox の結果の全体に、トークンと設定の値が含まれない", async () => {
     const { store, handlers } = await setup(STORED);
-    await store.mutate(createRequest);
+    await queueMessage(store);
 
     const status = await handlers.get_status({});
     const heartbeat = await handlers.heartbeat({});

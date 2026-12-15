@@ -1,6 +1,6 @@
 import { OUTBOX_TRANSITIONS } from "../../contract/types";
 import type { OutboxEntry, StoreData } from "../../contract/types";
-import { stepQuestions, stepRequests } from "./lifecycle";
+import { stepQuestions } from "./lifecycle";
 import { withOrca } from "./store-lists";
 
 const isPullable = (entry: OutboxEntry): boolean => OUTBOX_TRANSITIONS[entry.state].pull === "pulled";
@@ -16,10 +16,6 @@ const settleTarget = (store: StoreData, entry: OutboxEntry): StoreData => {
         "ack-answer",
       );
       return questions.ok ? withOrca(store, { questions: questions.value }) : store;
-    }
-    case "request": {
-      const requests = stepRequests(store.requests, entry.requestId, "ack-request", (request) => ({ ok: true, value: request }));
-      return requests.ok ? { ...store, requests: requests.value } : store;
     }
     case "message":
       return store;

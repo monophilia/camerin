@@ -40,7 +40,6 @@ const RESULTS: { readonly [K in McpToolName]: McpToolOutputs[K] } = {
   post_chat_message: { id: "m1" },
   pull_outbox: { entries: [] },
   ack_outbox: { acked: 0 },
-  reply_request: { requestId: "r1" },
 };
 
 const counted =
@@ -68,7 +67,6 @@ const makeHandlers = (calls: Calls): Handlers => ({
   post_chat_message: counted(calls, "post_chat_message"),
   pull_outbox: counted(calls, "pull_outbox"),
   ack_outbox: counted(calls, "ack_outbox"),
-  reply_request: counted(calls, "reply_request"),
 });
 
 const makeDir = async (): Promise<string> => {
@@ -389,7 +387,7 @@ describe("createMcpHttpServer", () => {
     expect([serialized.includes(token), serialized.includes(SECRET_BODY), logged.length > 0]).toEqual([false, false, true]);
   });
 
-  it("ts-mcp-roundtrip: SDK のクライアントから 18 個のツールが見え、呼び出しの結果が JSON で返り、接続の通知が呼ばれる", async () => {
+  it("ts-mcp-roundtrip: SDK のクライアントから 17 個のツールが見え、呼び出しの結果が JSON で返り、接続の通知が呼ばれる", async () => {
     const { port, token, calls } = await startServer();
     const client = await connectClient(port, token);
 
@@ -399,13 +397,28 @@ describe("createMcpHttpServer", () => {
     const text = typeof content[0]?.text === "string" ? content[0].text : "";
 
     expect([tools.length, JSON.parse(text), calls.authorized > 0]).toEqual([
-      18,
+      17,
       { pendingOutbox: 0, openQuestions: 0, heartbeatHintMs: ORCA_LINK.heartbeatHintMs },
       true,
     ]);
   });
 
-  it("ts-mcp-descriptions: tools/list の 18 個のツールすべてに、空でない description が付く", async () => {
+  it("tm-mcp-17: MCP のサーバーの tools/list が返すツールは MCP_TOOLS の 17 個で、reply_request が無く、speak・notify・add_news が在る", async () => {
+    const { port, token } = await startServer();
+    const client = await connectClient(port, token);
+
+    const { tools } = await client.listTools();
+    const names = tools.map((tool) => tool.name);
+
+    expect({
+      count: names.length,
+      reply: names.includes("reply_request"),
+      kept: ["speak", "notify", "add_news"].filter((name) => !names.includes(name)),
+    }).toEqual({ count: 17, reply: false, kept: [] });
+    expect(names.toSorted()).toEqual([...MCP_TOOLS].toSorted());
+  });
+
+  it("ts-mcp-descriptions: tools/list の 17 個のツールすべてに、空でない description が付く", async () => {
     const { port, token } = await startServer();
     const client = await connectClient(port, token);
 

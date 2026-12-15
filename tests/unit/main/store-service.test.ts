@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EMPTY_STORE } from "../../../src/contract/types";
-import type { OrcaCommand, Result, StoreData, StoreMutation } from "../../../src/contract/types";
+import type { OrcaCommand, Result, StoreData, StoreInternalOp, StoreMutation } from "../../../src/contract/types";
 import { type StorePorts, createStoreService } from "../../../src/main/services/store-service";
 import { isStoreData } from "../../../src/shared/guards/store";
 
@@ -66,14 +66,7 @@ const addSchedule = (title: string): StoreMutation => ({
   category: "私用",
 });
 
-const createRequest: StoreMutation = {
-  op: "request.create",
-  title: "ロゴの調整",
-  kind: "デザイン",
-  priority: "高",
-  detail: "余白を広げる",
-  chatId: null,
-};
+const queueMessage: StoreInternalOp = { op: "outbox.chat", chatId: "c1", text: "お願いします" };
 
 const notifyCommand: OrcaCommand = {
   tool: "notify",
@@ -102,6 +95,17 @@ const STORED: StoreData = {
   ...EMPTY_STORE,
   schedule: [{ id: "s1", date: "2026-12-14", time: "09:00", title: "前日の予定", category: "私用", done: true }],
 };
+
+const WITH_CHAT: StoreData = {
+  ...EMPTY_STORE,
+  todos: [{ id: "t1", title: "牛乳を買う", memo: "", done: false, createdAt: "2026-12-15T09:00:00+09:00", sentAt: null }],
+  orca: {
+    ...EMPTY_STORE.orca,
+    chats: [{ id: "c1", title: "相談", state: "active", isHome: true, summary: null, lastActivityAt: "2026-12-15T09:00:00+09:00" }],
+  },
+};
+
+const startedWithChat = (options: Options = {}) => started({ ...options, reads: [{ ok: true, value: WITH_CHAT }] });
 
 describe("store-service", () => {
   it("同時に出した 2 つの変更が順に当たり、両方が保存される", async () => {
@@ -171,12 +175,13 @@ describe("store-service", () => {
 
     const results = [
       await service.mutate(addSchedule("朝会")),
+      await service.internal(queueMessage),
       await service.command(notifyCommand),
       await service.pull(10),
       await service.ack([]),
     ];
 
-    expect(results).toEqual(Array.from({ length: 4 }, () => ({ ok: false, code: "store-io" })));
+    expect(results).toEqual(Array.from({ length: 5 }, () => ({ ok: false, code: "store-io" })));
     expect([attempts.current, received, service.snapshot()]).toEqual([0, [], EMPTY_STORE]);
   });
 
@@ -226,9 +231,33 @@ describe("store-service", () => {
     expect([writes.at(-1), received.at(-1)]).toEqual([service.snapshot(), service.snapshot()]);
   });
 
+  it("内部の操作の結果が保存され、聞き手に渡る", async () => {
+    const { service, writes, received } = await startedWithChat();
+
+    const marked = unwrap(await service.internal({ op: "todo.mark-sent", id: "t1" }));
+    const queued = unwrap(await service.internal(queueMessage));
+
+    expect([marked.todos[0]?.sentAt, queued.orca.outbox.map((entry) => entry.kind)]).toEqual([new Date(NOW_MS).toISOString(), ["message"]]);
+    expect([writes.at(-1), received.at(-1)]).toEqual([service.snapshot(), service.snapshot()]);
+    expect(received.length).toBe(2);
+  });
+
+  it("内部の操作の失敗はそのまま返り、保存も通知もしない", async () => {
+    const { service, writes, received } = await startedWithChat();
+
+    const results = [
+      await service.internal({ op: "todo.mark-sent", id: "none" }),
+      await service.internal({ op: "outbox.chat", chatId: "none", text: "お願いします" }),
+      await service.internal({ op: "question.mark-answered", questionId: "none" }),
+    ];
+
+    expect(results.map((result) => (result.ok ? "ok" : result.code))).toEqual(["store-not-found", "store-not-found", "store-not-found"]);
+    expect([writes, received, service.snapshot()]).toEqual([[], [], WITH_CHAT]);
+  });
+
   it("回収キューの取り出しと受領が保存される", async () => {
-    const { service, writes } = await started();
-    unwrap(await service.mutate(createRequest));
+    const { service, writes } = await startedWithChat();
+    unwrap(await service.internal(queueMessage));
 
     const pulled = unwrap(await service.pull(10));
     expect(pulled.map((entry) => entry.state)).toEqual(["pulled"]);
@@ -250,8 +279,8 @@ describe("store-service", () => {
   });
 
   it("取り出し済みの項目だけが残る pull は、同じ項目を返し、保存も聞き手への通知もしない", async () => {
-    const { service, attempts, received } = await started();
-    unwrap(await service.mutate(createRequest));
+    const { service, attempts, received } = await startedWithChat();
+    unwrap(await service.internal(queueMessage));
     const first = unwrap(await service.pull(10));
     const writtenBefore = attempts.current;
     const notifiedBefore = received.length;
@@ -266,8 +295,8 @@ describe("store-service", () => {
     { name: "outbox に無い id", ids: ["no-such-id"] },
     { name: "空の id の並び", ids: [] },
   ])("受領が 0 件になる ack（$name）は、成功の結果（0）を返し、保存も聞き手への通知もしない", async ({ ids }) => {
-    const { service, attempts, received } = await started();
-    unwrap(await service.mutate(createRequest));
+    const { service, attempts, received } = await startedWithChat();
+    unwrap(await service.internal(queueMessage));
     const writtenBefore = attempts.current;
     const notifiedBefore = received.length;
 
@@ -278,8 +307,8 @@ describe("store-service", () => {
   });
 
   it("受領済みの項目への ack は、成功の結果（0）を返し、保存も聞き手への通知もしない", async () => {
-    const { service, attempts, received } = await started();
-    unwrap(await service.mutate(createRequest));
+    const { service, attempts, received } = await startedWithChat();
+    unwrap(await service.internal(queueMessage));
     const pulled = unwrap(await service.pull(10));
     unwrap(await service.ack(pulled.map((entry) => entry.id)));
     const writtenBefore = attempts.current;
