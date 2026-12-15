@@ -73,6 +73,7 @@ import { createTtsInstall } from "../services/tts-install";
 import { createVoiceService } from "../services/voice";
 import { createWeatherService } from "../services/weather";
 import { appMenuTemplate } from "./app-menu";
+import { createModelWiring, modelRoots } from "./model-wiring";
 import { registerAppProtocol } from "./protocol";
 import { createQuitControl } from "./quit";
 import { createRoomWindow } from "./window";
@@ -218,7 +219,13 @@ export const bootstrap = async (): Promise<void> => {
     app.quit();
     return;
   }
-  registerAppProtocol({ renderer: environment.rendererRoot, assets: environment.assetRoot });
+  const modelRootDirs = modelRoots(environment.assetRoot, environment.userData);
+  registerAppProtocol({
+    renderer: environment.rendererRoot,
+    assets: environment.assetRoot,
+    builtinModels: modelRootDirs.builtin,
+    userModels: modelRootDirs.user,
+  });
   await app.whenReady();
   await mkdir(environment.userData, { recursive: true });
 
@@ -437,6 +444,12 @@ export const bootstrap = async (): Promise<void> => {
     orcaSend,
     postalLookup: createPostalLookup({ fetch }),
     ttsInstall,
+    models: createModelWiring({
+      assetRoot: environment.assetRoot,
+      userData: environment.userData,
+      logger,
+      open: (path) => shell.openPath(path),
+    }),
     mcpInfo: mcp.info,
     mcpRegenerateToken: mcp.regenerateToken,
     windowHide: () => dispatch("close"),
