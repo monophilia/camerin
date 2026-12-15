@@ -1,0 +1,490 @@
+import { describe, expect, it } from "vitest";
+import { DEFAULT_MODEL, UI_MESSAGES } from "../../../src/contract/types";
+import type { ModelCatalog, ModelEntry, ModelRef, StageModelSource, StoreMutation } from "../../../src/contract/types";
+import { createModelSession } from "../../../src/renderer/app/model-session";
+
+type Gate<T> = { readonly promise: Promise<T>; readonly resolve: (value: T) => void };
+
+type Script = {
+  readonly list?: (callNo: number) => Promise<ModelCatalog>;
+  readonly load?: (source: StageModelSource, callNo: number) => Promise<boolean>;
+  readonly setBackground?: (url: string) => void;
+  readonly notify?: (text: string) => void;
+  readonly onChange?: () => void;
+};
+
+const raise = (): void => {
+  throw new Error("sync dep failed");
+};
+
+const DEFAULT_BACKGROUND_URL = "app://room/assets/background/room_bg.jpg";
+
+const userRef = (id: string): ModelRef => ({ source: "user", id });
+
+const miniRef = userRef("mini-costume");
+const brokenRef = userRef("broken-costume");
+const missingImageRef = userRef("missing-image-costume");
+
+const readyUser = (id: string): ModelEntry => ({
+  ref: userRef(id),
+  displayName: id,
+  state: "ready",
+  problem: null,
+  rootUrl: `app://room/models/user/${id}/`,
+  backgroundUrl: `app://room/models/user/${id}/room_bg.jpg`,
+});
+
+const defaultEntry: ModelEntry = {
+  ref: DEFAULT_MODEL,
+  displayName: "Violet Gothic",
+  state: "ready",
+  problem: null,
+  rootUrl: "app://room/models/builtin/violet-gothic/",
+  backgroundUrl: DEFAULT_BACKGROUND_URL,
+};
+
+const miniEntry = readyUser("mini-costume");
+const entryA = readyUser("a");
+const entryB = readyUser("b");
+const entryX = readyUser("x");
+
+const brokenEntry: ModelEntry = {
+  ref: brokenRef,
+  displayName: "Broken Costume",
+  state: "invalid",
+  problem: "clip-chain",
+  rootUrl: "app://room/models/user/broken-costume/",
+  backgroundUrl: DEFAULT_BACKGROUND_URL,
+};
+
+const missingImageEntry: ModelEntry = {
+  ref: missingImageRef,
+  displayName: "Missing Image Costume",
+  state: "invalid",
+  problem: "file-missing",
+  rootUrl: "app://room/models/user/missing-image-costume/",
+  backgroundUrl: DEFAULT_BACKGROUND_URL,
+};
+
+const catalog: ModelCatalog = {
+  entries: [defaultEntry, miniEntry, brokenEntry, missingImageEntry, entryA, entryB, entryX],
+  userDir: "/data/models",
+};
+
+const gate = <T>(): Gate<T> => {
+  const pending = { resolve: (_value: T): void => undefined };
+  const promise = new Promise<T>((resolve) => {
+    pending.resolve = resolve;
+  });
+  return { promise, resolve: (value) => pending.resolve(value) };
+};
+
+const never = (): Promise<boolean> => new Promise<boolean>(() => undefined);
+
+const makeTrail = () => {
+  const seen = new Set<string>();
+  const waiters: { readonly key: string; readonly resolve: () => void }[] = [];
+  return {
+    mark: (key: string): void => {
+      seen.add(key);
+      for (const waiter of waiters.filter((candidate) => candidate.key === key)) waiter.resolve();
+    },
+    reached: (key: string): Promise<void> =>
+      seen.has(key)
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => {
+            waiters.push({ key, resolve });
+          }),
+  };
+};
+
+const mount = (script: Script = {}) => {
+  const trail = makeTrail();
+  const loads: StageModelSource[] = [];
+  const backgrounds: string[] = [];
+  const notices: string[] = [];
+  const mutations: StoreMutation[] = [];
+  const counts = { list: 0, load: 0, change: 0 };
+  const api = {
+    modelList: (): Promise<ModelCatalog> => {
+      counts.list += 1;
+      trail.mark(`list#${counts.list}`);
+      return (script.list ?? (() => Promise.resolve(catalog)))(counts.list);
+    },
+    storeMutate: (mutation: StoreMutation): Promise<void> => {
+      mutations.push(mutation);
+      return Promise.resolve();
+    },
+  };
+  const session = createModelSession({
+    listModels: () => api.modelList(),
+    load: (source) => {
+      counts.load += 1;
+      loads.push(source);
+      trail.mark(`load#${counts.load}`);
+      trail.mark(`load:${source.ref.id}`);
+      return (script.load ?? (() => Promise.resolve(true)))(source, counts.load);
+    },
+    setBackground: (url) => {
+      backgrounds.push(url);
+      script.setBackground?.(url);
+    },
+    notify: (text) => {
+      notices.push(text);
+      script.notify?.(text);
+    },
+    onChange: () => {
+      counts.change += 1;
+      script.onChange?.();
+    },
+  });
+  return {
+    session,
+    loads,
+    backgrounds,
+    notices,
+    mutations,
+    reached: trail.reached,
+    loadedIds: (): readonly string[] => loads.map((source) => source.ref.id),
+    loaded: (): readonly string[] => loads.map((source) => `${source.ref.source}:${source.ref.id}`),
+    lastBackground: (): string | undefined => backgrounds.at(-1),
+    activeId: (): string | undefined => session.active()?.entry.ref.id,
+    listCalls: (): number => counts.list,
+    changes: (): number => counts.change,
+    clear: (): void => {
+      loads.length = 0;
+      backgrounds.length = 0;
+      notices.length = 0;
+    },
+  };
+};
+
+const mountRunning = async (script: Script = {}, bootRef: ModelRef = DEFAULT_MODEL) => {
+  const harness = mount(script);
+  await harness.session.apply(bootRef, false);
+  harness.clear();
+  return harness;
+};
+
+describe("th-session-boot: 起動の apply", () => {
+  it("一覧を取り、選んだ ready のモデルの source を load に渡し、背景を差し替え、知らせを出さない", async () => {
+    const h = mount();
+
+    const result = await h.session.apply(miniRef, false);
+
+    expect([h.loaded(), h.lastBackground(), h.notices]).toEqual([["user:mini-costume"], miniEntry.backgroundUrl, []]);
+    expect(h.loads).toEqual([{ ref: miniRef, rootUrl: miniEntry.rootUrl }]);
+    expect([result, h.session.phase(), h.listCalls(), h.session.catalog()]).toEqual(["ok", "running", 1, catalog]);
+    expect(h.session.active()).toEqual({ entry: miniEntry, requested: miniRef, problem: null });
+  });
+});
+
+describe("th-session-boot: 同期の口の例外", () => {
+  it.each([
+    { name: "setBackground", script: { setBackground: raise }, requested: miniRef, activeId: "mini-costume" },
+    { name: "notify", script: { notify: raise }, requested: brokenRef, activeId: "violet-gothic" },
+    { name: "onChange", script: { onChange: raise }, requested: miniRef, activeId: "mini-costume" },
+  ])("$name が throw しても apply は reject せず ok を返し、起動は running になり、active() は新しいモデルになる", async ({ script, requested, activeId }) => {
+    const h = mount(script);
+
+    const result = await h.session.apply(requested, false).then(
+      (settled) => settled,
+      () => "rejected",
+    );
+
+    expect([result, h.session.phase(), h.activeId()]).toEqual(["ok", "running", activeId]);
+  });
+
+  it("running の間の apply でも、onChange が throw して apply は reject しない", async () => {
+    const armed = { on: false };
+    const h = await mountRunning({ onChange: () => (armed.on ? raise() : undefined) });
+    armed.on = true;
+
+    const result = await h.session.apply(miniRef, false).then(
+      (settled) => settled,
+      () => "rejected",
+    );
+
+    expect([result, h.activeId(), h.lastBackground()]).toEqual(["ok", "mini-costume", miniEntry.backgroundUrl]);
+  });
+});
+
+describe("th-session-fallback: running の間の既定への戻し", () => {
+  it("選んだモデルが invalid なら既定のモデルを load し、知らせを 1 回出し、保存データを変える操作を送らない", async () => {
+    const h = await mountRunning();
+
+    const result = await h.session.apply(brokenRef, false);
+
+    const loadedIds = h.loadedIds();
+    const { notices, mutations } = h;
+    expect([loadedIds, notices, mutations]).toEqual([["violet-gothic"], [UI_MESSAGES.modelFallback], []]);
+    expect([result, h.lastBackground()]).toEqual(["ok", defaultEntry.backgroundUrl]);
+    expect(h.session.active()).toEqual({ entry: defaultEntry, requested: brokenRef, problem: "clip-chain" });
+  });
+
+  it("選んだモデルの load が false なら既定のモデルを load し、problem は model-load-failed", async () => {
+    const h = await mountRunning({ load: (source) => Promise.resolve(source.ref.id !== "mini-costume") });
+
+    const result = await h.session.apply(miniRef, false);
+
+    expect([result, h.loadedIds(), h.notices, h.mutations]).toEqual([
+      "ok",
+      ["mini-costume", "violet-gothic"],
+      [UI_MESSAGES.modelFallback],
+      [],
+    ]);
+    expect(h.session.active()).toEqual({ entry: defaultEntry, requested: miniRef, problem: "model-load-failed" });
+    expect(h.lastBackground()).toBe(defaultEntry.backgroundUrl);
+  });
+
+  it("load が reject しても apply は reject せず、その load を失敗として既定へ戻す", async () => {
+    const h = await mountRunning({
+      load: (source) => (source.ref.id === "mini-costume" ? Promise.reject(new Error("load failed")) : Promise.resolve(true)),
+    });
+
+    const result = await h.session.apply(miniRef, false);
+
+    expect([result, h.loadedIds(), h.session.active()?.problem]).toEqual(["ok", ["mini-costume", "violet-gothic"], "model-load-failed"]);
+  });
+
+  it("既定のモデルも読めなければ failed を返し、active() は呼ぶ前のままで、背景を替えず、sceneFailed を出す", async () => {
+    const h = await mountRunning({ load: (_source, callNo) => Promise.resolve(callNo === 1) });
+    const activeBefore = h.session.active();
+
+    const result = await h.session.apply(miniRef, false);
+
+    expect([result, h.loadedIds(), h.notices, h.backgrounds, h.mutations]).toEqual([
+      "failed",
+      ["mini-costume", "violet-gothic"],
+      [UI_MESSAGES.sceneFailed],
+      [],
+      [],
+    ]);
+    expect(h.session.active()).toBe(activeBefore);
+    expect(h.session.phase()).toBe("running");
+  });
+});
+
+describe("th-session-switch: 切り替えと再読込", () => {
+  it("同じ source と id の別のオブジェクトでは読まず、再読込は同じモデルでも読み直して知らせをもう一度出す", async () => {
+    const h = mount();
+
+    const boot = await h.session.apply(brokenRef, false);
+    const sameRef = await h.session.apply({ ...brokenRef }, false);
+    const loadsAfterSameRef = h.loads.length;
+    const reload = await h.session.apply(brokenRef, true);
+    const loadsAfterReload = h.loads.length;
+    const noticeCount = h.notices.length;
+
+    expect([loadsAfterSameRef, loadsAfterReload, noticeCount]).toEqual([1, 2, 2]);
+    expect([boot, sameRef, reload, h.listCalls()]).toEqual(["ok", "ok", "ok", 2]);
+    expect(h.notices).toEqual([UI_MESSAGES.modelFallback, UI_MESSAGES.modelFallback]);
+  });
+
+  it("選んだモデルが変わると一覧を取り直して読み、同じ problem と requested の組の知らせは再読込のほかでは 1 回", async () => {
+    const h = mount();
+    await h.session.apply(DEFAULT_MODEL, false);
+
+    const switched = await h.session.apply(miniRef, false);
+    const afterSwitch = [h.listCalls(), h.loadedIds(), h.lastBackground(), h.notices.length];
+    await h.session.apply(brokenRef, false);
+    const afterBroken = h.notices.length;
+    await h.session.apply(miniRef, false);
+    await h.session.apply(brokenRef, false);
+
+    expect(switched).toBe("ok");
+    expect(afterSwitch).toEqual([2, ["violet-gothic", "mini-costume"], miniEntry.backgroundUrl, 0]);
+    expect([afterBroken, h.notices.length]).toEqual([1, 1]);
+  });
+
+  it("知らせは (problem, requested) の組ごとに 1 回で、再読込を押した時だけもう一度出す", async () => {
+    const h = mount();
+
+    await h.session.apply(brokenRef, false);
+    await h.session.apply(missingImageRef, false);
+    await h.session.apply(brokenRef, false);
+    const noticesAfterReturn = h.notices.length;
+    await h.session.apply(brokenRef, true);
+
+    expect([noticesAfterReturn, h.notices.length]).toEqual([2, 3]);
+    expect(h.notices).toEqual([UI_MESSAGES.modelFallback, UI_MESSAGES.modelFallback, UI_MESSAGES.modelFallback]);
+  });
+
+  it("再読込の間は reloading() が true で、状態が変わるたびに onChange を呼ぶ", async () => {
+    const hold = gate<boolean>();
+    const h = mount({ load: (_source, callNo) => (callNo === 2 ? hold.promise : Promise.resolve(true)) });
+    await h.session.apply(DEFAULT_MODEL, false);
+    const reloadingAfterBoot = h.session.reloading();
+    const changesBefore = h.changes();
+
+    const reload = h.session.apply(DEFAULT_MODEL, true);
+    await h.reached("load#2");
+    const reloadingDuring = h.session.reloading();
+    const changesDuring = h.changes();
+    hold.resolve(true);
+    await reload;
+
+    expect([reloadingAfterBoot, reloadingDuring, h.session.reloading()]).toEqual([false, true, false]);
+    expect([changesDuring > changesBefore, h.changes() > changesDuring]).toEqual([true, true]);
+  });
+});
+
+describe("th-session-latest: 後の呼び出しの優先", () => {
+  const loadOvertaken = async () => {
+    const lateA = gate<boolean>();
+    const h = await mountRunning({ load: (source) => (source.ref.id === "a" ? lateA.promise : Promise.resolve(true)) });
+    const first = h.session.apply(entryA.ref, false);
+    await h.reached("load:a");
+    await h.session.apply(entryB.ref, false);
+    lateA.resolve(false);
+    const firstResult = await first;
+    return { loadedIds: h.loadedIds(), firstResult, activeId: h.activeId(), background: h.lastBackground() };
+  };
+
+  const listOvertaken = async () => {
+    const lateList = gate<ModelCatalog>();
+    const h = await mountRunning({ list: (callNo) => (callNo === 2 ? lateList.promise : Promise.resolve(catalog)) });
+    const first = h.session.apply(entryA.ref, false);
+    await h.reached("list#2");
+    await h.session.apply(entryB.ref, false);
+    lateList.resolve(catalog);
+    const firstResult = await first;
+    return { loadedIds: h.loadedIds(), firstResult, activeId: h.activeId(), background: h.lastBackground() };
+  };
+
+  const switchBack = async () => {
+    const lateList = gate<ModelCatalog>();
+    const h = await mountRunning({ list: (callNo) => (callNo === 2 ? lateList.promise : Promise.resolve(catalog)) }, entryX.ref);
+    const first = h.session.apply(entryA.ref, false);
+    await h.reached("list#2");
+    await h.session.apply(entryX.ref, false);
+    lateList.resolve(catalog);
+    const firstResult = await first;
+    return { loadedIds: h.loadedIds(), firstResult, activeId: h.activeId(), background: h.lastBackground() };
+  };
+
+  it("追い越された apply は superseded を返し、既定へ戻さず、背景も差し替えず、後の apply のモデルを描く", async () => {
+    const overtakenLoad = await loadOvertaken();
+    const overtakenList = await listOvertaken();
+    const backAgain = await switchBack();
+
+    expect([
+      overtakenLoad.loadedIds,
+      overtakenLoad.firstResult,
+      overtakenList.loadedIds,
+      overtakenList.firstResult,
+      backAgain.loadedIds,
+      backAgain.firstResult,
+      backAgain.activeId,
+    ]).toEqual([["a", "b"], "superseded", ["b"], "superseded", ["x"], "superseded", "x"]);
+    expect([
+      [overtakenLoad.activeId, overtakenLoad.background],
+      [overtakenList.activeId, overtakenList.background],
+      [backAgain.activeId, backAgain.background],
+    ]).toEqual([
+      ["b", entryB.backgroundUrl],
+      ["b", entryB.backgroundUrl],
+      ["x", entryX.backgroundUrl],
+    ]);
+  });
+});
+
+describe("th-session-boot-defer: 起動の間に来た apply", () => {
+  it("起動の load の間の apply は deferred を返して load を呼ばず、起動が ok で終わると最後に覚えた値で 1 回だけ apply する", async () => {
+    const bootLoad = gate<boolean>();
+    const h = mount({ load: (source) => (source.ref.id === "mini-costume" ? bootLoad.promise : never()) });
+
+    const bootApply = h.session.apply(miniRef, false);
+    await h.reached("load:mini-costume");
+    const duringBoot = [h.session.phase(), h.session.reloading()];
+    const deferredResults = [await h.session.apply(entryB.ref, false), await h.session.apply(entryA.ref, true)];
+    const loadedWhileBooting = h.loadedIds();
+    bootLoad.resolve(true);
+
+    expect([deferredResults, await bootApply, h.session.phase(), await h.reached("load:a").then(() => h.loadedIds())]).toEqual([
+      ["deferred", "deferred"],
+      "ok",
+      "running",
+      ["mini-costume", "a"],
+    ]);
+    expect([duringBoot, loadedWhileBooting]).toEqual([["booting", true], ["mini-costume"]]);
+    expect([h.activeId(), h.session.reloading()]).toEqual(["mini-costume", true]);
+  });
+
+  it("覚えた requested が起動と同じで force でなければ、後追いの apply を始めない", async () => {
+    const bootLoad = gate<boolean>();
+    const h = mount({ load: () => bootLoad.promise });
+
+    const bootApply = h.session.apply(miniRef, false);
+    await h.reached("load:mini-costume");
+    const deferredResults = [await h.session.apply(entryB.ref, false), await h.session.apply({ ...miniRef }, false)];
+    bootLoad.resolve(true);
+    const bootResult = await bootApply;
+    const sentinel = await h.session.apply(entryX.ref, false);
+
+    expect([deferredResults, bootResult, sentinel]).toEqual([["deferred", "deferred"], "ok", "ok"]);
+    expect([h.listCalls(), h.loadedIds()]).toEqual([2, ["mini-costume", "x"]]);
+  });
+});
+
+describe("th-session-boot-failure: 起動の状態", () => {
+  const bootFallback = async () => {
+    const h = mount({ load: (source) => Promise.resolve(source.ref.id !== "mini-costume") });
+    const result = await h.session.apply(miniRef, false);
+    return { h, result, phase: h.session.phase() };
+  };
+
+  const bootFailed = async () => {
+    const miniLoad = gate<boolean>();
+    const defaultLoad = gate<boolean>();
+    const h = mount({ load: (source) => (source.ref.id === "mini-costume" ? miniLoad.promise : defaultLoad.promise) });
+    const bootApply = h.session.apply(miniRef, false);
+    await h.reached("load:mini-costume");
+    const deferredResult = await h.session.apply(entryB.ref, false);
+    miniLoad.resolve(false);
+    await h.reached("load:violet-gothic");
+    defaultLoad.resolve(false);
+    const result = await bootApply;
+    const loadedIds = h.loadedIds();
+    const afterFailed = h.session.apply(entryX.ref, true);
+    return { h, result, phase: h.session.phase(), loadedIds, deferredResult, afterFailed };
+  };
+
+  it("起動の戻しで読めれば ok で running。両方読めなければ failed で boot-failed になり、覚えた apply を捨て、その後の apply は load を呼ばずに failed", async () => {
+    const fallback = await bootFallback();
+    const failed = await bootFailed();
+
+    expect([fallback.result, fallback.phase, failed.result, failed.phase, failed.loadedIds, await failed.afterFailed]).toEqual([
+      "ok",
+      "running",
+      "failed",
+      "boot-failed",
+      ["mini-costume", "violet-gothic"],
+      "failed",
+    ]);
+    expect([fallback.h.session.active()?.problem, fallback.h.notices]).toEqual(["model-load-failed", [UI_MESSAGES.modelFallback]]);
+    expect([failed.deferredResult, failed.h.loadedIds(), failed.h.session.active(), failed.h.notices]).toEqual([
+      "deferred",
+      ["mini-costume", "violet-gothic"],
+      null,
+      [],
+    ]);
+  });
+});
+
+describe("th-session-catalog-error: 一覧を取れない", () => {
+  it("model:list が失敗すると DEFAULT_MODEL の rootUrl と既定の背景で読み、catalog は null", async () => {
+    const h = mount({ list: () => Promise.reject(new Error("model:list failed")) });
+
+    const result = await h.session.apply(miniRef, false);
+
+    const loadedUrl = h.loads[0]?.rootUrl;
+    expect([loadedUrl, h.session.catalog()]).toEqual(["app://room/models/builtin/violet-gothic/", null]);
+    expect([result, h.lastBackground(), h.session.active()?.problem, h.notices]).toEqual([
+      "ok",
+      DEFAULT_BACKGROUND_URL,
+      "model-not-found",
+      [UI_MESSAGES.modelFallback],
+    ]);
+  });
+});
