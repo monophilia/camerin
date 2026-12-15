@@ -372,26 +372,33 @@ const headerViolations = (path: string, header: ImageHeader | null): readonly Mo
 const imageViolations = (path: string, read: ModelFileRead): readonly ModelViolation[] =>
   read.kind === "ok" ? headerViolations(path, headerOf(read.bytes)) : readFailure(path, read, RIG_ASSET.maxPartFileBytes);
 
+const sizeOf = (read: ModelFileRead): number => {
+  if (read.kind === "ok") return read.bytes.byteLength;
+  return read.kind === "too-large" ? read.size : 0;
+};
+
 const scanImages = async (paths: readonly string[], index: number, port: ModelFolderPort, scanned: ImageScan): Promise<ImageScan> => {
   const path = paths[index];
   if (path === undefined) return scanned;
   const read = await readBounded(port, path, RIG_ASSET.maxPartFileBytes);
-  const total = scanned.total + (read.kind === "ok" ? read.bytes.byteLength : 0);
-  const violations = [...scanned.violations, ...imageViolations(path, read)];
-  return total > MODEL_LIMITS.maxTotalImageBytes
-    ? {
-        violations: [...violations, violation(FOLDER, "images-too-large", `画像の合計 ${total} バイトは上限 ${MODEL_LIMITS.maxTotalImageBytes} バイトを超える`)],
-        total,
-      }
-    : scanImages(paths, index + 1, port, { violations, total });
+  return scanImages(paths, index + 1, port, {
+    violations: [...scanned.violations, ...imageViolations(path, read)],
+    total: scanned.total + sizeOf(read),
+  });
 };
 
 const checkImages = async (model: RigModel, port: ModelFolderPort): Promise<readonly ModelViolation[]> => {
   const paths = imagePaths(model);
-  if (paths.length > MODEL_LIMITS.maxImageFiles) {
-    return [violation(FOLDER, "images-too-large", `画像 ${paths.length} 個は上限 ${MODEL_LIMITS.maxImageFiles} 個を超える`)];
-  }
-  return (await scanImages(paths, 0, port, { violations: [], total: 0 })).violations;
+  const scanned = await scanImages(paths, 0, port, { violations: [], total: 0 });
+  return [
+    ...(paths.length > MODEL_LIMITS.maxImageFiles
+      ? [violation(FOLDER, "images-too-large", `画像 ${paths.length} 個は上限 ${MODEL_LIMITS.maxImageFiles} 個を超える`)]
+      : []),
+    ...scanned.violations,
+    ...(scanned.total > MODEL_LIMITS.maxTotalImageBytes
+      ? [violation(FOLDER, "images-too-large", `画像の合計 ${scanned.total} バイトは上限 ${MODEL_LIMITS.maxTotalImageBytes} バイトを超える`)]
+      : []),
+  ];
 };
 
 export const checkBackgroundFile = async (port: ModelFolderPort, file: string): Promise<BackgroundCheck> => {
