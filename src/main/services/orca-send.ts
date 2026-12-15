@@ -78,8 +78,7 @@ export const createOrcaSend = (ports: OrcaSendPorts): OrcaSend => {
     return link.mcpConnected() ? "outbox" : null;
   };
 
-  const post = async (route: Route, destination: string | null, text: string): Promise<OrcaSendResult> => {
-    if (destination === null || !store.snapshot().orca.chats.some((chat) => chat.id === destination)) return failed("orca-no-destination");
+  const post = async (route: Route, destination: string, text: string): Promise<OrcaSendResult> => {
     if (route === "outbox") return settled(await store.internal({ op: "outbox.chat", chatId: destination, text }));
     const sent = await cli.sendChat(destination, text);
     if (!sent.ok) return failed("orca-send-failed");
@@ -89,7 +88,9 @@ export const createOrcaSend = (ports: OrcaSendPorts): OrcaSend => {
 
   const deliver = async (destination: string | null, text: string): Promise<OrcaSendResult> => {
     const route = routeOf();
-    return route === null ? failed("orca-unavailable") : post(route, destination, text);
+    if (route === null) return failed("orca-unavailable");
+    const known = destination !== null && store.snapshot().orca.chats.some((chat) => chat.id === destination);
+    return known ? post(route, destination, text) : failed("orca-no-destination");
   };
 
   const answerCliQuestion = async (question: OrcaQuestion, request: OrcaAnswerRequest): Promise<OrcaSendResult> => {
@@ -98,7 +99,9 @@ export const createOrcaSend = (ports: OrcaSendPorts): OrcaSend => {
     const freeText = request.freeText === "" ? null : request.freeText;
     if (violatesQuestionRule(question, request.selected, freeText)) return failed("store-invalid-input");
     if (!link.cliOk()) return failed("orca-unavailable");
-    const posted = await post("cli", answerDestination(store.snapshot(), question), answerText(question, request.selected, freeText));
+    const destination = answerDestination(store.snapshot(), question);
+    if (destination === null) return failed("orca-no-destination");
+    const posted = await post("cli", destination, answerText(question, request.selected, freeText));
     if (!posted.ok) return posted;
     return settled(await store.internal({ op: "question.mark-answered", questionId: question.id }));
   };

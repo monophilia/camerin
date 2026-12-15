@@ -290,6 +290,20 @@ describe("createOrcaSend.answer", () => {
     expect({ sent: noHome.sent.length, answered: answeredOf(noHome, "cli:7:e1:0") }).toEqual({ sent: 0, answered: false });
   });
 
+  it.each([
+    { name: "item のチャットが保存データの chats に無い", chats: [chat("home", true), chat("c1", false)] },
+    { name: "chats が空", chats: [] },
+  ])("tm-answer-cli-chat-absent: CLI の質問への回答は、$name でも item の chatId へ 1 回送り、質問を回答済みにする", async ({ chats }) => {
+    const rig = await setup({ cliOk: true, chats, items: [item("c-old")] });
+    const result = await rig.send.answer(answerOf());
+    expect({ result, sent: rig.sent, answered: answeredOf(rig, "cli:7:e1:0"), polled: rig.polled }).toEqual({
+      result: { ok: true, value: true },
+      sent: [["c-old", "item #7 への回答です。\n「どちら?」→ 案 A"]],
+      answered: true,
+      polled: ["c-old"],
+    });
+  });
+
   it("tm-answer-mcp: MCP の質問への回答は、CLI が成功していても、回収キューへ answer を積んで回答済みにし、CLI を呼ばない", async () => {
     const mcpQuestion = question({ id: "q1", itemNumber: null });
     const rig = await setup({ cliOk: true, mcp: true, questions: [mcpQuestion] });
