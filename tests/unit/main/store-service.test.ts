@@ -6,23 +6,41 @@ import { isStoreData } from "../../../src/shared/guards/store";
 
 const NOW_MS = new Date(2026, 11, 15, 10, 0, 0).getTime();
 
+type ReadResult = Result<StoreData | null, "store-io">;
+
 type Options = {
-  readonly read?: Result<StoreData | null, "store-io">;
+  readonly reads?: readonly ReadResult[];
   readonly failWrites?: readonly number[];
   readonly validate?: (store: StoreData) => boolean;
 };
+
+const MISSING: ReadResult = { ok: true, value: null };
+const UNREADABLE: ReadResult = { ok: false, code: "store-io" };
 
 const nextTask = (): Promise<void> =>
   new Promise((resolve) => {
     setTimeout(resolve, 0);
   });
 
-const harness = (options: Options = {}): { readonly ports: StorePorts; readonly writes: StoreData[] } => {
+const harness = (
+  options: Options = {},
+): {
+  readonly ports: StorePorts;
+  readonly writes: StoreData[];
+  readonly attempts: { current: number };
+  readonly reads: { current: number };
+} => {
   const writes: StoreData[] = [];
   const attempts = { current: 0 };
+  const reads = { current: 0 };
   const ids = { current: 0 };
+  const scripted = options.reads ?? [MISSING];
   const ports: StorePorts = {
-    read: async () => options.read ?? { ok: true, value: null },
+    read: async () => {
+      const result = scripted[Math.min(reads.current, scripted.length - 1)] ?? MISSING;
+      reads.current += 1;
+      return result;
+    },
     write: async (store) => {
       attempts.current += 1;
       await nextTask();
@@ -37,7 +55,7 @@ const harness = (options: Options = {}): { readonly ports: StorePorts; readonly 
       return `id-${ids.current}`;
     },
   };
-  return { ports, writes };
+  return { ports, writes, attempts, reads };
 };
 
 const addSchedule = (title: string): StoreMutation => ({
@@ -70,14 +88,19 @@ const unwrap = <T>(result: Result<T, string>): T => {
 const titles = (store: StoreData): readonly string[] => store.schedule.map((item) => item.title);
 
 const started = async (options: Options = {}) => {
-  const { ports, writes } = harness(options);
+  const { ports, writes, attempts, reads } = harness(options);
   const service = createStoreService(ports);
   const received: StoreData[] = [];
   service.onChange((store) => {
     received.push(store);
   });
   await service.load();
-  return { service, writes, received };
+  return { service, writes, received, attempts, reads };
+};
+
+const STORED: StoreData = {
+  ...EMPTY_STORE,
+  schedule: [{ id: "s1", date: "2026-12-14", time: "09:00", title: "前日の予定", category: "私用", done: true }],
 };
 
 describe("store-service", () => {
@@ -138,9 +161,47 @@ describe("store-service", () => {
     const empty = await started();
     expect(empty.service.snapshot()).toEqual(EMPTY_STORE);
 
-    const stored: StoreData = { ...EMPTY_STORE, schedule: [{ id: "s1", date: "2026-12-14", time: "09:00", title: "前日の予定", category: "私用", done: true }] };
-    const loaded = await started({ read: { ok: true, value: stored } });
-    expect(loaded.service.snapshot()).toEqual(stored);
+    const loaded = await started({ reads: [{ ok: true, value: STORED }] });
+    expect(loaded.service.snapshot()).toEqual(STORED);
+  });
+
+  it("読み込みに失敗している間の操作は store-io を返し、保存先へ書き込まない", async () => {
+    const { service, attempts, received } = await started({ reads: [UNREADABLE] });
+    expect(service.snapshot()).toEqual(EMPTY_STORE);
+
+    const results = [
+      await service.mutate(addSchedule("朝会")),
+      await service.command(notifyCommand),
+      await service.pull(10),
+      await service.ack([]),
+    ];
+
+    expect(results).toEqual(Array.from({ length: 4 }, () => ({ ok: false, code: "store-io" })));
+    expect([attempts.current, received, service.snapshot()]).toEqual([0, [], EMPTY_STORE]);
+  });
+
+  it("読み込みに失敗した後に読めるようになると、読んだ保存データに操作が当たり、元のデータは上書きされない", async () => {
+    const { service, writes, received, reads } = await started({ reads: [UNREADABLE, { ok: true, value: STORED }] });
+
+    const result = await service.mutate(addSchedule("朝会"));
+
+    expect(result.ok).toBe(true);
+    expect(writes.map(titles)).toEqual([["前日の予定", "朝会"]]);
+    expect(service.snapshot().schedule.length).toBe(2);
+    expect(received.map(titles)).toEqual([["前日の予定"], ["前日の予定", "朝会"]]);
+
+    unwrap(await service.mutate(addSchedule("夕会")));
+    expect(reads.current).toBe(2);
+  });
+
+  it("読み込みに失敗した後に保存データが無いと分かると、空の保存データに操作が当たる", async () => {
+    const { service, writes, reads } = await started({ reads: [UNREADABLE, MISSING] });
+
+    const result = await service.mutate(addSchedule("朝会"));
+
+    expect(result.ok).toBe(true);
+    expect(writes.map(titles)).toEqual([["朝会"]]);
+    expect(reads.current).toBe(2);
   });
 
   it("下位の判定の失敗はそのまま返り、保存も通知もしない", async () => {

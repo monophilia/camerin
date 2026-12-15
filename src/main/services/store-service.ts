@@ -41,6 +41,7 @@ export const createStoreService = (ports: StorePorts): StoreService => {
   const storeRef: { current: StoreData } = { current: EMPTY_STORE };
   const tailRef: { current: Promise<void> } = { current: Promise.resolve() };
   const listenersRef: { current: readonly Listener[] } = { current: [] };
+  const unreadableRef: { current: boolean } = { current: false };
 
   const enqueue = <T>(task: () => Promise<T>): Promise<T> => {
     const run = tailRef.current.then(task);
@@ -48,8 +49,28 @@ export const createStoreService = (ports: StorePorts): StoreService => {
     return run;
   };
 
+  const notify = (store: StoreData): void => {
+    for (const listener of listenersRef.current) listener(store);
+  };
+
+  const adopt = (read: Result<StoreData | null, "store-io">): void => {
+    storeRef.current = read.ok && read.value !== null ? read.value : EMPTY_STORE;
+    unreadableRef.current = !read.ok;
+  };
+
+  const recover = async (): Promise<boolean> => {
+    if (!unreadableRef.current) return true;
+    const read = await ports.read();
+    if (!read.ok) return false;
+    adopt(read);
+    notify(storeRef.current);
+    return true;
+  };
+
   const transact = <T>(step: Step<T>): Promise<Result<T, StoreFailure>> =>
     enqueue<Result<T, StoreFailure>>(async () => {
+      const recovered = await recover();
+      if (!recovered) return { ok: false, code: "store-io" };
       const stepped = step(storeRef.current);
       if (!stepped.ok) return stepped;
       const { store, value } = stepped.value;
@@ -57,7 +78,7 @@ export const createStoreService = (ports: StorePorts): StoreService => {
       const written = await ports.write(store);
       if (!written.ok) return { ok: false, code: "store-io" };
       storeRef.current = store;
-      for (const listener of listenersRef.current) listener(store);
+      notify(store);
       return { ok: true, value };
     });
 
@@ -67,8 +88,7 @@ export const createStoreService = (ports: StorePorts): StoreService => {
   return {
     load: () =>
       enqueue(async () => {
-        const read = await ports.read();
-        storeRef.current = read.ok && read.value !== null ? read.value : EMPTY_STORE;
+        adopt(await ports.read());
       }),
     snapshot: () => storeRef.current,
     mutate: (mutation) =>
