@@ -12,7 +12,6 @@ import {
   UI_MESSAGES,
 } from "../../contract/types";
 import { isHttpsUrl } from "../../shared/https-url";
-import { normalizePostal } from "../../shared/postal";
 import { type Bounds, isWithinBounds, PORT_BOUNDS, STYLE_BOUNDS, VOLUME_BOUNDS } from "../../shared/settings-bounds";
 import { prefectureOf } from "../../shared/weather-place";
 import { todoPanel } from "./panel-todo";
@@ -27,7 +26,6 @@ import type {
   PanelId,
   PlaceCandidate,
   PostalFailure,
-  PostalLookupRequest,
   Result,
   ScheduleItem,
   Settings,
@@ -39,6 +37,12 @@ import type {
   TtsInstallStatus,
 } from "../../contract/types";
 
+export type PostalSearch =
+  | { readonly phase: "idle" }
+  | { readonly phase: "searching" }
+  | { readonly phase: "failed"; readonly code: PostalFailure | IpcFailure }
+  | { readonly phase: "choose"; readonly candidates: readonly PlaceCandidate[] };
+
 export type LocalPanelView = {
   readonly store: StoreData;
   readonly now: Date;
@@ -46,6 +50,7 @@ export type LocalPanelView = {
   readonly link: OrcaLinkState;
   readonly ttsInstall: TtsInstallStatus;
   readonly ttsConsent: boolean;
+  readonly postal: PostalSearch;
 };
 
 export type LocalPanelActions = {
@@ -55,7 +60,8 @@ export type LocalPanelActions = {
   regenerateToken(): Promise<McpInfo>;
   copyText(text: string): void;
   hideWindow(): void;
-  lookupPostal(request: PostalLookupRequest): Promise<Result<readonly PlaceCandidate[], PostalFailure | IpcFailure>>;
+  lookupPostal(input: string): void;
+  savePlace(weather: Settings["weather"]): void;
   ttsInstallStart(): void;
   ttsInstallCancel(): void;
   ttsInstallRemove(): void;
@@ -128,7 +134,29 @@ const POSTAL_FAILURE_MESSAGES: Readonly<Record<PostalFailure | IpcFailure, strin
   "ipc-forbidden-sender": UI_MESSAGES.postalFailed,
 };
 
-const LOOKUP_THREW: Result<readonly PlaceCandidate[], PostalFailure> = { ok: false, code: "postal-network" };
+const weatherOf = (place: PlaceCandidate): Settings["weather"] => ({ latitude: place.latitude, longitude: place.longitude, cityLabel: place.label });
+
+export type PostalOutcome = { readonly search: PostalSearch; readonly save: Settings["weather"] | null };
+
+export const settlePostal = (result: Result<readonly PlaceCandidate[], PostalFailure | IpcFailure>): PostalOutcome => {
+  if (!result.ok) return { search: { phase: "failed", code: result.code }, save: null };
+  const [first, ...others] = result.value;
+  if (first === undefined) return { search: { phase: "failed", code: "postal-not-found" }, save: null };
+  if (others.length > 0) return { search: { phase: "choose", candidates: result.value }, save: null };
+  return { search: { phase: "idle" }, save: weatherOf(first) };
+};
+
+const postalStatusText = (postal: PostalSearch): string => {
+  switch (postal.phase) {
+    case "searching":
+      return UI_MESSAGES.postalSearching;
+    case "failed":
+      return POSTAL_FAILURE_MESSAGES[postal.code];
+    case "idle":
+    case "choose":
+      return "";
+  }
+};
 
 const DOWNLOADING_PHASES: readonly TtsInstallPhase[] = ["downloading-runtime", "downloading-model"];
 const STARTABLE_PHASES: readonly TtsInstallPhase[] = ["absent", "failed"];
@@ -304,8 +332,7 @@ const mcpSection = (info: McpInfo, actions: LocalPanelActions, enabled: HTMLInpu
 const pathInput = (mark: string, value: string, limit: number): HTMLInputElement =>
   make("input", { type: "text", name: mark, [UI_ATTRIBUTE]: mark, maxlength: String(limit), autocomplete: "off", value });
 
-const placeSection = (current: Settings, actions: LocalPanelActions): HTMLFieldSetElement => {
-  const savePlace = (weather: Settings["weather"]): void => actions.mutate({ op: "settings.update", settings: { ...current, weather } });
+const placeSection = (current: Settings, postal: PostalSearch, actions: LocalPanelActions): HTMLFieldSetElement => {
   const selected = prefectureOf(current.weather);
 
   const prefectureSelect = make("select", { [UI_ATTRIBUTE]: UI_MARKS.prefectureSelect }, [
@@ -317,7 +344,7 @@ const placeSection = (current: Settings, actions: LocalPanelActions): HTMLFieldS
   prefectureSelect.addEventListener("change", () => {
     const picked = PREFECTURES.find((prefecture) => prefecture.code === prefectureSelect.value);
     if (picked === undefined) return;
-    savePlace({ latitude: picked.latitude, longitude: picked.longitude, cityLabel: picked.name });
+    actions.savePlace({ latitude: picked.latitude, longitude: picked.longitude, cityLabel: picked.name });
   });
 
   const postalInput = make("input", {
@@ -329,41 +356,18 @@ const placeSection = (current: Settings, actions: LocalPanelActions): HTMLFieldS
     autocomplete: "off",
   });
   const search = make("button", { type: "submit", [UI_ATTRIBUTE]: UI_MARKS.postalSearch }, [LABELS.postalSearch]);
-  const status = make("p", { class: "postal-status", role: "status", [UI_ATTRIBUTE]: UI_MARKS.postalStatus });
-  const candidates = make("div", { class: "postal-candidates", role: "group", "aria-label": LABELS.candidates, [UI_ATTRIBUTE]: UI_MARKS.postalCandidates });
-  const say = (message: string): void => status.replaceChildren(document.createTextNode(message));
-
-  const weatherOf = (place: PlaceCandidate): Settings["weather"] => ({ latitude: place.latitude, longitude: place.longitude, cityLabel: place.label });
+  search.toggleAttribute("disabled", postal.phase === "searching");
+  const status = make("p", { class: "postal-status", role: "status", [UI_ATTRIBUTE]: UI_MARKS.postalStatus }, [postalStatusText(postal)]);
   const candidateButton = (place: PlaceCandidate): HTMLButtonElement => {
     const choose = make("button", { type: "button" }, [`${place.prefecture}${place.label}`]);
-    choose.addEventListener("click", () => savePlace(weatherOf(place)));
+    choose.addEventListener("click", () => actions.savePlace(weatherOf(place)));
     return choose;
   };
-  const show = (result: Result<readonly PlaceCandidate[], PostalFailure | IpcFailure>): void => {
-    if (!result.ok) {
-      say(POSTAL_FAILURE_MESSAGES[result.code]);
-      return;
-    }
-    const [first, ...others] = result.value;
-    if (first === undefined) {
-      say(UI_MESSAGES.postalNotFound);
-      return;
-    }
-    if (others.length === 0) {
-      savePlace(weatherOf(first));
-      return;
-    }
-    candidates.replaceChildren(...result.value.map(candidateButton));
-  };
-  const lookup = async (postal: string): Promise<void> => {
-    search.toggleAttribute("disabled", true);
-    candidates.replaceChildren();
-    say(UI_MESSAGES.postalSearching);
-    const result = await actions.lookupPostal({ postal }).catch(() => LOOKUP_THREW);
-    search.toggleAttribute("disabled", false);
-    say("");
-    show(result);
-  };
+  const candidates = make(
+    "div",
+    { class: "postal-candidates", role: "group", "aria-label": LABELS.candidates, [UI_ATTRIBUTE]: UI_MARKS.postalCandidates },
+    postal.phase === "choose" ? postal.candidates.map(candidateButton) : [],
+  );
 
   const form = make("form", { class: "panel-form place-form", [UI_ATTRIBUTE]: PLACE_FORM_MARK }, [
     make("p", { class: "place-current" }, [
@@ -378,13 +382,7 @@ const placeSection = (current: Settings, actions: LocalPanelActions): HTMLFieldS
   ]);
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    const postal = normalizePostal(postalInput.value);
-    if (!postal.ok) {
-      candidates.replaceChildren();
-      say(POSTAL_FAILURE_MESSAGES[postal.code]);
-      return;
-    }
-    void lookup(postal.value);
+    actions.lookupPostal(postalInput.value);
   });
 
   return fieldset(SECTIONS.weather, [form]);
@@ -585,7 +583,7 @@ const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): readon
   });
   const hideWindow = make("button", { type: "button", [UI_ATTRIBUTE]: UI_MARKS.windowHide }, [UI_MESSAGES.windowHide]);
   hideWindow.addEventListener("click", () => actions.hideWindow());
-  return [placeSection(current, actions), installSection(view, actions), form, hideWindow];
+  return [placeSection(current, view.postal, actions), installSection(view, actions), form, hideWindow];
 };
 
 export const renderLocalPanel = (panel: PanelId, view: LocalPanelView, actions: LocalPanelActions): readonly HTMLElement[] => {
