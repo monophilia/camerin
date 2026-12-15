@@ -16,12 +16,14 @@ import type {
   SpeechTrigger,
   StageBootFailure,
   StageHandles,
+  StageModelSource,
   StoreData,
   StoreFailure,
   StoreMutation,
   TtsInstallStatus,
 } from "../../contract/types";
 import { APP_DISPLAY_NAME } from "../../shared/app-identity";
+import { sameModel } from "../../shared/model/active";
 import { normalizePostal } from "../../shared/postal";
 import { createChatBar } from "../hud/chat-bar";
 import { createItemStack } from "../hud/item-stack";
@@ -35,6 +37,7 @@ import { createHudShell } from "../hud/shell";
 import { createWeatherWidget } from "../hud/weather-widget";
 import { createCharacterRuntime } from "./character-runtime";
 import type { CharacterRuntime } from "./character-runtime";
+import { createModelSession } from "./model-session";
 import { capturePanelState, restorePanelState } from "./panel-state";
 import type { PanelState } from "./panel-state";
 import { createWeatherSession } from "./weather-session";
@@ -47,7 +50,8 @@ export type BootDeps = {
   readonly rng: () => number;
   readonly clock: () => Date;
   readonly timers: { set(callback: () => void, ms: number): number; clear(handle: number): void };
-  bootStage(): Promise<Result<StageHandles, StageBootFailure>>;
+  bootStage(model: StageModelSource): Promise<Result<StageHandles, StageBootFailure>>;
+  setBackground(url: string): void;
 };
 
 const NO_MCP: McpInfo = { state: "disabled", url: "", token: "" };
@@ -58,8 +62,6 @@ const LABELS = {
   orcaMissing: "Orca.app が見つかりませんでした。設定でパスを確かめてください。",
   storeFailed: "保存できませんでした。",
 } as const;
-
-const STAGE_REJECTED: Result<StageHandles, StageBootFailure> = { ok: false, code: "asset-load-failed" };
 
 const POSTAL_IDLE: PostalSearch = { phase: "idle" };
 const POSTAL_SEARCHING: PostalSearch = { phase: "searching" };
@@ -102,6 +104,8 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const hudReady = { current: false };
   const live = { current: false };
   const earlyPushes: { current: readonly SpeechPayload[] } = { current: [] };
+  const pendingModelNotice: { current: string | null } = { current: null };
+  const modelNoticeCount = { current: 0 };
   const inFlight = new Map<string, Promise<boolean>>();
 
   const shell = createHudShell(deps.hudRoot, deps.clock);
@@ -120,6 +124,56 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
       return;
     }
     runtime.announce(text);
+  };
+
+  const pushModelNotice = (): void => {
+    const runtime = character.current;
+    const text = pendingModelNotice.current;
+    if (runtime === null || text === null || presenceMode.current === "hidden") return;
+    pendingModelNotice.current = null;
+    modelNoticeCount.current += 1;
+    runtime.pushSpeech({
+      utteranceId: `model-notice:${modelNoticeCount.current}`,
+      text,
+      expression: "neutral",
+      origin: "fixed",
+      wav: null,
+      timeline: null,
+      voiceStatus: "muted",
+    });
+  };
+
+  const notifyModel = (text: string): void => {
+    if (live.current && presenceMode.current !== "hidden") {
+      announce(text);
+      return;
+    }
+    pendingModelNotice.current = text;
+  };
+
+  const mountRuntime = (handles: StageHandles | null): CharacterRuntime => {
+    const runtime = createCharacterRuntime(handles, {
+      canvas: deps.canvas,
+      audio: deps.audio,
+      rng: deps.rng,
+      bubble: (text, speaking) => shell.setBubble(text, speaking),
+      volume: () => store.current.settings.voice.volume,
+      fetchSpeech,
+    });
+    character.current = runtime;
+    return runtime;
+  };
+
+  const loadModelSource = async (source: StageModelSource): Promise<boolean> => {
+    const running = stage.current;
+    if (running !== null) return (await running.loadModel(source)).ok;
+    const booted = await deps.bootStage(source);
+    if (!booted.ok) return false;
+    stage.current = booted.value;
+    booted.value.setFraming(store.current.settings.display.framing);
+    booted.value.setBottomInset(bottomInset.current);
+    mountRuntime(booted.value);
+    return true;
   };
 
   const send = async (mutation: StoreMutation): Promise<Result<StoreData, StoreFailure | IpcFailure>> => {
@@ -246,6 +300,18 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     setTtsConsent: (consent) => {
       ttsConsent.current = consent;
     },
+    selectModel: (model) => {
+      mutate({
+        op: "settings.update",
+        settings: { ...store.current.settings, display: { ...store.current.settings.display, model } },
+      });
+    },
+    reloadModels: () => {
+      void session.apply(store.current.settings.display.model, true);
+    },
+    openModelFolder: () => {
+      void delivered(api.modelOpenFolder(), UI_MESSAGES.modelFolderFailed);
+    },
   };
 
   const orcaActions: OrcaPanelActions = {
@@ -274,6 +340,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
             ttsInstall: ttsInstall.current,
             ttsConsent: ttsConsent.current,
             postal: postal.current,
+            models: { catalog: session.catalog(), active: session.active(), reloading: session.reloading() },
           },
           localActions,
         );
@@ -411,6 +478,9 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     store.current = next;
     weatherSession.setPlace(next.settings.weather);
     stage.current?.setFraming(next.settings.display.framing);
+    if (!sameModel(previous.settings.display.model, next.settings.display.model)) {
+      void session.apply(next.settings.display.model, false);
+    }
     refreshChatBar();
     itemStack.render(next.orca, link.current);
     launcher.setBadge(unreadNotices(next));
@@ -436,6 +506,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const applyPresence = (notice: PresenceNotice): void => {
     presenceMode.current = notice.mode;
     character.current?.applyPresence(notice);
+    pushModelNotice();
     syncWeatherVisibility();
   };
 
@@ -508,28 +579,21 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     onChange: (view) => widget.render(view),
   });
 
+  const session = createModelSession({
+    listModels: () => api.modelList(),
+    load: loadModelSource,
+    setBackground: (url) => deps.setBackground(url),
+    notify: notifyModel,
+    onChange: redrawSettings,
+  });
+
   deps.hudRoot.ownerDocument.addEventListener("visibilitychange", syncWeatherVisibility);
   hudReady.current = true;
   applyStore(store.current);
 
-  const booted = await deps.bootStage().catch(() => STAGE_REJECTED);
-  const handles = booted.ok ? booted.value : null;
-  stage.current = handles;
-  if (handles !== null) {
-    handles.setFraming(store.current.settings.display.framing);
-    handles.setBottomInset(bottomInset.current);
-  }
-
-  const runtime = createCharacterRuntime(handles, {
-    canvas: deps.canvas,
-    audio: deps.audio,
-    rng: deps.rng,
-    bubble: (text, speaking) => shell.setBubble(text, speaking),
-    volume: () => store.current.settings.voice.volume,
-    fetchSpeech,
-  });
-  character.current = runtime;
-  if (handles === null) {
+  const started = await session.apply(store.current.settings.display.model, false);
+  const runtime = character.current ?? mountRuntime(null);
+  if (started === "failed") {
     deps.canvas.setAttribute(STAGE_STATE.attribute, STAGE_STATE.failed);
     shell.setBubble(UI_MESSAGES.sceneFailed, false);
   }
@@ -539,6 +603,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   applyPresence(ready.presence);
   runtime.start();
   live.current = true;
+  pushModelNotice();
   for (const payload of earlyPushes.current) runtime.pushSpeech(payload);
   earlyPushes.current = [];
 };

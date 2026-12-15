@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  DEFAULT_MODEL,
   EMPTY_ORCA,
   EMPTY_STORE,
   FIXED_LINES,
@@ -22,6 +23,9 @@ import type {
   FramingPreference,
   IpcFailure,
   McpInfo,
+  ModelCatalog,
+  ModelEntry,
+  ModelRef,
   NewsItem,
   OrcaAnswerRequest,
   OrcaChat,
@@ -48,6 +52,7 @@ import type {
   StageBootFailure,
   StageFrame,
   StageHandles,
+  StageModelSource,
   StoreData,
   StoreFailure,
   StoreMutation,
@@ -55,6 +60,7 @@ import type {
   TtsInstallStatus,
   WeatherView,
 } from "../../../src/contract/types";
+import * as characterRuntime from "../../../src/renderer/app/character-runtime";
 import { bootRenderer } from "../../../src/renderer/app/main";
 import { APP_DISPLAY_NAME } from "../../../src/shared/app-identity";
 import { createRng } from "../../../src/shared/rng";
@@ -68,6 +74,41 @@ const TELL_MS = 5000;
 const AUTO: PresenceNotice = { mode: "auto", intent: "autonomous", onBattery: false };
 const MANUAL: PresenceNotice = { mode: "manual", intent: "attentive", onBattery: false };
 const HIDDEN: PresenceNotice = { mode: "hidden", intent: "attentive", onBattery: false };
+
+const DEFAULT_BACKGROUND_URL = "app://room/assets/background/room_bg.jpg";
+const MINI_REF: ModelRef = { source: "user", id: "mini-costume" };
+const BROKEN_REF: ModelRef = { source: "user", id: "broken-clip-cycle" };
+
+const DEFAULT_ENTRY: ModelEntry = {
+  ref: DEFAULT_MODEL,
+  displayName: "Violet Gothic",
+  state: "ready",
+  problem: null,
+  rootUrl: "app://room/models/builtin/violet-gothic/",
+  backgroundUrl: DEFAULT_BACKGROUND_URL,
+};
+
+const MINI_ENTRY: ModelEntry = {
+  ref: MINI_REF,
+  displayName: "Mini Costume",
+  state: "ready",
+  problem: null,
+  rootUrl: "app://room/models/user/mini-costume/",
+  backgroundUrl: "app://room/models/user/mini-costume/room_bg.jpg",
+};
+
+const BROKEN_ENTRY: ModelEntry = {
+  ref: BROKEN_REF,
+  displayName: "Broken Clip Cycle",
+  state: "invalid",
+  problem: "clip-chain",
+  rootUrl: "app://room/models/user/broken-clip-cycle/",
+  backgroundUrl: DEFAULT_BACKGROUND_URL,
+};
+
+const MODEL_CATALOG: ModelCatalog = { entries: [DEFAULT_ENTRY, MINI_ENTRY, BROKEN_ENTRY], userDir: "/data/models" };
+
+const modelKeyOf = (ref: ModelRef): string => `${ref.source}:${ref.id}`;
 
 const TTS_ABSENT: TtsInstallStatus = { phase: "absent", receivedBytes: 0, totalBytes: 0, failure: null };
 type SendReply = Result<true, OrcaSendFailure | StoreFailure | IpcFailure>;
@@ -124,6 +165,21 @@ const fill = (target: Control | null, value: string, event: "input" | "change" =
 };
 
 const openedTitle = (): string | null => mark(UI_MARKS.panel)?.getAttribute("aria-label") ?? null;
+
+const watchBubble = (): { readonly shown: () => readonly string[] } => {
+  const element = mark(UI_MARKS.bubble);
+  const seen: string[] = [];
+  const observer = new MutationObserver(() => {
+    seen.push(element?.textContent ?? "");
+  });
+  if (element !== null) observer.observe(element, { childList: true, characterData: true, subtree: true });
+  return { shown: () => seen };
+};
+
+const APP_MESSAGES: readonly string[] = Object.values(UI_MESSAGES);
+
+const announcedIn = (texts: readonly string[]): readonly string[] =>
+  texts.filter((shown, index) => shown !== texts[index - 1] && APP_MESSAGES.includes(shown));
 
 const answerQuestionCard = (): void => {
   document.querySelector<HTMLElement>(`${selectorOf("question-card")} [name="option"]`)?.click();
@@ -186,7 +242,12 @@ const ORCA_STORE = storeWith({
 
 const withFraming = (store: StoreData, framing: FramingPreference): StoreData => ({
   ...store,
-  settings: { ...store.settings, display: { framing } },
+  settings: { ...store.settings, display: { ...store.settings.display, framing } },
+});
+
+const withModel = (store: StoreData, model: ModelRef): StoreData => ({
+  ...store,
+  settings: { ...store.settings, display: { ...store.settings.display, model } },
 });
 
 const withCity = (store: StoreData, cityLabel: string): StoreData => ({
@@ -246,6 +307,7 @@ const createStage = () => {
   const batteryCalls: boolean[] = [];
   const framings: FramingPreference[] = [];
   const insets: number[] = [];
+  const modelLoads: StageModelSource[] = [];
   const pointers: (readonly [number, number])[] = [];
   const hit = { current: true };
   const frameRef: { current: ((dtMs: number) => StageFrame) | null } = { current: null };
@@ -274,8 +336,12 @@ const createStage = () => {
     run: (frame) => {
       frameRef.current = frame;
     },
+    loadModel: async (source) => {
+      modelLoads.push(source);
+      return { ok: true, value: true };
+    },
   };
-  return { handles, visibleCalls, batteryCalls, framings, insets, pointers, hit, frameRef };
+  return { handles, visibleCalls, batteryCalls, framings, insets, modelLoads, pointers, hit, frameRef };
 };
 
 const createTimers = () => {
@@ -310,7 +376,11 @@ const createTimers = () => {
   };
 };
 
-type ApiGates = { readonly snapshotGate?: Promise<void>; readonly weatherGate?: Promise<void> };
+type ApiGates = {
+  readonly snapshotGate?: Promise<void>;
+  readonly weatherGate?: Promise<void>;
+  readonly models?: () => Promise<ModelCatalog>;
+};
 
 const createApi = (
   studio: ReturnType<typeof createStudio>,
@@ -319,7 +389,7 @@ const createApi = (
 ) => {
   const requests: SpeechTrigger[] = [];
   const mutations: StoreMutation[] = [];
-  const calls = { mcpInfo: 0 };
+  const calls = { mcpInfo: 0, ready: 0 };
   const orca = {
     chats: [] as OrcaSendChatRequest[],
     answers: [] as OrcaAnswerRequest[],
@@ -402,7 +472,10 @@ const createApi = (
     },
     mcpRegenerateToken: async () => mcp.current,
     windowHide: vi.fn(async () => undefined),
-    rendererReady: async () => ({ presence: initial.presence, link: initial.link }),
+    rendererReady: async () => {
+      calls.ready += 1;
+      return { presence: initial.presence, link: initial.link };
+    },
     orcaOpen: async () => orcaOpenReply.current,
     orcaSendChat: async (request) => {
       orca.chats.push(request);
@@ -441,6 +514,8 @@ const createApi = (
       tts.removes += 1;
       return { ok: true, value: true };
     },
+    modelList: () => (gating.models ?? (async () => MODEL_CATALOG))(),
+    modelOpenFolder: async () => ({ ok: true, value: true }),
     onTtsInstallChanged: (listener) => {
       tts.subscriptions += 1;
       tts.listeners.push(listener);
@@ -491,7 +566,8 @@ type BootOptions = ApiGates & {
   readonly ttsInstall?: TtsInstallStatus;
   readonly stage?: StageResult;
   readonly stageGate?: Promise<void>;
-  readonly bootStage?: () => Promise<StageResult>;
+  readonly failRoots?: readonly string[];
+  readonly bootStage?: (source: StageModelSource) => Promise<StageResult>;
 };
 
 const launch = (options: BootOptions = {}) => {
@@ -510,14 +586,24 @@ const launch = (options: BootOptions = {}) => {
   const timers = createTimers();
   const canvas = document.createElement("canvas");
   canvas.setAttribute(UI_ATTRIBUTE, UI_MARKS.canvas);
+  const background = document.createElement("img");
+  background.setAttribute(UI_ATTRIBUTE, UI_MARKS.roomBackground);
   const hudRoot = document.createElement("div");
-  document.body.replaceChildren(canvas, hudRoot);
-  const bootStage =
+  document.body.replaceChildren(background, canvas, hudRoot);
+  const bootCalls: string[] = [];
+  const decide =
     options.bootStage ??
-    (async (): Promise<StageResult> => {
+    (async (source: StageModelSource): Promise<StageResult> => {
       await options.stageGate;
+      if (options.failRoots?.includes(source.rootUrl) === true) return { ok: false, code: "asset-load-failed" };
       return options.stage ?? { ok: true, value: stage.handles };
     });
+  const bootStage = async (source: StageModelSource): Promise<StageResult> => {
+    bootCalls.push(source.rootUrl);
+    const result = await decide(source);
+    if (result.ok) canvas.setAttribute(STAGE_STATE.attribute, STAGE_STATE.ready);
+    return result;
+  };
   const booted = bootRenderer({
     api: api.api,
     canvas,
@@ -527,8 +613,9 @@ const launch = (options: BootOptions = {}) => {
     clock: () => NOW,
     timers: timers.port,
     bootStage,
+    setBackground: (url) => background.setAttribute("src", url),
   });
-  return { studio, stage, api, timers, canvas, hudRoot, booted };
+  return { studio, stage, api, timers, canvas, hudRoot, background, bootCalls, booted };
 };
 
 const driverOf = (harness: ReturnType<typeof launch>) => {
@@ -549,9 +636,10 @@ const driverOf = (harness: ReturnType<typeof launch>) => {
 
 const boot = async (options: BootOptions = {}) => {
   const harness = launch(options);
+  const bubbles = watchBubble();
   await harness.booted;
   await flush();
-  return { ...harness, ...driverOf(harness) };
+  return { ...harness, ...driverOf(harness), bubbles };
 };
 
 const gate = (): { readonly promise: Promise<void>; readonly open: () => void } => {
@@ -986,6 +1074,111 @@ describe("renderer の組み立て: ステージが無い間のセリフ", () =>
     await boot({ stage: FAILED, presence: MANUAL });
     await frames.run(2000);
     expect(text("bubble")).toBe(FIXED_LINES["greet-morning"].text);
+  });
+});
+
+describe("renderer の組み立て: モデルの起動と切り替え", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("th-boot-model: 一覧から決めた描くモデルで bootStage を呼び、部屋の背景の src をそのモデルの backgroundUrl にする。設定のパネルでモデルを選ぶと、いまの保存データの settings の display.model だけを差し替えた settings.update を送り、保存データが変わるとそのモデルへ切り替える", async () => {
+    const saved = withModel(withFraming(EMPTY_STORE, "chest"), MINI_REF);
+    const { api, bootCalls, background, stage } = await boot({ store: saved });
+    const bootedWith = bootCalls.at(0);
+    const backgroundSrc = background.getAttribute("src");
+    const current = withCity(saved, "大阪");
+    api.emit.store(current);
+    click("launcher:settings");
+    await flush();
+    fill(mark<HTMLSelectElement>(UI_MARKS.modelSelect), modelKeyOf(DEFAULT_MODEL), "change");
+    const sent = settingsUpdates(api.mutations);
+    const expectedUpdate = [
+      { op: "settings.update", settings: { ...current.settings, display: { ...current.settings.display, model: DEFAULT_MODEL } } },
+    ];
+    expect([bootedWith, backgroundSrc, sent]).toEqual([MINI_ENTRY.rootUrl, MINI_ENTRY.backgroundUrl, expectedUpdate]);
+    api.emit.store(withModel(current, DEFAULT_MODEL));
+    await flush();
+    expect([bootCalls.length, stage.modelLoads.map((source) => source.rootUrl), background.getAttribute("src")]).toEqual([
+      1,
+      [DEFAULT_ENTRY.rootUrl],
+      DEFAULT_ENTRY.backgroundUrl,
+    ]);
+  });
+
+  it("th-boot-model-fallback: 一覧を取れない時は既定のモデルで 1 回だけ起動して rendererReady まで進む。選んだモデルの起動に失敗したら既定で起動し、描画先は failed にならず知らせは 1 つ。既定も失敗したら failed で runtime は 1 つだけ作られ、再読込を押しても bootStage を呼ばない", async () => {
+    const runtimes = vi.spyOn(characterRuntime, "createCharacterRuntime");
+    const listFailed = await boot({ models: () => Promise.reject(new Error("model:list failed")) });
+    const listRejected = {
+      bootCalls: listFailed.bootCalls,
+      readyCalls: listFailed.api.calls.ready,
+      started: listFailed.stage.frameRef.current !== null,
+    };
+    const mini = await boot({ store: withModel(EMPTY_STORE, MINI_REF), failRoots: [MINI_ENTRY.rootUrl] });
+    await mini.advance(TELL_MS);
+    const userFails = {
+      bootCalls: mini.bootCalls,
+      stageState: mini.canvas.getAttribute(STAGE_STATE.attribute),
+      announced: announcedIn(mini.bubbles.shown()),
+    };
+    runtimes.mockClear();
+    const both = await boot({ store: withModel(EMPTY_STORE, MINI_REF), failRoots: [MINI_ENTRY.rootUrl, DEFAULT_ENTRY.rootUrl] });
+    const runtimeCount = runtimes.mock.calls.length;
+    click("launcher:settings");
+    await flush();
+    const reloadDisabled = mark<HTMLButtonElement>(UI_MARKS.modelReload)?.disabled;
+    click(UI_MARKS.modelReload);
+    await flush();
+    const bothFail = {
+      runtimeCount,
+      bootCallsAfterReload: both.bootCalls.length,
+      stageState: both.canvas.getAttribute(STAGE_STATE.attribute),
+      reloadDisabled,
+    };
+    expect([
+      listRejected.bootCalls,
+      listRejected.readyCalls,
+      userFails.bootCalls,
+      userFails.stageState,
+      userFails.announced,
+      bothFail.runtimeCount,
+      bothFail.bootCallsAfterReload,
+    ]).toEqual([[DEFAULT_ENTRY.rootUrl], 1, [MINI_ENTRY.rootUrl, DEFAULT_ENTRY.rootUrl], STAGE_STATE.ready, [UI_MESSAGES.modelFallback], 1, 2]);
+    expect([listRejected.started, bothFail.stageState, bothFail.reloadDisabled]).toEqual([true, STAGE_STATE.failed, false]);
+  });
+
+  it("th-boot-model-notice: 在席が hidden のまま起動し、一覧で invalid のモデルを選んでいて既定のモデルへ戻した後、在席が manual に変わると、挨拶の後に modelFallback が吹き出しに出て残る。auto に変わった時は直ちに出る", async () => {
+    const store = withModel(EMPTY_STORE, BROKEN_REF);
+    const manual = await boot({ store, presence: HIDDEN });
+    const announcedWhileHidden = announcedIn(manual.bubbles.shown());
+    manual.api.emit.presence(MANUAL);
+    await manual.advance(TELL_MS * 2);
+    const bubbleTextsAfterManual = manual.bubbles.shown();
+    const auto = await boot({ store, presence: HIDDEN });
+    auto.api.emit.presence(AUTO);
+    await auto.advance(TELL_MS * 2);
+    const bubbleTextsAfterAuto = auto.bubbles.shown();
+    expect([bubbleTextsAfterManual.at(-1), bubbleTextsAfterAuto.at(-1)]).toEqual([UI_MESSAGES.modelFallback, UI_MESSAGES.modelFallback]);
+    const greetingAt = bubbleTextsAfterManual.indexOf(FIXED_LINES["greet-morning"].text);
+    expect([announcedWhileHidden, greetingAt >= 0 && greetingAt < bubbleTextsAfterManual.indexOf(UI_MESSAGES.modelFallback)]).toEqual([
+      [],
+      true,
+    ]);
+  });
+
+  it.each<{ readonly name: string; readonly reply: () => ReturnType<PreloadApi["modelOpenFolder"]>; readonly bubble: string }>([
+    { name: "失敗（model-folder-failed）", reply: async () => ({ ok: false, code: "model-folder-failed" }), bubble: UI_MESSAGES.modelFolderFailed },
+    { name: "例外", reply: () => Promise.reject(new Error("ipc down")), bubble: UI_MESSAGES.modelFolderFailed },
+    { name: "成功", reply: async () => ({ ok: true, value: true }), bubble: "panel-open" },
+  ])("th-boot-model-folder: 設定のパネルのフォルダを開くが $name で終わると、吹き出しは「$bubble」になる", async ({ reply, bubble }) => {
+    const { api, advance } = await boot();
+    vi.spyOn(api.api, "modelOpenFolder").mockImplementation(reply);
+    click("launcher:settings");
+    await flush();
+    click(UI_MARKS.modelFolderOpen);
+    await flush();
+    await advance(TELL_MS);
+    expect(text(UI_MARKS.bubble)).toBe(bubble);
   });
 });
 
@@ -1882,7 +2075,7 @@ describe("renderer の組み立て: 天気の地点", () => {
     }).toEqual({
       before: KIZU_NARA_LABELS,
       after: KIZU_NARA_LABELS,
-      saved: [{ ...EMPTY_STORE.settings, display: { framing: "chest" }, weather: NARA }],
+      saved: [{ ...EMPTY_STORE.settings, display: { ...EMPTY_STORE.settings.display, framing: "chest" }, weather: NARA }],
       afterPick: [],
     });
   });
