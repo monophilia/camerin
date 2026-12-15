@@ -1,9 +1,22 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
+import { release } from "node:os";
 import { join, resolve } from "node:path";
 import { Menu, app, ipcMain, shell } from "electron";
-import { APP_PROTOCOL, DEV_ENV, IPC_EVENT, MCP, NEWS_FEED, ORCA_LINK, PRESENCE_TIMING, TTS, WEATHER } from "../../contract/types";
+import {
+  APP_PROTOCOL,
+  DEV_ENV,
+  IPC_EVENT,
+  IRODORI,
+  MCP,
+  NEWS_FEED,
+  ORCA_CLI,
+  ORCA_LINK,
+  PRESENCE_TIMING,
+  TTS,
+  WEATHER,
+} from "../../contract/types";
 import type {
   AppStatus,
   Clock,
@@ -27,27 +40,36 @@ import { isStoreData } from "../../shared/guards/store";
 import { createAivisEngine } from "../adapters/aivis-engine";
 import { spawnEngine } from "../adapters/engine-process";
 import { createFileStore } from "../adapters/file-store";
+import { createGuardedDownload } from "../adapters/guarded-download";
+import { createPostalLookup } from "../adapters/heartrails";
+import { createIrodoriWorker } from "../adapters/irodori-worker";
 import { createLogger } from "../adapters/logger";
 import { createMcpHttpServer } from "../adapters/mcp-server";
 import { loadOrCreateToken, regenerateToken } from "../adapters/mcp-token";
 import { createOpenMeteoProvider } from "../adapters/open-meteo";
 import { openOrcaApp } from "../adapters/orca-app";
+import { createOrcaCli } from "../adapters/orca-cli";
 import { createPowerSource } from "../adapters/power";
 import { createRssFetcher } from "../adapters/rss-fetch";
 import { showSystemNotification } from "../adapters/system-notification";
 import { createTray } from "../adapters/tray";
+import { createTtsInstallFiles } from "../adapters/tts-install-files";
 import { createVoiceFiles } from "../adapters/voice-files";
 import { registerIpc } from "../ipc/register";
 import { shouldSystemNotify, trayTitleFor } from "../services/attention";
 import { createEngineLifecycle } from "../services/engine-lifecycle";
 import { cachedFeed } from "../services/feed-cache";
+import { createSynthesis, parseWorkerLine, synthesizeLine, workerArgs } from "../services/irodori-protocol";
 import { createMcpToolHandlers } from "../services/mcp-tools";
+import { createOrcaCliSync } from "../services/orca-cli-sync";
 import { createLinkTracker } from "../services/orca-link";
+import { createOrcaSend } from "../services/orca-send";
 import { pullOutbox } from "../services/outbox";
 import { classifyIdleSample, reducePresence } from "../services/presence";
 import { createSpeechService } from "../services/speech";
 import { countOpenSchedule, resolveLine } from "../services/speech-lines";
 import { createStoreService } from "../services/store-service";
+import { createTtsInstall } from "../services/tts-install";
 import { createVoiceService } from "../services/voice";
 import { createWeatherService } from "../services/weather";
 import { appMenuTemplate } from "./app-menu";
@@ -119,6 +141,8 @@ const resolveEnvironment = (): Environment => {
 };
 
 const newsKey = (settings: Settings): string => JSON.stringify(settings.news.feedUrls);
+
+const differs = <T>(before: T, after: T): boolean => JSON.stringify(before) !== JSON.stringify(after);
 
 const createFeedHolder = <T>(keyOf: (settings: Settings) => string, build: () => FeedProvider<T>, initial: Settings): FeedHolder<T> => {
   const currentRef = refOf({ key: keyOf(initial), provider: build() });
@@ -224,15 +248,43 @@ export const bootstrap = async (): Promise<void> => {
   await store.load();
 
   const aivis = createAivisEngine(TTS.aivisBaseUrl, TTS.requestTimeoutMs);
-  const lifecycle = createEngineLifecycle({
+  const aivisLifecycle = createEngineLifecycle({
     health: () => aivis.health(),
+    failed: () => false,
     spawn: (path) => spawnEngine(path, TTS.engineArgs),
+    startTimeoutMs: TTS.engineStartTimeoutMs,
     clock,
     scheduler,
   });
+  const irodoriWorker = createIrodoriWorker({
+    launch: () => ttsInstall.launch(store.snapshot().settings),
+    env: process.env,
+    scheduler,
+    protocol: { parseWorkerLine, workerArgs, synthesizeLine, createSynthesis },
+  });
+  const irodoriLifecycle = createEngineLifecycle({
+    health: () => irodoriWorker.health(),
+    failed: () => irodoriWorker.failed(),
+    spawn: () => irodoriWorker.spawn(),
+    startTimeoutMs: IRODORI.readyTimeoutMs,
+    clock,
+    scheduler,
+  });
+  const ttsRootDir = join(environment.userData, IRODORI.rootDir);
+  const ttsInstall = createTtsInstall({
+    platform: { platform: process.platform, arch: process.arch, release: release() },
+    paths: { rootDir: ttsRootDir },
+    download: createGuardedDownload(),
+    files: createTtsInstallFiles(ttsRootDir),
+    engine: irodoriLifecycle,
+    notify: (installStatus) => sendToRenderer(IPC_EVENT.ttsInstallChanged, installStatus),
+    clock,
+  });
   const voice = createVoiceService({
-    engine: aivis,
-    lifecycle,
+    engines: {
+      aivis: { engine: aivis, lifecycle: aivisLifecycle },
+      irodori: { engine: irodoriWorker, lifecycle: irodoriLifecycle },
+    },
     files: createVoiceFiles(environment.assetRoot, join(environment.userData, VOICE_CACHE_DIR)),
     sha256,
   });
@@ -310,6 +362,7 @@ export const bootstrap = async (): Promise<void> => {
     effects[effect]();
     publishPresence();
     if (state.mode === "manual" && before.mode !== "manual") speech.flush();
+    if (state.mode !== before.mode) sync.presenceChanged();
   };
 
   Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate({ close: () => dispatch("close") })));
@@ -330,6 +383,28 @@ export const bootstrap = async (): Promise<void> => {
     if (!shouldSystemNotify(kind, presenceRef.current.mode)) return;
     showSystemNotification(APP_DISPLAY_NAME, title, () => dispatch("open-manual"));
   };
+
+  const orcaCliOverride = devOverride(DEV_ENV.orcaCli);
+  const orcaCli = createOrcaCli({
+    binPath: () => orcaCliOverride ?? join(store.snapshot().settings.orca.appPath, ORCA_CLI.binRelativePath),
+    env: process.env,
+  });
+  const sync = createOrcaCliSync({
+    cli: orcaCli,
+    store,
+    link,
+    announce: {
+      questionAsked: (questionId) => speech.announce({ kind: "question-asked", questionId }),
+      needsYou: (question) => onAttention("needs-you", question.text),
+      chatReplied: (chatId) => speech.announce({ kind: "chat-replied", chatId }),
+    },
+    clock,
+    scheduler,
+    linkChanged: syncLink,
+    mode: () => presenceRef.current.mode,
+    settings: () => store.snapshot().settings.orca,
+  });
+  const orcaSend = createOrcaSend({ cli: orcaCli, store, link, sync });
 
   const mcpServer = createMcpHttpServer({
     token: () => tokenRef.current,
@@ -359,6 +434,9 @@ export const bootstrap = async (): Promise<void> => {
     speech,
     weather,
     news: news.feed,
+    orcaSend,
+    postalLookup: createPostalLookup({ fetch }),
+    ttsInstall,
     mcpInfo: mcp.info,
     mcpRegenerateToken: mcp.regenerateToken,
     windowHide: () => dispatch("close"),
@@ -368,14 +446,22 @@ export const bootstrap = async (): Promise<void> => {
     },
     orcaOpen: () =>
       openOrcaApp(store.snapshot().settings.orca.appPath, { exists: existsSync, open: (path) => shell.openPath(path) }),
+    orcaWatchChat: (chatId) => sync.watchChat(chatId),
   });
 
+  const settingsRef = refOf(store.snapshot().settings);
   store.onChange((snapshot) => {
+    const previous = settingsRef.current;
+    settingsRef.current = snapshot.settings;
     weather.setPlace(snapshot.settings.weather);
     refreshTray();
     sendToRenderer(IPC_EVENT.storeChanged, snapshot);
     news.sync(snapshot.settings);
     mcp.reconcile(snapshot.settings.mcp);
+    if (differs(previous.orca, snapshot.settings.orca)) sync.settingsChanged();
+    if (differs(previous.voice, snapshot.settings.voice)) {
+      voice.settingsChanged(previous, snapshot.settings).catch(() => logger.error("voice-settings-apply-failed", {}));
+    }
   });
 
   power.onSuspend(() => dispatch("suspend"));
@@ -393,9 +479,12 @@ export const bootstrap = async (): Promise<void> => {
     app,
     stopTimers: () => {
       for (const timer of timers) clearInterval(timer);
+      sync.stop();
     },
     closeMcp: () => mcp.shutdown(),
-    closeEngine: () => lifecycle.shutdown(),
+    closeEngine: async () => {
+      await Promise.all([aivisLifecycle.shutdown(), irodoriLifecycle.shutdown()]);
+    },
   });
 
   window.on("close", (event) => {
@@ -410,6 +499,7 @@ export const bootstrap = async (): Promise<void> => {
   mcp.reconcile(store.snapshot().settings.mcp);
   refreshTray();
   window.loadURL(APP_PROTOCOL.entry).catch(() => logger.error("window-load-failed", {}));
+  sync.start();
 };
 
 bootstrap().catch((error: Error) => {

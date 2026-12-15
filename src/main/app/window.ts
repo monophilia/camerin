@@ -1,12 +1,14 @@
 import { BrowserWindow } from "electron";
+import { WINDOW } from "../../contract/types";
 import { APP_DISPLAY_NAME } from "../../shared/app-identity";
 import { isPermissionAllowed } from "./permission";
 
-const WINDOW_SIZE = { width: 1280, height: 800 } as const;
-
 export const createRoomWindow = (preloadPath: string): BrowserWindow => {
   const window = new BrowserWindow({
-    ...WINDOW_SIZE,
+    width: WINDOW.widthPx,
+    height: WINDOW.heightPx,
+    minWidth: WINDOW.minWidthPx,
+    minHeight: WINDOW.minHeightPx,
     show: false,
     title: APP_DISPLAY_NAME,
     webPreferences: { preload: preloadPath, contextIsolation: true, sandbox: true, nodeIntegration: false },
