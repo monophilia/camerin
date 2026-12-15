@@ -14,6 +14,7 @@ import type {
   Expression,
   IpcFailure,
   McpInfo,
+  NewsItem,
   OrcaChat,
   OrcaData,
   OrcaFailure,
@@ -217,6 +218,8 @@ const createApi = (studio: ReturnType<typeof createStudio>, initial: { store: St
         const title = latest.current.requests.find((request) => request.id === trigger.requestId)?.title ?? "";
         return { text: renderTemplate("request-created", { title }), expression: "happy" };
       }
+      case "news-reaction":
+        return { text: `news-${trigger.newsId}`, expression: "neutral" };
       default:
         return { text: trigger.kind, expression: "neutral" };
     }
@@ -498,6 +501,33 @@ describe("renderer の組み立て: セリフの順序と状態", () => {
     pending.open();
     await advance(4000);
     expect(studio.finishedTexts()).toEqual([FIXED_LINES["tap-1"].text, FIXED_LINES["greet-morning"].text]);
+  });
+
+  it("利用者起点のセリフを続けて要求すると、取得中に押しのけられたセリフは後から流れず、後の 1 つだけが再生される", async () => {
+    const news = (id: string): NewsItem => ({
+      id,
+      source: "rss",
+      title: id,
+      summary: null,
+      url: null,
+      tag: "tag",
+      publishedAt: AT,
+      reactionText: null,
+    });
+    const { studio, api, advance } = await boot({ store: { ...EMPTY_STORE, news: [news("a"), news("b")] }, presence: MANUAL });
+    await advance(3000);
+    const pending = gate();
+    api.gates.set("news-reaction", pending.promise);
+    click("launcher:news");
+    await flush();
+    const rows = Array.from(document.querySelectorAll<HTMLElement>('[name="news-item"]'));
+    const first = rows.find((row) => row.querySelector(".news-title")?.textContent === "a");
+    const second = rows.find((row) => row.querySelector(".news-title")?.textContent === "b");
+    first?.click();
+    second?.click();
+    pending.open();
+    await advance(6000);
+    expect(studio.finishedTexts().filter((line) => line.startsWith("news-"))).toEqual(["news-b"]);
   });
 
   it("セリフを要求した時点から再生が終わるまで描画の負荷は active で、終わると idle に戻る", async () => {

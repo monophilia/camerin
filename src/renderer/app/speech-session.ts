@@ -13,7 +13,7 @@ type SessionDeps = {
   canSpeak(): boolean;
 };
 
-type Entry = { readonly payload: Promise<SpeechPayload | null> };
+type Entry = { readonly payload: Promise<SpeechPayload | null>; readonly interrupts: boolean };
 
 type Slot = { readonly entry: Entry };
 
@@ -85,7 +85,8 @@ export const createSpeechSession = (deps: SessionDeps): SpeechSession => {
 
   const interrupt = (entry: Entry): void => {
     const displaced = current.current;
-    if (displaced !== null && playing.current !== displaced) waiting.current = [displaced.entry, ...waiting.current];
+    const requeued = displaced !== null && playing.current !== displaced && !displaced.entry.interrupts;
+    if (requeued) waiting.current = [displaced.entry, ...waiting.current];
     deps.player.stop();
     begin(entry);
   };
@@ -93,12 +94,13 @@ export const createSpeechSession = (deps: SessionDeps): SpeechSession => {
   return {
     request: (trigger) => {
       if (!deps.canSpeak()) return;
-      const place = INTERRUPTS[trigger.kind] ? interrupt : enqueue;
-      place({ payload: deps.fetchSpeech(trigger) });
+      const interrupts = INTERRUPTS[trigger.kind];
+      const place = interrupts ? interrupt : enqueue;
+      place({ payload: deps.fetchSpeech(trigger), interrupts });
     },
     push: (payload) => {
       if (!deps.canSpeak()) return;
-      enqueue({ payload: Promise.resolve(payload) });
+      enqueue({ payload: Promise.resolve(payload), interrupts: false });
     },
     tick: (dtMs) => {
       deps.player.tick(dtMs);
