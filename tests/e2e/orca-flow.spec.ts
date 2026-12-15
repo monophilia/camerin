@@ -1,7 +1,8 @@
 import { LAUNCHER_ITEMS, MCP, ORCA_ONLY_UI, UI_MARKS } from "../../src/contract/types";
 import type { McpToolInputs, OrcaItem } from "../../src/contract/types";
+import { closePanel, openPanel, showRoom, waitForLink } from "./helpers/flow";
 import { captureLayouts } from "./helpers/layout-shots";
-import { expect, freePort, test, ui } from "./helpers/room";
+import { SEED_SETTINGS, expect, freePort, test, ui } from "./helpers/room";
 
 const ITEM: OrcaItem = {
   number: 7,
@@ -74,7 +75,7 @@ test("te-orca-flow: 未接続では Orca の UI が 0 件で、設定から MCP 
   await expect(questionCard).toContainText(QUESTION.text);
   const cardShown = (await stack.isVisible()) && ((await questionCard.textContent()) ?? "").includes(QUESTION.text);
 
-  await captureLayouts(room, "orca");
+  await captureLayouts(room, "orca", true);
 
   await questionCard.locator('input[name="option"][value="0"]').check();
   await questionCard.locator('button[name="answer"]').click();
@@ -97,4 +98,46 @@ test("te-orca-flow: 未接続では Orca の UI が 0 件で、設定から MCP 
     answered: true,
     problems: [],
   });
+});
+
+const MCP_LINE = "MCP から";
+const MCP_NOTICE = "MCP の通知";
+const MCP_NEWS = "MCP のニュース";
+const SPEECH_WAIT_MS = 30000;
+
+test("te-mcp-coexist: CLI の連携中も、MCP の speak・notify・add_news は成功し、吹き出し・通知・ニュースに出る", async ({ launchRoom, connectBot }) => {
+  test.setTimeout(120000);
+  const port = await freePort();
+  const room = await launchRoom({ orca: { question: false }, store: { settings: { ...SEED_SETTINGS, mcp: { enabled: true, port } } } });
+  const { page, readToken, problems } = room;
+  const bubble = page.locator(ui(UI_MARKS.bubble));
+
+  await showRoom(room);
+  await waitForLink(room);
+  await expect
+    .poll(() => fetch(`http://${MCP.host}:${port}${MCP.path}`).then((response) => response.status, () => 0), { timeout: READY_WAIT_MS })
+    .toBe(401);
+
+  const bot = await connectBot(port, await readToken());
+  const spoken = await bot.call("speak", { text: MCP_LINE, expression: "happy" });
+  await expect(bubble).toHaveText(MCP_LINE, { timeout: SPEECH_WAIT_MS });
+  const bubbleText = await bubble.textContent();
+  const notified = await bot.call("notify", { kind: "info", title: MCP_NOTICE, body: null, itemNumber: null, speak: false });
+  const added = await bot.call("add_news", { title: MCP_NEWS, summary: null, url: null, tag: "MCP", reactionText: null });
+
+  const notices = await openPanel(room, "notices");
+  await expect(notices.locator(".notice-title")).toHaveText([MCP_NOTICE]);
+  const noticeCount = await notices.locator(".notice-row").count();
+  await closePanel(room);
+  const news = await openPanel(room, "news");
+  await expect(news.locator(".news-title")).toHaveText([MCP_NEWS]);
+  const newsCount = await news.locator(".news-title").count();
+
+  expect({
+    bubble: bubbleText,
+    notices: noticeCount,
+    news: newsCount,
+    accepted: [spoken.outcome.length > 0, notified.id.length > 0, added.id.length > 0],
+    problems,
+  }).toEqual({ bubble: MCP_LINE, notices: 1, news: 1, accepted: [true, true, true], problems: [] });
 });
