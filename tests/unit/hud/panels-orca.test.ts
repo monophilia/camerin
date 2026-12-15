@@ -231,10 +231,9 @@ describe("タスクのパネル", () => {
 });
 
 describe("通知のパネル", () => {
-  it("開くと、すべて既読にする変更が渡り、未読が無ければ渡らない", () => {
-    const unread = mountPanel("notices", { notices: [notice("n1", "完了しました", false), notice("n2", "既読", true)] });
-    const allRead = mountPanel("notices", { notices: [notice("n1", "既読", true)] });
-    expect([unread.mutations, allRead.mutations]).toEqual([[{ op: "notice.read-all" }], []]);
+  it("未読の通知があっても、描くだけでは変更を渡さない", () => {
+    const { mutations } = mountPanel("notices", { notices: [notice("n1", "完了しました", false), notice("n2", "既読", true)] });
+    expect(mutations).toEqual([]);
   });
 
   it("通知の題と、未読の印が出る", () => {

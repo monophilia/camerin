@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_ROOM_LAYOUT,
   EMPTY_ORCA,
@@ -14,6 +16,7 @@ import type {
   Expression,
   IpcFailure,
   McpInfo,
+  NewsItem,
   OrcaChat,
   OrcaData,
   OrcaFailure,
@@ -35,6 +38,7 @@ import type {
   WeatherView,
 } from "../../../src/contract/types";
 import { bootRenderer } from "../../../src/renderer/app/main";
+import { APP_DISPLAY_NAME } from "../../../src/shared/app-identity";
 import { renderTemplate } from "../../../src/shared/lines";
 import { createRng } from "../../../src/shared/rng";
 
@@ -153,6 +157,7 @@ const createStudio = () => {
     payloadOf,
     clock,
     audioStops: (): number => playbacks.filter((playback) => playback.stoppedMs !== null).length,
+    startedTexts: (): readonly string[] => playbacks.map((playback) => playback.text),
     finishedTexts: (): readonly string[] =>
       playbacks
         .filter((playback) => playback.stoppedMs !== null && playback.stoppedMs - playback.startedMs >= LINE_MS)
@@ -217,6 +222,8 @@ const createApi = (studio: ReturnType<typeof createStudio>, initial: { store: St
         const title = latest.current.requests.find((request) => request.id === trigger.requestId)?.title ?? "";
         return { text: renderTemplate("request-created", { title }), expression: "happy" };
       }
+      case "news-reaction":
+        return { text: `news-${trigger.newsId}`, expression: "neutral" };
       default:
         return { text: trigger.kind, expression: "neutral" };
     }
@@ -332,6 +339,18 @@ const gate = (): { readonly promise: Promise<void>; readonly open: () => void } 
   return { promise, open: () => opener.current() };
 };
 
+describe("renderer の組み立て: 表示名", () => {
+  it("起動すると、document.title が表示名になる", async () => {
+    await boot();
+    expect(document.title).toBe(APP_DISPLAY_NAME);
+  });
+
+  it("index.html の title 要素には、表示名の文字列を書かない", () => {
+    const html = readFileSync(resolve(process.cwd(), "src/renderer/index.html"), "utf8");
+    expect(/<title>([^<]*)<\/title>/.exec(html)?.[1]).toBe("");
+  });
+});
+
 describe("renderer の組み立て: HUD", () => {
   it("ts-boot-scene-failed: シーンの起動に失敗しても HUD は出て、吹き出しに読み込めなかった旨が出る", async () => {
     await boot({ scene: { ok: false, code: "asset-load-failed" } });
@@ -389,6 +408,20 @@ describe("renderer の組み立て: HUD", () => {
     await flush();
     const scheduleCount = String(document.querySelectorAll(".schedule-row").length);
     expect([api.requests[0], scheduleCount]).toEqual([{ kind: "greeting" }, "2"]);
+  });
+
+  it("ランチャーで、開いているパネルと同じ項目をもう一度押すとパネルが閉じ、panel-open のセリフの要求は最初の 1 回だけになる", async () => {
+    const { api } = await boot({ store: ORCA_STORE, link: "connected" });
+    click("launcher:tasks");
+    await flush();
+    const opened = marks().includes("panel");
+    click("launcher:tasks");
+    await flush();
+    expect([
+      opened,
+      marks().includes("panel"),
+      api.requests.filter((trigger) => trigger.kind === "panel-open").length,
+    ]).toEqual([true, false, 1]);
   });
 
   it("ts-boot-panel: 天気のパネルは天気の取得が終わってから panel-open のセリフを要求し、ニュースのパネルは取得した RSS を保存する", async () => {
@@ -487,6 +520,83 @@ describe("renderer の組み立て: セリフの再生", () => {
   });
 });
 
+describe("renderer の組み立て: シーンが無い間のセリフ", () => {
+  const FAILED: Result<SceneHandles, SceneBootFailure> = { ok: false, code: "asset-load-failed" };
+
+  const stubAnimationFrames = () => {
+    const waiting: ((nowMs: number) => void)[] = [];
+    const clock = { nowMs: 0 };
+    vi.stubGlobal("requestAnimationFrame", (callback: (nowMs: number) => void): number => {
+      waiting.push(callback);
+      return waiting.length;
+    });
+    return {
+      run: async (ms: number): Promise<void> => {
+        for (const _ of Array.from({ length: Math.ceil(ms / STEP_MS) })) {
+          clock.nowMs += STEP_MS;
+          for (const callback of waiting.splice(0)) callback(clock.nowMs);
+          await flush();
+        }
+      },
+    };
+  };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("シーンの起動に失敗しても、main から届いたセリフは、起動失敗の文言の後に吹き出しへ出る", async () => {
+    const frames = stubAnimationFrames();
+    const { studio, api } = await boot({ scene: FAILED, presence: AUTO });
+    const failed = text("bubble");
+    api.emit.push(studio.payloadOf("MCP からの発話"));
+    await frames.run(2000);
+    expect([failed, text("bubble")]).toEqual([UI_MESSAGES.sceneFailed, "MCP からの発話"]);
+  });
+
+  it("シーンの起動に失敗しても、手動表示の挨拶は吹き出しに出る", async () => {
+    const frames = stubAnimationFrames();
+    await boot({ scene: FAILED, presence: MANUAL });
+    await frames.run(2000);
+    expect(text("bubble")).toBe(FIXED_LINES["greet-morning"].text);
+  });
+});
+
+describe("renderer の組み立て: ページの表示状態とセリフ", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const setVisibility = (state: "hidden" | "visible"): void => {
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+
+  it("ページが非表示（最小化など）になると、再生中のセリフを止める。待っていたセリフは残り、表示に戻ると続きが流れる", async () => {
+    const { studio, api, advance } = await boot({ presence: AUTO });
+    api.emit.push(studio.payloadOf("一つ目"));
+    api.emit.push(studio.payloadOf("二つ目"));
+    await advance(300);
+    setVisibility("hidden");
+    await flush();
+    const whileHidden = [studio.audioStops(), studio.finishedTexts()];
+    setVisibility("visible");
+    await advance(3000);
+    expect([whileHidden, studio.finishedTexts()]).toEqual([[1, []], ["二つ目"]]);
+  });
+
+  it("ページが非表示の間に届いたセリフは、表示に戻るまで再生されない", async () => {
+    const { studio, api, advance } = await boot({ presence: AUTO });
+    setVisibility("hidden");
+    api.emit.push(studio.payloadOf("非表示の間の知らせ"));
+    await flush();
+    const whileHidden = studio.startedTexts();
+    setVisibility("visible");
+    await advance(3000);
+    expect([whileHidden, studio.finishedTexts()]).toEqual([[], ["非表示の間の知らせ"]]);
+  });
+});
+
 describe("renderer の組み立て: セリフの順序と状態", () => {
   it("挨拶の応答が返る前にクリックで割り込んでも、挨拶は失われず、呼びかけのセリフの後に出る", async () => {
     const { studio, api, advance, clickCanvas } = await boot({ presence: AUTO });
@@ -498,6 +608,33 @@ describe("renderer の組み立て: セリフの順序と状態", () => {
     pending.open();
     await advance(4000);
     expect(studio.finishedTexts()).toEqual([FIXED_LINES["tap-1"].text, FIXED_LINES["greet-morning"].text]);
+  });
+
+  it("利用者起点のセリフを続けて要求すると、取得中に押しのけられたセリフは後から流れず、後の 1 つだけが再生される", async () => {
+    const news = (id: string): NewsItem => ({
+      id,
+      source: "rss",
+      title: id,
+      summary: null,
+      url: null,
+      tag: "tag",
+      publishedAt: AT,
+      reactionText: null,
+    });
+    const { studio, api, advance } = await boot({ store: { ...EMPTY_STORE, news: [news("a"), news("b")] }, presence: MANUAL });
+    await advance(3000);
+    const pending = gate();
+    api.gates.set("news-reaction", pending.promise);
+    click("launcher:news");
+    await flush();
+    const rows = Array.from(document.querySelectorAll<HTMLElement>('[name="news-item"]'));
+    const first = rows.find((row) => row.querySelector(".news-title")?.textContent === "a");
+    const second = rows.find((row) => row.querySelector(".news-title")?.textContent === "b");
+    first?.click();
+    second?.click();
+    pending.open();
+    await advance(6000);
+    expect(studio.finishedTexts().filter((line) => line.startsWith("news-"))).toEqual(["news-b"]);
   });
 
   it("セリフを要求した時点から再生が終わるまで描画の負荷は active で、終わると idle に戻る", async () => {
@@ -584,6 +721,30 @@ describe("renderer の組み立て: 依頼の作成", () => {
   });
 });
 
+describe("renderer の組み立て: 保存の失敗", () => {
+  const addSchedule = async (code: StoreFailure | IpcFailure) => {
+    const harness = await boot();
+    harness.api.mutateReply.current = () => ({ ok: false, code });
+    click("launcher:schedule");
+    await flush();
+    const title = field("title");
+    if (title !== null) title.value = "会議";
+    document.querySelector<HTMLElement>('[name="add"]')?.click();
+    await flush();
+    return harness;
+  };
+
+  it("予定の追加が store-io で失敗すると、吹き出しに保存できなかった旨が出る", async () => {
+    const { api } = await addSchedule("store-io");
+    expect([api.mutations.map((mutation) => mutation.op), text("bubble")]).toEqual([["schedule.add"], "保存できませんでした。"]);
+  });
+
+  it("予定の追加がほかの失敗コード（store-limit-exceeded）で失敗した時は、吹き出しに出さない", async () => {
+    await addSchedule("store-limit-exceeded");
+    expect(text("bubble")).toBe("");
+  });
+});
+
 describe("renderer の組み立て: 「Orca を開く」", () => {
   it("開く操作が orca-app-missing を返すと、吹き出しに見つからなかった旨が出る。成功した時は出ない", async () => {
     const { api } = await boot({ store: ORCA_STORE, link: "connected" });
@@ -594,6 +755,32 @@ describe("renderer の組み立て: 「Orca を開く」", () => {
     click("orca-open-button");
     await flush();
     expect([afterSuccess, text("bubble")]).toEqual(["", "Orca.app が見つかりませんでした。設定でパスを確かめてください。"]);
+  });
+});
+
+describe("renderer の組み立て: 通知のパネルの既読", () => {
+  const readAllCount = (mutations: readonly StoreMutation[]): number =>
+    mutations.filter((mutation) => mutation.op === "notice.read-all").length;
+
+  it("ランチャーから通知のパネルを開くと、未読があれば notice.read-all を 1 回だけ渡し、未読が無ければ渡さない", async () => {
+    const unread = await boot({ store: storeWith({ notices: [notice("n1", false), notice("n2", true)] }), link: "connected" });
+    click("launcher:notices");
+    await flush();
+    const whenUnread = readAllCount(unread.api.mutations);
+    const allRead = await boot({ store: storeWith({ notices: [notice("n1", true)] }), link: "connected" });
+    click("launcher:notices");
+    await flush();
+    expect([whenUnread, readAllCount(allRead.api.mutations)]).toEqual([1, 0]);
+  });
+
+  it("通知のパネルを開いたまま非表示になった後に届いた未読の通知は、既読にならない", async () => {
+    const { api } = await boot({ link: "connected", presence: MANUAL });
+    click("launcher:notices");
+    await flush();
+    api.emit.presence(HIDDEN);
+    api.emit.store(storeWith({ notices: [notice("n1", false)] }));
+    await flush();
+    expect(readAllCount(api.mutations)).toBe(0);
   });
 });
 
@@ -649,6 +836,84 @@ describe("renderer の組み立て: 開いているパネルの描き直し", ()
     await flush();
     document.querySelector<HTMLElement>('[name="chat-select"][data-chat-id="c2"]')?.click();
     expect(Array.from(document.querySelectorAll(".chat-message-text"), (element) => element.textContent)).toEqual(["二番目の会話"]);
+  });
+
+  it("チャットを選んでも、依頼フォームの書きかけとパネルのスクロール位置は残り、チャットの入力欄の書きかけは引き継がれず、送り先は選んだチャットになる", async () => {
+    await boot({ store: CHAT_STORE, link: "connected" });
+    click("launcher:requests");
+    await flush();
+    const title = field("request-title");
+    if (title !== null) title.value = "書きかけの依頼";
+    const chatText = field("chat-text");
+    if (chatText !== null) chatText.value = "書きかけの返信";
+    const body = document.querySelector<HTMLElement>(".panel-body");
+    if (body !== null) body.scrollTop = 120;
+    document.querySelector<HTMLElement>('[name="chat-select"][data-chat-id="c2"]')?.click();
+    expect([
+      field("request-title")?.value,
+      field("chat-text")?.value,
+      document.querySelector<HTMLElement>(".panel-body")?.scrollTop,
+      Array.from(document.querySelectorAll('[name="request-chat"] option[selected]'), (option) => option.getAttribute("value")),
+    ]).toEqual(["書きかけの依頼", "", 120, ["c2"]]);
+  });
+
+  describe("IME の変換中", () => {
+    const reply = (id: string, body: string): StoreData =>
+      storeWith({
+        chats: CHAT_STORE.orca.chats,
+        messages: [{ id, chatId: "c1", role: "bot", text: body, at: AT }],
+      });
+
+    const watchPanelDraws = (): { readonly count: () => number; readonly stop: () => void } => {
+      const drawn = { count: 0 };
+      const observer = new MutationObserver((records) => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (node instanceof HTMLElement && node.getAttribute(UI_ATTRIBUTE) === UI_MARKS.panel) drawn.count += 1;
+          }
+        }
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      return { count: () => drawn.count, stop: () => observer.disconnect() };
+    };
+
+    const compose = (target: HTMLElement | null, phase: "compositionstart" | "compositionend"): void => {
+      target?.dispatchEvent(new Event(phase, { bubbles: true }));
+    };
+
+    it("入力欄が変換中の間は、保存データが変わってもパネルを描き直さず、変換が終わった後に、最後の保存データで 1 回だけ描き直す", async () => {
+      const { api } = await boot({ store: CHAT_STORE, link: "connected" });
+      click("launcher:requests");
+      await flush();
+      const input = field("chat-text");
+      const watch = watchPanelDraws();
+      compose(input, "compositionstart");
+      api.emit.store(reply("m1", "一つ目の返信"));
+      api.emit.store(reply("m2", "二つ目の返信"));
+      await flush();
+      const whileComposing = [watch.count(), field("chat-text") === input];
+      compose(input, "compositionend");
+      await flush();
+      watch.stop();
+      expect([
+        whileComposing,
+        watch.count(),
+        Array.from(document.querySelectorAll(".chat-message-text"), (element) => element.textContent),
+      ]).toEqual([[0, true], 1, ["二つ目の返信"]]);
+    });
+
+    it("変換の間に保存データの変化が無ければ、変換が終わってもパネルを描き直さない", async () => {
+      await boot({ store: CHAT_STORE, link: "connected" });
+      click("launcher:requests");
+      await flush();
+      const input = field("chat-text");
+      const watch = watchPanelDraws();
+      compose(input, "compositionstart");
+      compose(input, "compositionend");
+      await flush();
+      watch.stop();
+      expect(watch.count()).toBe(0);
+    });
   });
 
   it("設定の保存で MCP の設定が変わったら、描き直す前に MCP の情報を取り直す", async () => {

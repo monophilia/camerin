@@ -1,8 +1,5 @@
 import type {
   AudioPort,
-  ExecutorEnv,
-  ExecutorPorts,
-  ExecutorState,
   PresenceMode,
   PresenceNotice,
   RenderLoad,
@@ -10,10 +7,8 @@ import type {
   SpeechPayload,
   SpeechTrigger,
 } from "../../contract/types";
-import { initialBlink, stepBlink } from "../character/blink";
-import { applyClick, applyIntent, initialExecutorState, renderLoadOf, stepExecutor } from "../character/executor";
-import { buildGrid } from "../navigation/grid";
 import { createSpeechPlayer } from "../speech/player";
+import { bodyOf, faceOf } from "./character-body";
 import { createSpeechSession } from "./speech-session";
 
 type RuntimeDeps = {
@@ -32,15 +27,25 @@ export type CharacterRuntime = {
   pushSpeech(payload: SpeechPayload): void;
 };
 
-export const createCharacterRuntime = (scene: SceneHandles, deps: RuntimeDeps): CharacterRuntime => {
-  const grid = buildGrid(scene.layout);
+type Frame = (dtMs: number) => RenderLoad;
+
+const runOnAnimationFrames = (frame: Frame): void => {
+  const lastMs: { current: number | null } = { current: null };
+  const step = (nowMs: number): void => {
+    frame(lastMs.current === null ? 0 : nowMs - lastMs.current);
+    lastMs.current = nowMs;
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+};
+
+export const createCharacterRuntime = (scene: SceneHandles | null, deps: RuntimeDeps): CharacterRuntime => {
   const mode: { current: PresenceMode | null } = { current: null };
-  const executor: { current: ExecutorState } = { current: initialExecutorState(scene.layout) };
-  const blink = { current: initialBlink(deps.rng) };
+  const face = faceOf(scene);
 
   const player = createSpeechPlayer({
-    mouth: (weights) => scene.rig.setVisemes(weights),
-    expression: (value) => scene.rig.setExpression(value),
+    mouth: face.mouth,
+    expression: face.expression,
     bubble: deps.bubble,
     volume: deps.volume,
     audio: deps.audio,
@@ -50,46 +55,39 @@ export const createCharacterRuntime = (scene: SceneHandles, deps: RuntimeDeps): 
     fetchSpeech: deps.fetchSpeech,
     canSpeak: () => mode.current !== "hidden",
   });
+  const body = bodyOf(scene, { rng: deps.rng, speech: session });
+  const drive = scene === null ? runOnAnimationFrames : (frame: Frame): void => scene.run(frame);
 
-  const ports: ExecutorPorts = {
-    setPose: (pose) => scene.rig.setPose(pose),
-    playLoop: (clip) => scene.rig.playLoop(clip),
-    playOnce: (clip) => scene.rig.playOnce(clip),
-    clipFinished: (clip) => scene.rig.clipFinished(clip),
-    playNodeClip: (nodeId, clip) => scene.playNodeClip(nodeId, clip),
-    requestSpeech: (trigger) => session.request(trigger),
-    speaking: () => session.speaking(),
-  };
-
-  const envOf = (): ExecutorEnv => ({ ports, layout: scene.layout, grid, aspect: scene.aspect(), rng: deps.rng });
-
-  const frame = (dtMs: number): RenderLoad => {
+  const frame: Frame = (dtMs) => {
     session.tick(dtMs);
-    executor.current = stepExecutor(executor.current, dtMs, envOf());
-    const blinked = stepBlink(blink.current, dtMs, deps.rng);
-    blink.current = blinked.state;
-    scene.rig.setBlink(blinked.closed);
-    return renderLoadOf(executor.current, session.speaking());
+    return body.step(dtMs);
   };
 
   const onCanvasClick = (event: MouseEvent): void => {
     if (mode.current !== "manual") return;
     const bounds = deps.canvas.getBoundingClientRect();
-    if (!scene.isCharacterHit(event.clientX - bounds.left, event.clientY - bounds.top)) return;
-    executor.current = applyClick(executor.current, envOf());
+    body.click(event.clientX - bounds.left, event.clientY - bounds.top);
+  };
+
+  const onVisibilityChange = (): void => {
+    if (deps.canvas.ownerDocument.visibilityState === "hidden") {
+      session.hold();
+      return;
+    }
+    session.release();
   };
 
   return {
     start: () => {
       deps.canvas.addEventListener("click", onCanvasClick);
-      scene.run(frame);
+      deps.canvas.ownerDocument.addEventListener("visibilitychange", onVisibilityChange);
+      onVisibilityChange();
+      drive(frame);
     },
     applyPresence: (notice) => {
       const previous = mode.current;
       mode.current = notice.mode;
-      scene.setVisible(notice.mode !== "hidden");
-      scene.setOnBattery(notice.onBattery);
-      executor.current = applyIntent(executor.current, notice.intent, envOf());
+      body.applyPresence(notice);
       if (notice.mode === "hidden") session.discard();
       if (notice.mode === "manual" && previous !== "manual") session.request({ kind: "greeting" });
     },

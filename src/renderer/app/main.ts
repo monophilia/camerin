@@ -1,6 +1,7 @@
 import { EMPTY_STORE, LAUNCHER_ITEMS, UI_ATTRIBUTE, UI_MARKS, UI_MESSAGES } from "../../contract/types";
 import type {
   AudioPort,
+  IpcFailure,
   McpInfo,
   OrcaLinkState,
   PanelId,
@@ -11,9 +12,11 @@ import type {
   SpeechPayload,
   SpeechTrigger,
   StoreData,
+  StoreFailure,
   StoreMutation,
   WeatherView,
 } from "../../contract/types";
+import { APP_DISPLAY_NAME } from "../../shared/app-identity";
 import { createItemStack } from "../hud/item-stack";
 import { createLauncher } from "../hud/launcher";
 import { renderLocalPanel } from "../hud/panels-local";
@@ -24,7 +27,7 @@ import { parseFeed } from "../hud/rss";
 import { createHudShell } from "../hud/shell";
 import { createCharacterRuntime } from "./character-runtime";
 import type { CharacterRuntime } from "./character-runtime";
-import { capturePanelState, restorePanelState } from "./panel-state";
+import { capturePanelState, omitPanelFields, restorePanelState } from "./panel-state";
 import type { PanelState } from "./panel-state";
 
 export type BootDeps = {
@@ -41,7 +44,10 @@ const NO_MCP: McpInfo = { state: "disabled", url: "", token: "" };
 
 const LABELS = {
   orcaMissing: "Orca.app が見つかりませんでした。設定でパスを確かめてください。",
+  storeFailed: "保存できませんでした。",
 } as const;
+
+const CHAT_BOUND_FIELDS: readonly string[] = ["chat-text", "request-chat"];
 
 const SCENE_REJECTED: Result<SceneHandles, SceneBootFailure> = { ok: false, code: "asset-load-failed" };
 
@@ -52,8 +58,14 @@ const unreadNotices = (store: StoreData): number => store.orca.notices.filter((n
 const mcpSettingsChanged = (before: StoreData, after: StoreData): boolean =>
   before.settings.mcp.enabled !== after.settings.mcp.enabled || before.settings.mcp.port !== after.settings.mcp.port;
 
+const showAppTitle = (doc: Document): void => {
+  const element = doc.head.querySelector("title") ?? doc.head.appendChild(doc.createElement("title"));
+  element.replaceChildren(doc.createTextNode(APP_DISPLAY_NAME));
+};
+
 export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const { api } = deps;
+  showAppTitle(deps.hudRoot.ownerDocument);
   const store: { current: StoreData } = { current: EMPTY_STORE };
   const link: { current: OrcaLinkState } = { current: "disconnected" };
   const weather: { current: WeatherView | null } = { current: null };
@@ -62,6 +74,8 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const character: { current: CharacterRuntime | null } = { current: null };
   const openTicket = { current: 0 };
   const redrawTicket = { current: 0 };
+  const composing: { current: HTMLElement | null } = { current: null };
+  const redrawDeferred = { current: false };
 
   const shell = createHudShell(deps.hudRoot, deps.clock);
 
@@ -69,16 +83,22 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     character.current?.requestSpeech(trigger);
   };
 
+  const send = async (mutation: StoreMutation): Promise<Result<StoreData, StoreFailure | IpcFailure>> => {
+    const reply = await api.storeMutate(mutation);
+    if (!reply.ok && reply.code === "store-io") shell.setBubble(LABELS.storeFailed, false);
+    return reply;
+  };
+
   const createRequest = async (mutation: StoreMutation): Promise<void> => {
     const known = new Set(store.current.requests.map((request) => request.id));
-    const reply = await api.storeMutate(mutation);
+    const reply = await send(mutation);
     if (!reply.ok) return;
     const created = reply.value.requests.find((request) => !known.has(request.id));
     if (created !== undefined) requestSpeech({ kind: "request-created", requestId: created.id });
   };
 
   const mutate = (mutation: StoreMutation): void => {
-    void (mutation.op === "request.create" ? createRequest(mutation) : api.storeMutate(mutation));
+    void (mutation.op === "request.create" ? createRequest(mutation) : send(mutation));
   };
 
   const fetchSpeech = async (trigger: SpeechTrigger): Promise<SpeechPayload | null> => {
@@ -155,7 +175,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     },
     selectChat: (chatId) => {
       selectedChat.current = chatId;
-      redrawOpenPanel(false);
+      redrawOpenPanel(CHAT_BOUND_FIELDS);
     },
   };
 
@@ -164,17 +184,23 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
       ? renderOrcaPanel(panel, { store: store.current, selectedChatId: selectedChat.current }, orcaActions)
       : renderLocalPanel(panel, { store: store.current, now: deps.clock(), weather: weather.current, mcp: mcp.current }, localActions);
 
+  const isComposing = (): boolean => {
+    const field = composing.current;
+    return field !== null && field.isConnected && panelFrame()?.contains(field) === true;
+  };
+
   const draw = (panel: PanelId, kept: PanelState | null): void => {
+    redrawDeferred.current = false;
     shell.openPanel(panel, contentOf(panel));
     const frame = panelFrame();
     if (kept !== null && frame !== null) restorePanelState(frame, kept);
   };
 
-  const redrawOpenPanel = (keepState: boolean): void => {
+  const redrawOpenPanel = (dropped: readonly string[]): void => {
     const panel = shell.openedPanel();
     if (panel === null) return;
     const frame = panelFrame();
-    draw(panel, keepState && frame !== null ? capturePanelState(frame) : null);
+    draw(panel, frame === null ? null : omitPanelFields(capturePanelState(frame), dropped));
   };
 
   const redrawForStore = async (refetchMcp: boolean): Promise<void> => {
@@ -184,7 +210,11 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     const mine = redrawTicket.current;
     if (panel === "settings" && refetchMcp) await loadMcp();
     if (mine !== redrawTicket.current || shell.openedPanel() !== panel) return;
-    redrawOpenPanel(true);
+    if (isComposing()) {
+      redrawDeferred.current = true;
+      return;
+    }
+    redrawOpenPanel([]);
   };
 
   const canOpen = (panel: PanelId): boolean => !isOrcaPanel(panel) || link.current === "connected";
@@ -193,12 +223,30 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     if (!canOpen(panel)) return;
     openTicket.current += 1;
     const mine = openTicket.current;
+    if (shell.openedPanel() === panel) {
+      shell.closePanel();
+      return;
+    }
     await prepare(panel);
     if (mine !== openTicket.current || !canOpen(panel)) return;
     draw(panel, null);
+    if (panel === "notices" && unreadNotices(store.current) > 0) mutate({ op: "notice.read-all" });
     requestSpeech({ kind: "panel-open", panel });
     if (panel === "news") await refreshNews();
   };
+
+  deps.hudRoot.addEventListener("compositionstart", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLElement) || panelFrame()?.contains(target) !== true) return;
+    composing.current = target;
+  });
+
+  deps.hudRoot.addEventListener("compositionend", () => {
+    composing.current = null;
+    if (!redrawDeferred.current) return;
+    redrawDeferred.current = false;
+    void redrawForStore(false);
+  });
 
   const launcher = createLauncher(deps.hudRoot, {
     onSelect: (panel) => {
@@ -233,16 +281,14 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   };
 
   const scene = await deps.bootScene().catch(() => SCENE_REJECTED);
-  character.current = scene.ok
-    ? createCharacterRuntime(scene.value, {
-        canvas: deps.canvas,
-        audio: deps.audio,
-        rng: deps.rng,
-        bubble: (text, speaking) => shell.setBubble(text, speaking),
-        volume: () => store.current.settings.voice.volume,
-        fetchSpeech,
-      })
-    : null;
+  character.current = createCharacterRuntime(scene.ok ? scene.value : null, {
+    canvas: deps.canvas,
+    audio: deps.audio,
+    rng: deps.rng,
+    bubble: (text, speaking) => shell.setBubble(text, speaking),
+    volume: () => store.current.settings.voice.volume,
+    fetchSpeech,
+  });
   if (!scene.ok) shell.setBubble(UI_MESSAGES.sceneFailed, false);
 
   api.onLinkChanged(applyLink);
