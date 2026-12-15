@@ -1,25 +1,27 @@
-import { PEEK_HAND_PARTS, RIG_LAYOUT, STAGE_STATE } from "../../contract/types";
+import { STAGE_STATE } from "../../contract/types";
 import type {
   FramingPreference,
-  Json,
+  FrontPart,
+  ModelRef,
   PartBounds,
   Result,
-  RigPartSpec,
   RigPose,
-  SidePartSpec,
+  SidePart,
   StageBootFailure,
+  StageFailure,
   StageHandles,
+  StageModelSource,
   VisemeWeights,
 } from "../../contract/types";
-import { loadRigAssets } from "./assets";
-import type { RigAssets } from "./assets";
+import { loadRigModel } from "./assets";
+import type { AssetPorts, RigAssets } from "./assets";
 import { initialFace, stepFace } from "./face";
 import type { FaceInput, FaceState } from "./face";
 import { hitRect, resolveFraming, stageTransform } from "./framing";
 import type { StageView } from "./framing";
 import { deformFrontPart, frontPartAlpha } from "./front-deform";
 import type { FrontFrame } from "./front-deform";
-import { createRigRenderer } from "./gl";
+import { createRigRenderer, frontKey, sideKey } from "./gl";
 import type { DrawItem, RigGl, RigRenderer } from "./gl";
 import { createFrameGovernor, pixelRatio } from "./governor";
 import { clamp } from "./math";
@@ -42,10 +44,7 @@ export type StageCanvas = {
 export type StageDeps = {
   readonly canvas: StageCanvas;
   getContext(): RigGl | null;
-  readonly assets: {
-    loadJson(path: string): Promise<Json>;
-    loadImage(path: string): Promise<TexImageSource | null>;
-  };
+  readonly assets: AssetPorts;
   readonly frames: {
     requestFrame(callback: (nowMs: number) => void): number;
     cancelFrame(handle: number): void;
@@ -59,6 +58,13 @@ export type StageDeps = {
 type Inputs = Omit<FaceInput, "pose">;
 type Simulation = { readonly face: FaceState; readonly hair: HairState; readonly timeSec: number };
 type Settings = { readonly framing: FramingPreference; readonly onBattery: boolean; readonly bottomInset: number };
+type Current = {
+  readonly ref: ModelRef;
+  readonly assets: RigAssets;
+  readonly frontParts: readonly FrontPart[];
+  readonly sideParts: readonly SidePart[];
+  readonly renderer: RigRenderer | null;
+};
 
 const MS_PER_SECOND = 1000;
 const BREATH_RATE = 1.85;
@@ -69,10 +75,21 @@ const MIN_CANVAS_PX = 2;
 
 const REST_WEIGHTS: VisemeWeights = { viseme_aa: 0, viseme_ih: 0, viseme_ou: 0, viseme_ee: 0, viseme_oh: 0 };
 const REST_INPUTS: Inputs = { weights: REST_WEIGHTS, expression: "neutral", blinkClosed: 0, pointer: [0, 0] };
-const HAND_IDS: ReadonlySet<string> = new Set(PEEK_HAND_PARTS.map(({ id }) => id));
+const NO_RENDERER = { ok: true, value: null } as const;
+const SUPERSEDED = { ok: false, code: "asset-load-failed" } as const;
 
 const byZIndex = <T extends { readonly zIndex: number }>(parts: readonly T[]): readonly T[] =>
   [...parts].sort((a, b) => a.zIndex - b.zIndex);
+
+const currentOf = (ref: ModelRef, assets: RigAssets, renderer: RigRenderer | null): Current => ({
+  ref,
+  assets,
+  frontParts: byZIndex(assets.model.front.parts),
+  sideParts: byZIndex(assets.model.side.parts),
+  renderer,
+});
+
+const modelLabel = ({ source, id }: ModelRef): string => `${source}:${id}`;
 
 const breathOf = (timeSec: number): number => Math.sin(timeSec * BREATH_RATE) * 0.5 + 0.5;
 
@@ -98,15 +115,15 @@ const advance = (sim: Simulation, inputs: Inputs, pose: RigPose, dtMs: number): 
 };
 
 const frontItems = (
-  assets: RigAssets,
-  parts: readonly RigPartSpec[],
+  { assets, frontParts }: Current,
   renderer: RigRenderer,
   sim: Simulation,
   pose: RigPose,
 ): readonly DrawItem[] => {
+  const { model } = assets;
   const peek = pose.peekEdge !== "none";
   const frame: FrontFrame = {
-    rig: assets.front,
+    rig: model.front,
     face: sim.face,
     hair: sim.hair,
     timeSec: sim.timeSec,
@@ -116,18 +133,20 @@ const frontItems = (
     tapBounce: pose.tapBounce,
     peek,
   };
-  return parts.flatMap((part) => {
-    deformFrontPart(part, renderer.restOf(part.id), renderer.positionsOf(part.id), frame);
+  return frontParts.flatMap((part) => {
+    if (!part.visible) return [];
+    const partKey = frontKey(part.id);
+    deformFrontPart(part, renderer.restOf(partKey), renderer.positionsOf(partKey), frame);
     const alpha = frontPartAlpha(part, frame);
     if (alpha <= MIN_VISIBLE_ALPHA) return [];
-    const clipMaxY = peek && !HAND_IDS.has(part.id) ? RIG_LAYOUT.peek.clipY : null;
-    return [{ partKey: part.id, alpha, shade: 1, clipKey: part.clipBy ?? null, clipMaxY }];
+    const clipMaxY = peek && part.peek === "clip" ? model.layout.peek.clipY : null;
+    const clipKey = part.clipBy === null ? null : frontKey(part.clipBy);
+    return [{ partKey, alpha, shade: 1, clipKey, clipMaxY }];
   });
 };
 
 const sideItems = (
-  assets: RigAssets,
-  parts: readonly SidePartSpec[],
+  { assets, sideParts }: Current,
   renderer: RigRenderer,
   sim: Simulation,
   inputs: Inputs,
@@ -145,18 +164,18 @@ const sideItems = (
     mouthOpenY: sim.face.mouth.openY,
     left: pose.view === "side_left",
   };
-  return parts.flatMap((part) => {
+  return sideParts.flatMap((part) => {
     const alpha = sidePartAlpha(part, frame);
     if (alpha <= MIN_VISIBLE_ALPHA) return [];
-    deformSidePart(part, assets.side, renderer.restOf(part.id), renderer.positionsOf(part.id), frame);
-    return [{ partKey: part.id, alpha, shade: part.shade, clipKey: null, clipMaxY: null }];
+    const partKey = sideKey(part.id);
+    deformSidePart(part, assets.model.side, renderer.restOf(partKey), renderer.positionsOf(partKey), frame);
+    return [{ partKey, alpha, shade: part.shade, clipKey: null, clipMaxY: null }];
   });
 };
 
-const assemble = (deps: StageDeps, gl: RigGl, assets: RigAssets, first: RigRenderer): StageHandles => {
-  const frontParts = byZIndex([...assets.front.parts, ...PEEK_HAND_PARTS]);
-  const sideParts = byZIndex(assets.side.parts);
-  const renderer = { current: first };
+const assemble = (deps: StageDeps, gl: RigGl, first: Current): StageHandles => {
+  const current = { current: first };
+  const ticket = { current: 0 };
   const lost = { current: false };
   const ready = { current: false };
   const sim = { current: { face: initialFace(), hair: initialHairState(), timeSec: 0 } };
@@ -177,34 +196,54 @@ const assemble = (deps: StageDeps, gl: RigGl, assets: RigAssets, first: RigRende
     return { width: canvas.clientWidth, height: canvas.clientHeight, bottomInset: settings.current.bottomInset };
   };
 
-  const step = (pose: RigPose, dtMs: number): readonly DrawItem[] => {
+  const step = (shown: Current, renderer: RigRenderer, pose: RigPose, dtMs: number): readonly DrawItem[] => {
     sim.current = advance(sim.current, inputs.current, pose, dtMs);
     return pose.view === "front"
-      ? frontItems(assets, frontParts, renderer.current, sim.current, pose)
-      : sideItems(assets, sideParts, renderer.current, sim.current, inputs.current, pose);
+      ? frontItems(shown, renderer, sim.current, pose)
+      : sideItems(shown, renderer, sim.current, inputs.current, pose);
   };
 
   const draw = (pose: RigPose, dtMs: number): void => {
-    if (lost.current) return;
+    const shown = current.current;
+    const { renderer } = shown;
+    if (lost.current || renderer === null) return;
     lastPose.current = pose;
     const view = fitCanvas();
     const framing = resolveFraming(settings.current.framing, view.width);
-    const transform = stageTransform(pose, framing, view, { front: assets.front, side: assets.side });
-    lastHit.current = hitRect(pose, framing, transform);
-    renderer.current.draw(pose.visible ? step(pose, dtMs) : [], transform, { width: view.width, height: view.height });
+    const { model } = shown.assets;
+    const transform = stageTransform(pose, framing, view, model);
+    lastHit.current = hitRect(pose, framing, transform, model.layout);
+    renderer.draw(pose.visible ? step(shown, renderer, pose, dtMs) : [], transform, { width: view.width, height: view.height });
     if (ready.current) return;
     deps.canvas.setAttribute(STAGE_STATE.attribute, STAGE_STATE.ready);
     ready.current = true;
   };
 
+  const loadModel = async ({ ref, rootUrl }: StageModelSource): Promise<Result<true, StageFailure>> => {
+    ticket.current += 1;
+    const mine = ticket.current;
+    const loaded = await loadRigModel(deps.assets, rootUrl);
+    if (!loaded.ok) return loaded;
+    if (mine !== ticket.current) return SUPERSEDED;
+    const created = lost.current ? NO_RENDERER : createRigRenderer(gl, loaded.value);
+    if (!created.ok) return created;
+    const previous = current.current.renderer;
+    current.current = currentOf(ref, loaded.value, created.value);
+    previous?.dispose();
+    deps.canvas.setAttribute(STAGE_STATE.modelAttribute, modelLabel(ref));
+    return { ok: true, value: true };
+  };
+
   deps.canvas.addEventListener("webglcontextlost", (event) => {
     event.preventDefault();
     lost.current = true;
+    current.current.renderer?.dispose();
+    current.current = { ...current.current, renderer: null };
   });
   deps.canvas.addEventListener("webglcontextrestored", () => {
-    const rebuilt = createRigRenderer(gl, assets);
+    const rebuilt = createRigRenderer(gl, current.current.assets);
     if (!rebuilt.ok) return;
-    renderer.current = rebuilt.value;
+    current.current = { ...current.current, renderer: rebuilt.value };
     lost.current = false;
   });
   deps.onResize(() => {
@@ -247,15 +286,17 @@ const assemble = (deps: StageDeps, gl: RigGl, assets: RigAssets, first: RigRende
       presenceVisible.current = visible;
       governor.setVisible(visible);
     },
+    loadModel,
   };
 };
 
-export const bootStage = async (deps: StageDeps): Promise<Result<StageHandles, StageBootFailure>> => {
+export const bootStage = async (deps: StageDeps, model: StageModelSource): Promise<Result<StageHandles, StageBootFailure>> => {
   const gl = deps.getContext();
   if (gl === null) return { ok: false, code: "render-backend-unsupported" };
-  const assets = await loadRigAssets(deps.assets);
+  const assets = await loadRigModel(deps.assets, model.rootUrl);
   if (!assets.ok) return assets;
   const renderer = createRigRenderer(gl, assets.value);
   if (!renderer.ok) return renderer;
-  return { ok: true, value: assemble(deps, gl, assets.value, renderer.value) };
+  deps.canvas.setAttribute(STAGE_STATE.modelAttribute, modelLabel(model.ref));
+  return { ok: true, value: assemble(deps, gl, currentOf(model.ref, assets.value, renderer.value)) };
 };

@@ -1,4 +1,3 @@
-import { PEEK_HAND_PARTS } from "../../contract/types";
 import type { PartBounds, Result } from "../../contract/types";
 import type { RigAssets } from "./assets";
 import type { StageTransform } from "./framing";
@@ -11,7 +10,6 @@ export type RigGl = Pick<
   | "compileShader"
   | "getShaderParameter"
   | "deleteShader"
-  | "createProgram"
   | "attachShader"
   | "linkProgram"
   | "getProgramParameter"
@@ -21,7 +19,6 @@ export type RigGl = Pick<
   | "getUniformLocation"
   | "uniform1f"
   | "uniform2f"
-  | "createTexture"
   | "deleteTexture"
   | "activeTexture"
   | "bindTexture"
@@ -29,12 +26,10 @@ export type RigGl = Pick<
   | "texParameteri"
   | "texImage2D"
   | "generateMipmap"
-  | "createBuffer"
   | "deleteBuffer"
   | "bindBuffer"
   | "bufferData"
   | "bufferSubData"
-  | "createVertexArray"
   | "deleteVertexArray"
   | "bindVertexArray"
   | "enableVertexAttribArray"
@@ -83,7 +78,12 @@ export type RigGl = Pick<
   | "EQUAL"
   | "KEEP"
   | "REPLACE"
->;
+> & {
+  createProgram(): WebGLProgram | null;
+  createTexture(): WebGLTexture | null;
+  createBuffer(): WebGLBuffer | null;
+  createVertexArray(): WebGLVertexArrayObject | null;
+};
 
 export type DrawItem = {
   readonly partKey: string;
@@ -101,6 +101,10 @@ export type RigRenderer = {
 };
 
 export const NO_CLIP_MAX_Y = 99999;
+
+export const frontKey = (id: string): string => `front:${id}`;
+
+export const sideKey = (id: string): string => `side:${id}`;
 
 const VERTEX_SOURCE = `#version 300 es
 precision highp float;
@@ -252,7 +256,11 @@ const createPart = (gl: RigGl, attributes: Attributes, source: PartSource, textu
   const positionBuffer = gl.createBuffer();
   const uvBuffer = gl.createBuffer();
   const indexBuffer = gl.createBuffer();
-  if (vao === null || positionBuffer === null || uvBuffer === null || indexBuffer === null) return null;
+  if (vao === null || positionBuffer === null || uvBuffer === null || indexBuffer === null) {
+    gl.deleteVertexArray(vao);
+    for (const buffer of [positionBuffer, uvBuffer, indexBuffer]) gl.deleteBuffer(buffer);
+    return null;
+  }
   const positions = Float32Array.from(mesh.rest);
   gl.bindVertexArray(vao);
   gl.bindBuffer(gl.ARRAY_BUFFER, positionBuffer);
@@ -269,33 +277,55 @@ const createPart = (gl: RigGl, attributes: Attributes, source: PartSource, textu
   return { vao, positionBuffer, uvBuffer, indexBuffer, texture, rest: mesh.rest, positions, indexCount: mesh.indices.length };
 };
 
-const sourcesOf = (assets: RigAssets): readonly PartSource[] => [
-  ...[...assets.front.parts, ...PEEK_HAND_PARTS].map((part) => ({
-    key: part.id,
+const sourcesOf = ({ model, frontImages, sideImages }: RigAssets): readonly PartSource[] => [
+  ...model.front.parts.map((part) => ({
+    key: frontKey(part.id),
     bounds: part.bounds,
     cols: part.meshCols,
     rows: part.meshRows,
-    image: assets.partImages.get(part.id),
+    image: frontImages.get(part.image),
   })),
-  ...assets.side.parts.map((part) => ({
-    key: part.id,
+  ...model.side.parts.map((part) => ({
+    key: sideKey(part.id),
     bounds: part.bounds,
     cols: part.meshCols,
     rows: part.meshRows,
-    image: assets.textureImages.get(part.textureId),
+    image: sideImages.get(part.image),
   })),
 ];
+
+const releaseBuilt = (gl: RigGl, { parts, textures }: Built): void => {
+  for (const part of parts.values()) {
+    gl.deleteVertexArray(part.vao);
+    gl.deleteBuffer(part.positionBuffer);
+    gl.deleteBuffer(part.uvBuffer);
+    gl.deleteBuffer(part.indexBuffer);
+  }
+  for (const texture of textures.values()) gl.deleteTexture(texture);
+};
+
+const buildPart = (
+  gl: RigGl,
+  attributes: Attributes,
+  source: PartSource,
+  textures: Map<TexImageSource, WebGLTexture>,
+): PartGpu | null => {
+  if (source.image === undefined) return null;
+  const texture = textures.get(source.image) ?? uploadTexture(gl, source.image);
+  if (texture === null) return null;
+  textures.set(source.image, texture);
+  return createPart(gl, attributes, source, texture);
+};
 
 const buildParts = (gl: RigGl, attributes: Attributes, sources: readonly PartSource[]): Built | null => {
   const textures = new Map<TexImageSource, WebGLTexture>();
   const parts = new Map<string, PartGpu>();
   for (const source of sources) {
-    if (source.image === undefined) return null;
-    const texture = textures.get(source.image) ?? uploadTexture(gl, source.image);
-    if (texture === null) return null;
-    textures.set(source.image, texture);
-    const part = createPart(gl, attributes, source, texture);
-    if (part === null) return null;
+    const part = buildPart(gl, attributes, source, textures);
+    if (part === null) {
+      releaseBuilt(gl, { parts, textures });
+      return null;
+    }
     parts.set(source.key, part);
   }
   return { parts, textures };
@@ -361,13 +391,7 @@ const rendererOf = (gl: RigGl, program: WebGLProgram, uniforms: Uniforms, built:
     positionsOf: (partKey) => partOf(partKey).positions,
     restOf: (partKey) => partOf(partKey).rest,
     dispose: () => {
-      for (const part of built.parts.values()) {
-        gl.deleteVertexArray(part.vao);
-        gl.deleteBuffer(part.positionBuffer);
-        gl.deleteBuffer(part.uvBuffer);
-        gl.deleteBuffer(part.indexBuffer);
-      }
-      for (const texture of built.textures.values()) gl.deleteTexture(texture);
+      releaseBuilt(gl, built);
       gl.deleteProgram(program);
     },
   };
@@ -378,6 +402,9 @@ export const createRigRenderer = (gl: RigGl, assets: RigAssets): Result<RigRende
   if (program === null) return FAILED;
   const attributes = { position: gl.getAttribLocation(program, "a_pos"), uv: gl.getAttribLocation(program, "a_uv") };
   const built = buildParts(gl, attributes, sourcesOf(assets));
-  if (built === null) return FAILED;
+  if (built === null) {
+    gl.deleteProgram(program);
+    return FAILED;
+  }
   return { ok: true, value: rendererOf(gl, program, uniformsOf(gl, program), built) };
 };

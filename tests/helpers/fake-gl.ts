@@ -54,13 +54,24 @@ export type FakeDraw = {
   readonly uniforms: Readonly<Record<string, readonly number[]>>;
 };
 
+export type LiveResources = {
+  readonly textures: number;
+  readonly buffers: number;
+  readonly vaos: number;
+  readonly programs: number;
+};
+
 export type FakeGl = {
   readonly gl: RigGl;
   readonly draws: readonly FakeDraw[];
   readonly drawCalls: number;
   readonly programsCreated: number;
   readonly texturesCreated: number;
+  readonly resourcesCreated: number;
   readonly clears: number;
+  live(): LiveResources;
+  failTextureAt(n: number): void;
+  failBufferAt(n: number): void;
 };
 
 type Handle = { readonly kind: string };
@@ -75,6 +86,16 @@ export const createFakeGl = (): FakeGl => {
   const draws: FakeDraw[] = [];
   const programs = { current: 0 };
   const textures = { current: 0 };
+  const buffers = { current: 0 };
+  const vaos = { current: 0 };
+  const textureCalls = { current: 0 };
+  const bufferCalls = { current: 0 };
+  const failingTextureCall = { current: Number.NaN };
+  const failingBufferCall = { current: Number.NaN };
+  const liveTextures = new Set<WebGLTexture>();
+  const liveBuffers = new Set<WebGLBuffer>();
+  const liveVaos = new Set<WebGLVertexArrayObject>();
+  const livePrograms = new Set<WebGLProgram>();
   const clears = { current: 0 };
   const programSerials = new Map<WebGLProgram, number>();
   const textureSerials = new Map<WebGLTexture, number>();
@@ -103,12 +124,15 @@ export const createFakeGl = (): FakeGl => {
       programs.current += 1;
       const program = programHandle();
       programSerials.set(program, programs.current);
+      livePrograms.add(program);
       return program;
     },
     attachShader: () => undefined,
     linkProgram: () => undefined,
     getProgramParameter: () => true,
-    deleteProgram: () => undefined,
+    deleteProgram: (program) => {
+      if (program !== null) livePrograms.delete(program);
+    },
     useProgram: (program) => {
       usedProgram.current = program;
     },
@@ -121,12 +145,17 @@ export const createFakeGl = (): FakeGl => {
     uniform1f: (location, x) => setUniform(location, [x]),
     uniform2f: (location, x, y) => setUniform(location, [x, y]),
     createTexture: () => {
+      textureCalls.current += 1;
+      if (textureCalls.current === failingTextureCall.current) return null;
       textures.current += 1;
       const texture = handle("texture");
       textureSerials.set(texture, textures.current);
+      liveTextures.add(texture);
       return texture;
     },
-    deleteTexture: () => undefined,
+    deleteTexture: (texture) => {
+      if (texture !== null) liveTextures.delete(texture);
+    },
     activeTexture: () => undefined,
     bindTexture: (_target, texture) => {
       boundTexture.current = texture;
@@ -139,13 +168,29 @@ export const createFakeGl = (): FakeGl => {
       if (boundTexture.current !== null && isImage) sources.set(boundTexture.current, source);
     },
     generateMipmap: () => undefined,
-    createBuffer: () => handle("buffer"),
-    deleteBuffer: () => undefined,
+    createBuffer: () => {
+      bufferCalls.current += 1;
+      if (bufferCalls.current === failingBufferCall.current) return null;
+      buffers.current += 1;
+      const buffer = handle("buffer");
+      liveBuffers.add(buffer);
+      return buffer;
+    },
+    deleteBuffer: (buffer) => {
+      if (buffer !== null) liveBuffers.delete(buffer);
+    },
     bindBuffer: () => undefined,
     bufferData: () => undefined,
     bufferSubData: () => undefined,
-    createVertexArray: () => handle("vertexArray"),
-    deleteVertexArray: () => undefined,
+    createVertexArray: () => {
+      vaos.current += 1;
+      const vao = handle("vertexArray");
+      liveVaos.add(vao);
+      return vao;
+    },
+    deleteVertexArray: (vao) => {
+      if (vao !== null) liveVaos.delete(vao);
+    },
     bindVertexArray: () => undefined,
     enableVertexAttribArray: () => undefined,
     vertexAttribPointer: () => undefined,
@@ -194,8 +239,23 @@ export const createFakeGl = (): FakeGl => {
     get texturesCreated() {
       return textures.current;
     },
+    get resourcesCreated() {
+      return programs.current + textures.current + buffers.current + vaos.current;
+    },
     get clears() {
       return clears.current;
+    },
+    live: () => ({
+      textures: liveTextures.size,
+      buffers: liveBuffers.size,
+      vaos: liveVaos.size,
+      programs: livePrograms.size,
+    }),
+    failTextureAt: (n) => {
+      failingTextureCall.current = textureCalls.current + n;
+    },
+    failBufferAt: (n) => {
+      failingBufferCall.current = bufferCalls.current + n;
     },
   };
 };
