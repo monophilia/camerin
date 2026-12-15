@@ -51,7 +51,7 @@ export type BootDeps = {
   readonly clock: () => Date;
   readonly timers: { set(callback: () => void, ms: number): number; clear(handle: number): void };
   bootStage(model: StageModelSource): Promise<Result<StageHandles, StageBootFailure>>;
-  setBackground(url: string): void;
+  readonly setBackground: (url: string) => void;
 };
 
 const NO_MCP: McpInfo = { state: "disabled", url: "", token: "" };
