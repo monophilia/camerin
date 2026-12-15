@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { ASSET_PATHS, FIXED_LINES, TTS } from "../src/contract/types";
-import type { FixedLineId, Result, VoiceManifest } from "../src/contract/types";
+import type { FixedLineId, Json, Result, VoiceManifest } from "../src/contract/types";
+import { isText, listOf, shape } from "../src/shared/guards/primitives";
 
 export type PrebuildOptions = { readonly baseUrl: string; readonly styleId: number; readonly assetRoot: string };
 export type PrebuildFailure = "engine-unreachable" | "synthesis-failed";
@@ -13,6 +14,27 @@ type SynthesizedLine = { readonly lineId: FixedLineId; readonly wav: Uint8Array 
 const isFixedLineId = (id: string): id is FixedLineId => Object.hasOwn(FIXED_LINES, id);
 
 const LINE_IDS = Object.keys(FIXED_LINES).filter(isFixedLineId);
+
+type ListedEntry = { readonly lineId: string; readonly file: string };
+
+const isListedEntries = shape<{ readonly entries: readonly ListedEntry[] }>({
+  entries: listOf(shape<ListedEntry>({ lineId: isText, file: isText })),
+});
+
+const staleVoiceFiles = async (assetRoot: string): Promise<readonly string[]> => {
+  try {
+    const parsed: Json = JSON.parse(await readFile(join(assetRoot, ASSET_PATHS.voiceManifest), "utf8"));
+    return isListedEntries(parsed) ? parsed.entries.filter(({ lineId }) => !isFixedLineId(lineId)).map(({ file }) => file) : [];
+  } catch {
+    return [];
+  }
+};
+
+const removeStaleVoiceFiles = async (assetRoot: string): Promise<void> => {
+  const voiceDir = resolve(assetRoot, ASSET_PATHS.voiceDir);
+  const paths = (await staleVoiceFiles(assetRoot)).map((file) => resolve(assetRoot, file)).filter((path) => path.startsWith(`${voiceDir}${sep}`));
+  await Promise.all(paths.map((path) => rm(path, { force: true })));
+};
 
 const sha256 = (value: string): string => createHash("sha256").update(value).digest("hex");
 
@@ -66,6 +88,7 @@ export const prebuildVoice = async ({ baseUrl, styleId, assetRoot }: PrebuildOpt
       file: `${ASSET_PATHS.voiceDir}${lineId}.wav`,
     })),
   };
+  await removeStaleVoiceFiles(assetRoot);
   await mkdir(join(assetRoot, ASSET_PATHS.voiceDir), { recursive: true });
   await Promise.all(lines.map(({ lineId, wav }) => writeFile(join(assetRoot, ASSET_PATHS.voiceDir, `${lineId}.wav`), wav)));
   await writeFile(join(assetRoot, ASSET_PATHS.voiceManifest), `${JSON.stringify(manifest, null, 2)}\n`);

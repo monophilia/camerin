@@ -24,7 +24,8 @@ const sourceMap = (sources: readonly string[]): string =>
 
 const run = (dir: string) => {
   const result = spawnSync("bun", [scriptPath, "--dir", dir], { encoding: "utf8" });
-  return { exitCode: result.status, output: `${result.stdout}${result.stderr}` };
+  const output = `${result.stdout}${result.stderr}`;
+  return { exitCode: result.status, output, lines: output.split("\n").filter((line) => line !== "") };
 };
 
 afterAll(() => {
@@ -32,29 +33,43 @@ afterAll(() => {
 });
 
 describe("バンドルに入れない部品の検査", () => {
-  it("ts-bundle-clean: sources に入れない部品が無いソースマップは exit 0", () => {
+  it("ti-bundle-clean: 禁じるパッケージを含まない束は違反 0 件", () => {
     const cleanDir = makeDir({
       "index.js": "console.log(1);",
       "index.js.map": sourceMap(["../../src/renderer/app/main.ts"]),
       "assets/vendor.js.map": sourceMap([
-        "../../../node_modules/.pnpm/@babylonjs+core@9.39.0/node_modules/@babylonjs/core/Meshes/mesh.js",
-        "../../../src/renderer/hud/forecast.ts",
+        "../../../src/renderer/rig/mesh.ts",
+        "../../../node_modules/ogl-utils/index.js",
+        "../../../node_modules/.pnpm/threshold-lib@1.0.0/node_modules/threshold-lib/index.js",
       ]),
     });
 
-    expect(run(cleanDir).exitCode).toBe(0);
+    const result = run(cleanDir);
+
+    expect(result.lines).toEqual([]);
+    expect(result.exitCode).toBe(0);
   });
 
-  it("ts-bundle-forbidden: sources に meshBuilder を含むソースマップは exit 1 でそのパスを出し、ソースマップが無いフォルダも exit 1", () => {
-    const builderPath =
-      "../../../node_modules/.pnpm/@babylonjs+core@9.39.0/node_modules/@babylonjs/core/Meshes/meshBuilder.js";
-    const builderDir = makeDir({
+  it("ti-bundle-forbidden: 束のソースに node_modules/three か node_modules/@babylonjs/core が在ると違反になる", () => {
+    const threePath = "../../../node_modules/.pnpm/three@0.180.0/node_modules/three/build/three.module.js";
+    const babylonPath =
+      "../../../node_modules/.pnpm/@babylonjs+core@9.39.0/node_modules/@babylonjs/core/Meshes/mesh.js";
+    const forbiddenDir = makeDir({
       "assets/index.js": "console.log(1);",
-      "assets/index.js.map": sourceMap(["../../../src/renderer/app/main.ts", builderPath]),
+      "assets/index.js.map": sourceMap(["../../../src/renderer/app/main.ts", threePath, babylonPath]),
     });
+
+    const result = run(forbiddenDir);
+
+    expect(result.lines.length).toBe(2);
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain(threePath);
+    expect(result.output).toContain(babylonPath);
+  });
+
+  it("ts-bundle-no-map: ソースマップが無いフォルダは exit 1", () => {
     const noMapDir = makeDir({ "assets/index.js": "console.log(1);" });
 
-    expect([run(builderDir).exitCode, run(noMapDir).exitCode]).toEqual([1, 1]);
-    expect(run(builderDir).output).toContain(builderPath);
+    expect(run(noMapDir).exitCode).toBe(1);
   });
 });
