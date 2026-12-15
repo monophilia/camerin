@@ -283,6 +283,211 @@ button:focus-visible {
   transform: translateX(-50%);
 }
 
+.panel-body input[type="text"],
+.panel-body input[type="number"],
+.panel-body input[type="date"],
+.panel-body input[type="time"] {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--hud-glass-edge);
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.7);
+  color: inherit;
+  font: inherit;
+}
+
+.panel-body input:focus-visible {
+  outline: 2px solid var(--hud-accent);
+  outline-offset: 1px;
+}
+
+.panel-body button {
+  padding: 6px 12px;
+  border: 1px solid var(--hud-glass-edge);
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.7);
+  cursor: pointer;
+}
+
+.panel-body button:hover:not(:disabled) {
+  background: rgb(79 109 245 / 0.14);
+}
+
+.panel-body button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.panel-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+}
+
+.field-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.panel-fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 12px 12px;
+  border: 1px solid var(--hud-glass-edge);
+  border-radius: 10px;
+}
+
+.panel-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.panel-empty {
+  margin: 8px 0;
+  font-size: 14px;
+}
+
+.schedule-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.schedule-main {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.schedule-time {
+  font-variant-numeric: tabular-nums;
+}
+
+.schedule-title {
+  overflow-wrap: anywhere;
+}
+
+.schedule-row[data-done="true"] .schedule-title {
+  opacity: 0.55;
+  text-decoration: line-through;
+}
+
+.schedule-meta {
+  font-size: 12px;
+  opacity: 0.7;
+}
+
+.panel-body .news-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+}
+
+.news-tag {
+  font-size: 12px;
+  opacity: 0.7;
+}
+
+.news-title {
+  overflow-wrap: anywhere;
+}
+
+.weather-city {
+  margin: 0;
+  font-size: 13px;
+}
+
+.weather-condition {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 600;
+}
+
+.weather-humidity {
+  margin: 0 0 12px;
+  font-size: 13px;
+}
+
+.weather-hour {
+  display: grid;
+  grid-template-columns: 3em 1fr 4em 6em;
+  gap: 8px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.login-streak {
+  margin: 0 0 8px;
+  font-weight: 600;
+}
+
+.stamp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(44px, 1fr));
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.stamp {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 1;
+  border: 2px dashed var(--hud-glass-edge);
+  border-radius: 50%;
+  font-size: 14px;
+  opacity: 0.7;
+}
+
+.stamp[data-stamped="true"] {
+  border: 2px solid var(--hud-accent);
+  background: rgb(79 109 245 / 0.16);
+  color: var(--hud-accent);
+  font-size: 20px;
+  opacity: 1;
+}
+
+.mcp-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.mcp-row code {
+  overflow-wrap: anywhere;
+}
+
+.mcp-actions {
+  display: flex;
+  gap: 8px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .launcher-items,
   .launcher-item {
