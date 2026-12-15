@@ -3,6 +3,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { EMPTY_ORCA, EMPTY_STORE, ORCA_CLI } from "../../../src/contract/types";
 import type {
   Clock,
+  OrcaChat,
   OrcaCliAgent,
   OrcaCliBot,
   OrcaCliChat,
@@ -13,10 +14,13 @@ import type {
   OrcaCliTranscript,
   OrcaCliWork,
   OrcaItem,
+  OrcaMirror,
+  OrcaTask,
   PresenceMode,
   Result,
   Scheduler,
   StoreData,
+  StoreInternalOp,
 } from "../../../src/contract/types";
 import { createOrcaCliSync } from "../../../src/main/services/orca-cli-sync";
 import { createStoreService } from "../../../src/main/services/store-service";
@@ -96,6 +100,11 @@ const cliItem = (overrides: Partial<OrcaCliItem> = {}): OrcaCliItem => ({
   updatedAt: AT,
   ...overrides,
 });
+
+const cliWork = (id: string): OrcaCliWork => ({ id, title: id, agent: null, state: "running", startedAt: AT });
+
+const idsOf = (list: readonly { readonly id: string }[] | null | undefined): readonly string[] | null | undefined =>
+  list === null || list === undefined ? list : list.map((entry) => entry.id);
 
 const entry = (role: OrcaCliEntry["role"], text: string): OrcaCliEntry => ({ role, text });
 
@@ -182,6 +191,26 @@ const seededItem: OrcaItem = {
 
 const SEEDED: StoreData = { ...EMPTY_STORE, orca: { ...EMPTY_ORCA, items: [seededItem] } };
 
+const seededTask: OrcaTask = {
+  id: "t-old",
+  title: "前のタスク",
+  state: "running",
+  itemNumber: null,
+  agent: null,
+  updatedAt: "2026-12-15T00:00:00.000Z",
+};
+
+const seededChat: OrcaChat = {
+  id: "home",
+  title: "前のホーム",
+  state: "idle",
+  isHome: true,
+  summary: null,
+  lastActivityAt: "2026-12-15T00:00:00.000Z",
+};
+
+const SEEDED_SLOW: StoreData = { ...EMPTY_STORE, orca: { ...EMPTY_ORCA, tasks: [seededTask], chats: [seededChat] } };
+
 type Options = {
   readonly mode?: PresenceMode;
   readonly botName?: string;
@@ -213,9 +242,17 @@ const setup = async (options: Options = {}) => {
   };
   const presence: { current: PresenceMode } = { current: options.mode ?? "manual" };
   const botName = { current: options.botName ?? "" };
+  const mirrors: OrcaMirror[] = [];
+  const mirrorSpy = {
+    snapshot: () => store.snapshot(),
+    internal: (op: StoreInternalOp) => {
+      if (op.op === "orca.mirror") mirrors.push(op.mirror);
+      return store.internal(op);
+    },
+  };
   const sync = createOrcaCliSync({
     cli: cli.port,
-    store,
+    store: mirrorSpy,
     link,
     announce,
     clock: time.clock,
@@ -229,7 +266,7 @@ const setup = async (options: Options = {}) => {
   onTestFinished(() => {
     sync.stop();
   });
-  return { time, world, cli, store, writes, link, announce, presence, botName, sync, settle: () => macrotask() };
+  return { time, world, cli, store, writes, link, announce, presence, botName, mirrors, sync, settle: () => macrotask() };
 };
 
 const callsDuring = async (rig: Awaited<ReturnType<typeof setup>>, run: () => Promise<unknown>): Promise<readonly string[]> => {
@@ -271,6 +308,16 @@ describe("createOrcaCliSync", () => {
     expect(listChatsAt).toEqual([1, 5]);
   });
 
+  it("tm-sync-slow-every: 遅い読みの一部が失敗しても同期が成功した回は、その回を遅い読みの 1 回として数え、5 回目にまた遅い読みをする", async () => {
+    const rig = await setup({ world: { work: fail("orca-cli-bad-output") } });
+    const listChatsAt: number[] = [];
+    for (const nth of [1, 2, 3, 4, 5]) {
+      const calls = await callsDuring(rig, () => rig.sync.syncOnce());
+      if (calls.includes("listChats")) listChatsAt.push(nth);
+    }
+    expect({ listChatsAt, ok: rig.link.cliOk }).toEqual({ listChatsAt: [1, 5], ok: true });
+  });
+
   it("tm-sync-interval: 次の同期は、在席が hidden でなければ 15 秒後、hidden なら 60 秒後。hidden の間は会話を読まない。hidden から戻ると、予約を待たずに 1 回同期する", async () => {
     const rig = await setup({ mode: "manual" });
     rig.sync.start();
@@ -301,9 +348,9 @@ describe("createOrcaCliSync", () => {
       { name: "listItems", code: "orca-cli-failed", world: { items: fail("orca-cli-failed") } },
       { name: "listBots", code: "orca-cli-missing", world: { bots: fail("orca-cli-missing") } },
       { name: "対象のボットが一覧に無い", code: "orca-cli-failed", world: {}, botName: "ghost" },
-      { name: "listChats", code: "orca-cli-timeout", world: { chats: fail("orca-cli-timeout") } },
-      { name: "listWork", code: "orca-cli-bad-output", world: { work: fail("orca-cli-bad-output") } },
-      { name: "listAgents", code: "orca-cli-too-large", world: { agents: fail("orca-cli-too-large") } },
+      { name: "listItems", code: "orca-cli-timeout", world: { items: fail("orca-cli-timeout") } },
+      { name: "listBots", code: "orca-cli-bad-output", world: { bots: fail("orca-cli-bad-output") } },
+      { name: "listItems", code: "orca-cli-too-large", world: { items: fail("orca-cli-too-large") } },
     ];
 
     it.each(failures)("tm-sync-fail: $name が失敗する同期（$code）は、CLI の接続を失敗にし、保存データを変えない", async ({ world, botName }) => {
@@ -313,6 +360,46 @@ describe("createOrcaCliSync", () => {
       await rig.settle();
       expect({ ok: rig.link.cliOk, same: rig.store.snapshot() === before }).toEqual({ ok: false, same: true });
       expect(rig.link.events).toEqual(["cli:false", "changed"]);
+    });
+
+    const slowReadFailures: readonly {
+      readonly name: string;
+      readonly world: Partial<World>;
+      readonly mirrored: { readonly tasks: readonly string[] | null; readonly chats: readonly string[] | null };
+    }[] = [
+      { name: "listWork", world: { work: fail("orca-cli-bad-output") }, mirrored: { tasks: null, chats: ["home", "c2", "a", "b"] } },
+      { name: "listChats", world: { chats: fail("orca-cli-timeout") }, mirrored: { tasks: ["w1"], chats: null } },
+      { name: "listAgents", world: { agents: fail("orca-cli-too-large") }, mirrored: { tasks: ["w1"], chats: null } },
+    ];
+
+    it.each(slowReadFailures)(
+      "tm-sync-fail: 遅い読みで $name が失敗した同期は、その写しの欄だけを null にして前のままにし、CLI の接続は成功のまま",
+      async ({ world, mirrored }) => {
+        const rig = await setup({ persisted: SEEDED_SLOW, world: { work: ok([cliWork("w1")]), ...world } });
+        rig.sync.start();
+        await rig.settle();
+        const [mirror] = rig.mirrors;
+        expect({ tasks: idsOf(mirror?.tasks), chats: idsOf(mirror?.chats), ok: rig.link.cliOk }).toEqual({
+          tasks: mirrored.tasks,
+          chats: mirrored.chats,
+          ok: true,
+        });
+        const stored = rig.store.snapshot().orca;
+        expect({ tasks: stored.tasks.map((task) => task.id), chats: stored.chats.map((chat) => chat.id) }).toEqual({
+          tasks: mirrored.tasks ?? [seededTask.id],
+          chats: mirrored.chats ?? [seededChat.id],
+        });
+      },
+    );
+
+    it("tm-sync-fail: 遅い読みで listChats が失敗した同期でも、ホームの会話は保存データのホームチャットから読む", async () => {
+      const rig = await setup({ persisted: SEEDED_SLOW, world: { chats: fail("orca-cli-timeout") } });
+      rig.sync.start();
+      await rig.settle();
+      expect(rig.store.snapshot().orca.messages.map((message) => [message.chatId, message.role])).toEqual([
+        ["home", "user"],
+        ["home", "bot"],
+      ]);
     });
 
     it("tm-sync-fail: 失敗した同期の後の成功は、遅い読みからやり直す", async () => {
