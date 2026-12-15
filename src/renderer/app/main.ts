@@ -64,6 +64,8 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const character: { current: CharacterRuntime | null } = { current: null };
   const openTicket = { current: 0 };
   const redrawTicket = { current: 0 };
+  const composing: { current: HTMLElement | null } = { current: null };
+  const redrawDeferred = { current: false };
 
   const shell = createHudShell(deps.hudRoot, deps.clock);
 
@@ -166,7 +168,13 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
       ? renderOrcaPanel(panel, { store: store.current, selectedChatId: selectedChat.current }, orcaActions)
       : renderLocalPanel(panel, { store: store.current, now: deps.clock(), weather: weather.current, mcp: mcp.current }, localActions);
 
+  const isComposing = (): boolean => {
+    const field = composing.current;
+    return field !== null && field.isConnected && panelFrame()?.contains(field) === true;
+  };
+
   const draw = (panel: PanelId, kept: PanelState | null): void => {
+    redrawDeferred.current = false;
     shell.openPanel(panel, contentOf(panel));
     const frame = panelFrame();
     if (kept !== null && frame !== null) restorePanelState(frame, kept);
@@ -186,6 +194,10 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     const mine = redrawTicket.current;
     if (panel === "settings" && refetchMcp) await loadMcp();
     if (mine !== redrawTicket.current || shell.openedPanel() !== panel) return;
+    if (isComposing()) {
+      redrawDeferred.current = true;
+      return;
+    }
     redrawOpenPanel([]);
   };
 
@@ -202,6 +214,19 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     requestSpeech({ kind: "panel-open", panel });
     if (panel === "news") await refreshNews();
   };
+
+  deps.hudRoot.addEventListener("compositionstart", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLElement) || panelFrame()?.contains(target) !== true) return;
+    composing.current = target;
+  });
+
+  deps.hudRoot.addEventListener("compositionend", () => {
+    composing.current = null;
+    if (!redrawDeferred.current) return;
+    redrawDeferred.current = false;
+    void redrawForStore(false);
+  });
 
   const launcher = createLauncher(deps.hudRoot, {
     onSelect: (panel) => {

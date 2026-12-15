@@ -804,6 +804,65 @@ describe("renderer の組み立て: 開いているパネルの描き直し", ()
     ]).toEqual(["書きかけの依頼", "", 120, ["c2"]]);
   });
 
+  describe("IME の変換中", () => {
+    const reply = (id: string, body: string): StoreData =>
+      storeWith({
+        chats: CHAT_STORE.orca.chats,
+        messages: [{ id, chatId: "c1", role: "bot", text: body, at: AT }],
+      });
+
+    const watchPanelDraws = (): { readonly count: () => number; readonly stop: () => void } => {
+      const drawn = { count: 0 };
+      const observer = new MutationObserver((records) => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (node instanceof HTMLElement && node.getAttribute(UI_ATTRIBUTE) === UI_MARKS.panel) drawn.count += 1;
+          }
+        }
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      return { count: () => drawn.count, stop: () => observer.disconnect() };
+    };
+
+    const compose = (target: HTMLElement | null, phase: "compositionstart" | "compositionend"): void => {
+      target?.dispatchEvent(new Event(phase, { bubbles: true }));
+    };
+
+    it("入力欄が変換中の間は、保存データが変わってもパネルを描き直さず、変換が終わった後に、最後の保存データで 1 回だけ描き直す", async () => {
+      const { api } = await boot({ store: CHAT_STORE, link: "connected" });
+      click("launcher:requests");
+      await flush();
+      const input = field("chat-text");
+      const watch = watchPanelDraws();
+      compose(input, "compositionstart");
+      api.emit.store(reply("m1", "一つ目の返信"));
+      api.emit.store(reply("m2", "二つ目の返信"));
+      await flush();
+      const whileComposing = [watch.count(), field("chat-text") === input];
+      compose(input, "compositionend");
+      await flush();
+      watch.stop();
+      expect([
+        whileComposing,
+        watch.count(),
+        Array.from(document.querySelectorAll(".chat-message-text"), (element) => element.textContent),
+      ]).toEqual([[0, true], 1, ["二つ目の返信"]]);
+    });
+
+    it("変換の間に保存データの変化が無ければ、変換が終わってもパネルを描き直さない", async () => {
+      await boot({ store: CHAT_STORE, link: "connected" });
+      click("launcher:requests");
+      await flush();
+      const input = field("chat-text");
+      const watch = watchPanelDraws();
+      compose(input, "compositionstart");
+      compose(input, "compositionend");
+      await flush();
+      watch.stop();
+      expect(watch.count()).toBe(0);
+    });
+  });
+
   it("設定の保存で MCP の設定が変わったら、描き直す前に MCP の情報を取り直す", async () => {
     const { api } = await boot();
     click("launcher:settings");
