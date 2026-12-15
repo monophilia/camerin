@@ -189,6 +189,7 @@ const feedProblem = (text: string): string => {
 
 const scheduleRow = (item: ScheduleItem, actions: LocalPanelActions): HTMLElement => {
   const done = checkbox("done", item.done);
+  done.setAttribute("id", `schedule-done-${item.id}`);
   done.setAttribute("aria-label", item.title);
   done.addEventListener("change", () => actions.mutate({ op: "schedule.toggle", id: item.id }));
   const remove = button("delete", LABELS.remove);
@@ -196,7 +197,7 @@ const scheduleRow = (item: ScheduleItem, actions: LocalPanelActions): HTMLElemen
   remove.addEventListener("click", () => actions.mutate({ op: "schedule.delete", id: item.id }));
   return make("li", { class: "schedule-row", "data-done": String(item.done) }, [
     make("label", { class: "schedule-when" }, [done, make("span", { class: "schedule-time" }, [item.time])]),
-    make("span", { class: "schedule-text" }, [
+    make("label", { class: "schedule-text", for: done.id }, [
       make("span", { class: "schedule-title" }, [item.title]),
       ...(item.date === "" ? [] : [make("span", { class: "schedule-date" }, [item.date])]),
     ]),

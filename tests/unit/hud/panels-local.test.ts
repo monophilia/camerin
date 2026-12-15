@@ -247,6 +247,27 @@ describe("予定のパネル", () => {
     expect(mutations.at(-1)).toEqual({ op: "schedule.delete", id: "s1" });
   });
 
+  it("th-schedule-title-toggle: 予定の題を押すと、その予定のチェックが切り替わり schedule.toggle が渡る。削除のボタンは題を押せる範囲の外に在る", () => {
+    const store = storeWith({ schedule: [scheduleItem("s1", "歯医者"), { ...scheduleItem("s2", "買い物"), time: "11:00" }] });
+    const { host, mutations } = mount("schedule", { store });
+    const titles = Array.from(host.querySelectorAll<HTMLElement>(".schedule-title"));
+    const second = titles.find((title) => title.textContent === "買い物");
+    second?.click();
+    const checks = controls(host, "done");
+    const labels = Array.from(host.querySelectorAll<HTMLLabelElement>("label"));
+    expect({
+      mutations,
+      checked: checks.map((check) => check.checked),
+      uniqueIds: new Set(checks.map((check) => check.id)).size === checks.length && checks.every((check) => check.id !== ""),
+      deleteInsideLabel: controls(host, "delete").some((remove) => labels.some((label) => label.contains(remove))),
+    }).toEqual({
+      mutations: [{ op: "schedule.toggle", id: "s2" }],
+      checked: [false, true],
+      uniqueIds: true,
+      deleteInsideLabel: false,
+    });
+  });
+
   it("題が空のままでは追加の変更を渡さない", () => {
     const { host, mutations } = mount("schedule");
     control(host, "add")?.click();
