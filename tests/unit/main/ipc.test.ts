@@ -57,6 +57,7 @@ const SPEECH: SpeechPayload = {
 const WEATHER: WeatherView = {
   city: "東京",
   condition: "晴れ",
+  icon: "clear",
   tempC: 12,
   humidityPct: 40,
   hourly: [],
@@ -115,6 +116,7 @@ const createStore = async () => {
 const harness = async () => {
   const { store, writes } = await createStore();
   const calls: string[] = [];
+  const weatherRefreshes: boolean[] = [];
   const registered: string[] = [];
   const handlers = new Map<string, Parameters<IpcRegistrar["handle"]>[1]>();
   const ipc: IpcRegistrar = {
@@ -141,8 +143,9 @@ const harness = async () => {
       },
     },
     weather: {
-      fetch: async () => {
-        calls.push("weather.fetch");
+      get: async (refresh) => {
+        calls.push("weather.get");
+        weatherRefreshes.push(refresh);
         return { ok: true, value: WEATHER };
       },
     },
@@ -175,7 +178,7 @@ const harness = async () => {
   registerIpc(ipc, deps);
   const call = async (channel: string, payload: Json = null, url: string | null = APP_PROTOCOL.entry): Promise<IpcReply | undefined> =>
     handlers.get(channel)?.({ senderFrame: url === null ? null : { url } }, payload);
-  return { store, writes, calls, registered, call };
+  return { store, writes, calls, weatherRefreshes, registered, call };
 };
 
 const expose = (): readonly { readonly name: string; readonly api: PreloadApi }[] => {
@@ -203,6 +206,9 @@ describe("registerIpc: store:mutate", () => {
     { name: "未知の op", channel: IPC_INVOKE.storeMutate, payload: { op: "drop" } },
     { name: "オブジェクトでない値", channel: IPC_INVOKE.storeMutate, payload: "schedule.add" },
     { name: "未知の kind の speech:request", channel: IPC_INVOKE.speechRequest, payload: { kind: "x" } },
+    { name: "消した操作 login.claim", channel: IPC_INVOKE.storeMutate, payload: { op: "login.claim" } },
+    { name: "消したきっかけ fall", channel: IPC_INVOKE.speechRequest, payload: { kind: "fall" } },
+    { name: "消したきっかけ login-claimed", channel: IPC_INVOKE.speechRequest, payload: { kind: "login-claimed" } },
   ])("ts-ipc-invalid: 型に合わない引数（$name）は ipc-invalid-payload で、保存データは変わらず、services は呼ばれない", async ({ channel, payload }) => {
     const { store, calls, call } = await harness();
     const result = await call(channel, payload);
@@ -252,7 +258,7 @@ describe("registerIpc: IPC_INVOKE の受け口", () => {
   it.each([
     { channel: IPC_INVOKE.storeSnapshot, payload: null, expected: EMPTY_STORE, called: "store.snapshot" },
     { channel: IPC_INVOKE.speechRequest, payload: { kind: "tap" }, expected: { ok: true, value: SPEECH }, called: "speech.request" },
-    { channel: IPC_INVOKE.weatherGet, payload: null, expected: { ok: true, value: WEATHER }, called: "weather.fetch" },
+    { channel: IPC_INVOKE.weatherGet, payload: false, expected: { ok: true, value: WEATHER }, called: "weather.get" },
     { channel: IPC_INVOKE.newsRaw, payload: null, expected: { ok: true, value: FEEDS }, called: "news.fetch" },
     { channel: IPC_INVOKE.mcpInfo, payload: null, expected: MCP_INFO, called: "mcpInfo" },
     { channel: IPC_INVOKE.mcpRegenerateToken, payload: null, expected: MCP_REGENERATED, called: "mcpRegenerateToken" },
@@ -265,6 +271,29 @@ describe("registerIpc: IPC_INVOKE の受け口", () => {
       const { calls, call } = await harness();
       const result = await call(channel, payload);
       expect([result, calls]).toEqual([expected, [called]]);
+    },
+  );
+});
+
+describe("registerIpc: feed:weather", () => {
+  it("tm-ipc-weather-refresh: 真偽値の refresh を、その値のまま天気のサービスへ渡す", async () => {
+    const { weatherRefreshes, call } = await harness();
+    await call(IPC_INVOKE.weatherGet, false);
+    await call(IPC_INVOKE.weatherGet, true);
+    expect(weatherRefreshes).toEqual([false, true]);
+  });
+
+  it.each([
+    { name: "null", payload: null },
+    { name: "数値", payload: 1 },
+    { name: "文字列", payload: "true" },
+    { name: "オブジェクト", payload: { refresh: true } },
+  ] satisfies readonly { readonly name: string; readonly payload: Json }[])(
+    "tm-ipc-weather-invalid: 真偽値でない引数（$name）は ipc-invalid-payload で、天気のサービスを呼ばない",
+    async ({ payload }) => {
+      const { calls, call } = await harness();
+      const reply = await call(IPC_INVOKE.weatherGet, payload);
+      expect({ reply, calls }).toEqual({ reply: INVALID, calls: [] });
     },
   );
 });
@@ -285,14 +314,14 @@ describe("preload と bridge", () => {
     expect(values).not.toContain(electron.ipcRenderer);
   });
 
-  const MUTATION: StoreMutation = { op: "login.claim" };
+  const MUTATION: StoreMutation = { op: "notice.read-all" };
   const TRIGGER: SpeechTrigger = { kind: "tap" };
 
   it.each([
     { channel: IPC_INVOKE.storeSnapshot, args: [], call: (api: PreloadApi) => api.storeSnapshot() },
     { channel: IPC_INVOKE.storeMutate, args: [MUTATION], call: (api: PreloadApi) => api.storeMutate(MUTATION) },
     { channel: IPC_INVOKE.speechRequest, args: [TRIGGER], call: (api: PreloadApi) => api.speechRequest(TRIGGER) },
-    { channel: IPC_INVOKE.weatherGet, args: [], call: (api: PreloadApi) => api.weatherGet() },
+    { channel: IPC_INVOKE.weatherGet, args: [true], call: (api: PreloadApi) => api.weatherGet(true) },
     { channel: IPC_INVOKE.newsRaw, args: [], call: (api: PreloadApi) => api.newsRaw() },
     { channel: IPC_INVOKE.mcpInfo, args: [], call: (api: PreloadApi) => api.mcpInfo() },
     { channel: IPC_INVOKE.mcpRegenerateToken, args: [], call: (api: PreloadApi) => api.mcpRegenerateToken() },

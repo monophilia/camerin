@@ -21,7 +21,6 @@ import type {
   Scheduler,
   Settings,
   StoreData,
-  WeatherView,
 } from "../../contract/types";
 import { APP_DISPLAY_NAME } from "../../shared/app-identity";
 import { isStoreData } from "../../shared/guards/store";
@@ -50,6 +49,7 @@ import { createSpeechService } from "../services/speech";
 import { countOpenSchedule, resolveLine } from "../services/speech-lines";
 import { createStoreService } from "../services/store-service";
 import { createVoiceService } from "../services/voice";
+import { createWeatherService } from "../services/weather";
 import { appMenuTemplate } from "./app-menu";
 import { registerAppProtocol } from "./protocol";
 import { createQuitControl } from "./quit";
@@ -117,9 +117,6 @@ const resolveEnvironment = (): Environment => {
     preloadPath: join(buildDir, "preload", "index.cjs"),
   };
 };
-
-const weatherKey = (settings: Settings): string =>
-  JSON.stringify([settings.weather.latitude, settings.weather.longitude, settings.weather.cityLabel]);
 
 const newsKey = (settings: Settings): string => JSON.stringify(settings.news.feedUrls);
 
@@ -251,31 +248,29 @@ export const bootstrap = async (): Promise<void> => {
     newId: randomUUID,
   });
 
-  const buildWeather = (): FeedProvider<WeatherView> => {
-    const cached = cachedFeed(
-      createOpenMeteoProvider({
-        settings: () => store.snapshot().settings.weather,
-        fetch,
-        timeoutMs: WEATHER.timeoutMs,
-        maxBytes: WEATHER.maxBytes,
-      }),
-      WEATHER.cacheMs,
-      () => clock.now(),
-    );
-    return {
-      fetch: async () => {
-        const result = await cached.fetch();
-        speech.setWeather(result.ok ? result.value : null);
-        return result;
-      },
-    };
-  };
+  const weather = createWeatherService(
+    {
+      fetch: (place) =>
+        createOpenMeteoProvider({
+          settings: () => place,
+          fetch,
+          timeoutMs: WEATHER.timeoutMs,
+          maxBytes: WEATHER.maxBytes,
+        }).fetch(),
+      now: () => clock.now(),
+      onSpeechWeather: (view) => speech.setWeather(view),
+    },
+    store.snapshot().settings.weather,
+  );
   const buildNews = (): FeedProvider<readonly RawFeed[]> =>
     cachedFeed(createRssFetcher({ settings: () => store.snapshot().settings.news, fetch }), NEWS_FEED.cacheMs, () => clock.now());
-  const weather = createFeedHolder(weatherKey, buildWeather, store.snapshot().settings);
   const news = createFeedHolder(newsKey, buildNews, store.snapshot().settings);
 
-  const tray = createTray({ open: () => dispatch("open-manual"), quit: () => void quit.requestQuit() });
+  const tray = createTray({
+    open: () => dispatch("open-manual"),
+    hide: () => dispatch("close"),
+    quit: () => void quit.requestQuit(),
+  });
   const refreshTray = (): void => tray.setTitle(trayTitleFor(store.snapshot(), link.state()));
 
   const syncLink = (): void => {
@@ -362,7 +357,7 @@ export const bootstrap = async (): Promise<void> => {
   registerIpc(ipcMain, {
     store,
     speech,
-    weather: weather.feed,
+    weather,
     news: news.feed,
     mcpInfo: mcp.info,
     mcpRegenerateToken: mcp.regenerateToken,
@@ -376,9 +371,9 @@ export const bootstrap = async (): Promise<void> => {
   });
 
   store.onChange((snapshot) => {
+    weather.setPlace(snapshot.settings.weather);
     refreshTray();
     sendToRenderer(IPC_EVENT.storeChanged, snapshot);
-    weather.sync(snapshot.settings);
     news.sync(snapshot.settings);
     mcp.reconcile(snapshot.settings.mcp);
   });
