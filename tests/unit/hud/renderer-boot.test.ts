@@ -5,9 +5,10 @@ import {
   EMPTY_ORCA,
   EMPTY_STORE,
   FIXED_LINES,
-  HUD_LAYOUT,
+  IRODORI_MODEL,
   LAUNCHER_ITEMS,
   ORCA_ONLY_UI,
+  PREFECTURES,
   STAGE_STATE,
   UI_ATTRIBUTE,
   UI_MARKS,
@@ -22,6 +23,7 @@ import type {
   IpcFailure,
   McpInfo,
   NewsItem,
+  OrcaAnswerRequest,
   OrcaChat,
   OrcaData,
   OrcaFailure,
@@ -29,6 +31,14 @@ import type {
   OrcaLinkState,
   OrcaNotice,
   OrcaQuestion,
+  OrcaSendChatRequest,
+  OrcaSendFailure,
+  OrcaSendTodoRequest,
+  OrcaWatchChatRequest,
+  PanelId,
+  PlaceCandidate,
+  PostalFailure,
+  PostalLookupRequest,
   PreloadApi,
   PresenceNotice,
   RenderLoad,
@@ -41,11 +51,12 @@ import type {
   StoreData,
   StoreFailure,
   StoreMutation,
+  TodoItem,
+  TtsInstallStatus,
   WeatherView,
 } from "../../../src/contract/types";
 import { bootRenderer } from "../../../src/renderer/app/main";
 import { APP_DISPLAY_NAME } from "../../../src/shared/app-identity";
-import { renderTemplate } from "../../../src/shared/lines";
 import { createRng } from "../../../src/shared/rng";
 
 const AT = "2026-12-15T09:00:00.000Z";
@@ -53,11 +64,18 @@ const NOW = new Date(2026, 11, 15, 9, 0);
 const LINE_MS = 1000;
 const STEP_MS = 100;
 const TELL_MS = 5000;
-const STACK_HEIGHT_PX = 180;
 
 const AUTO: PresenceNotice = { mode: "auto", intent: "autonomous", onBattery: false };
 const MANUAL: PresenceNotice = { mode: "manual", intent: "attentive", onBattery: false };
 const HIDDEN: PresenceNotice = { mode: "hidden", intent: "attentive", onBattery: false };
+
+const TTS_ABSENT: TtsInstallStatus = { phase: "absent", receivedBytes: 0, totalBytes: 0, failure: null };
+type SendReply = Result<true, OrcaSendFailure | StoreFailure | IpcFailure>;
+
+const SENT: SendReply = { ok: true, value: true };
+const SEND_FAILED: SendReply = { ok: false, code: "orca-send-failed" };
+
+const replyRef = (reply: SendReply): { current: SendReply } => ({ current: reply });
 
 const WEATHER_VIEW: WeatherView = {
   city: "東京",
@@ -95,6 +113,26 @@ const badgeText = (): string | null =>
 
 const field = (name: string): HTMLInputElement | null => document.querySelector<HTMLInputElement>(`[name="${name}"]`);
 
+const mark = <T extends HTMLElement = HTMLElement>(name: string): T | null => document.querySelector<T>(selectorOf(name));
+
+type Control = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+
+const fill = (target: Control | null, value: string, event: "input" | "change" = "input"): void => {
+  if (target === null) return;
+  target.value = value;
+  target.dispatchEvent(new Event(event, { bubbles: true }));
+};
+
+const openedTitle = (): string | null => mark(UI_MARKS.panel)?.getAttribute("aria-label") ?? null;
+
+const answerQuestionCard = (): void => {
+  document.querySelector<HTMLElement>(`${selectorOf("question-card")} [name="option"]`)?.click();
+  document.querySelector<HTMLElement>(`${selectorOf("question-card")} [name="answer"]`)?.click();
+};
+
+const settingsUpdates = (mutations: readonly StoreMutation[]): readonly StoreMutation[] =>
+  mutations.filter((mutation) => mutation.op === "settings.update");
+
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => {
     setTimeout(resolve, ms);
@@ -130,6 +168,8 @@ const question = (id: string, itemNumber: number | null): OrcaQuestion => ({
 const notice = (id: string, read: boolean): OrcaNotice => ({ id, kind: "info", title: id, body: null, itemNumber: null, createdAt: AT, read });
 
 const chat = (id: string, isHome: boolean): OrcaChat => ({ id, title: `チャット${id}`, state: "active", isHome, summary: null, lastActivityAt: AT });
+
+const todoItem = (id: string, title: string): TodoItem => ({ id, title, memo: "", done: false, createdAt: AT, sentAt: null });
 
 const storeWith = (orca: Partial<OrcaData>, patch: Partial<StoreData> = {}): StoreData => ({
   ...EMPTY_STORE,
@@ -274,12 +314,33 @@ type ApiGates = { readonly snapshotGate?: Promise<void>; readonly weatherGate?: 
 
 const createApi = (
   studio: ReturnType<typeof createStudio>,
-  initial: { store: StoreData; presence: PresenceNotice; link: OrcaLinkState },
+  initial: { store: StoreData; presence: PresenceNotice; link: OrcaLinkState; ttsInstall: TtsInstallStatus },
   gating: ApiGates,
 ) => {
   const requests: SpeechTrigger[] = [];
   const mutations: StoreMutation[] = [];
   const calls = { mcpInfo: 0 };
+  const orca = {
+    chats: [] as OrcaSendChatRequest[],
+    answers: [] as OrcaAnswerRequest[],
+    todos: [] as OrcaSendTodoRequest[],
+    watched: [] as OrcaWatchChatRequest[],
+    chatReply: replyRef(SENT),
+    answerReply: replyRef(SENT),
+    todoReply: replyRef(SENT),
+  };
+  const postal: {
+    readonly lookups: PostalLookupRequest[];
+    readonly reply: { current: Result<readonly PlaceCandidate[], PostalFailure | IpcFailure> };
+  } = { lookups: [], reply: { current: { ok: false, code: "postal-not-found" } } };
+  const tts = {
+    status: { current: initial.ttsInstall },
+    subscriptions: 0,
+    listeners: [] as ((status: TtsInstallStatus) => void)[],
+    starts: 0,
+    cancels: 0,
+    removes: 0,
+  };
   const weather: { readonly calls: boolean[]; reply: Result<WeatherView, FeedFailure> } = {
     calls: [],
     reply: { ok: true, value: WEATHER_VIEW },
@@ -305,10 +366,6 @@ const createApi = (
         return FIXED_LINES["tap-1"];
       case "weather-open":
         return { text: "open-weather", expression: "neutral" };
-      case "request-created": {
-        const title = latest.current.requests.find((request) => request.id === trigger.requestId)?.title ?? "";
-        return { text: renderTemplate("request-created", { title }), expression: "happy" };
-      }
       case "news-reaction":
         return { text: `news-${trigger.newsId}`, expression: "neutral" };
       default:
@@ -346,6 +403,48 @@ const createApi = (
     windowHide: vi.fn(async () => undefined),
     rendererReady: async () => ({ presence: initial.presence, link: initial.link }),
     orcaOpen: async () => orcaOpenReply.current,
+    orcaSendChat: async (request) => {
+      orca.chats.push(request);
+      await gates.get("orca-send-chat");
+      return orca.chatReply.current;
+    },
+    orcaAnswer: async (request) => {
+      orca.answers.push(request);
+      await gates.get("orca-answer");
+      return orca.answerReply.current;
+    },
+    orcaSendTodo: async (request) => {
+      orca.todos.push(request);
+      await gates.get("orca-send-todo");
+      return orca.todoReply.current;
+    },
+    orcaWatchChat: async (request) => {
+      orca.watched.push(request);
+    },
+    placeLookupPostal: async (request) => {
+      postal.lookups.push(request);
+      return postal.reply.current;
+    },
+    ttsInstallStatus: async () => ({ ok: true, value: tts.status.current }),
+    ttsInstallStart: async () => {
+      tts.starts += 1;
+      return { ok: true, value: true };
+    },
+    ttsInstallCancel: async () => {
+      tts.cancels += 1;
+      return { ok: true, value: true };
+    },
+    ttsInstallRemove: async () => {
+      tts.removes += 1;
+      return { ok: true, value: true };
+    },
+    onTtsInstallChanged: (listener) => {
+      tts.subscriptions += 1;
+      tts.listeners.push(listener);
+      return () => {
+        tts.listeners = tts.listeners.filter((registered) => registered !== listener);
+      };
+    },
     onLinkChanged: (listener) => {
       listeners.link.push(listener);
     },
@@ -372,8 +471,12 @@ const createApi = (
     push: (payload: SpeechPayload): void => {
       for (const listener of listeners.push) listener(payload);
     },
+    tts: (status: TtsInstallStatus): void => {
+      tts.status.current = status;
+      for (const listener of tts.listeners) listener(status);
+    },
   };
-  return { api, requests, mutations, weather, calls, gates, mutateReply, orcaOpenReply, mcp, emit };
+  return { api, requests, mutations, weather, calls, gates, mutateReply, orcaOpenReply, mcp, emit, orca, postal, tts };
 };
 
 type StageResult = Result<StageHandles, StageBootFailure>;
@@ -382,6 +485,7 @@ type BootOptions = ApiGates & {
   readonly store?: StoreData;
   readonly presence?: PresenceNotice;
   readonly link?: OrcaLinkState;
+  readonly ttsInstall?: TtsInstallStatus;
   readonly stage?: StageResult;
   readonly stageGate?: Promise<void>;
   readonly bootStage?: () => Promise<StageResult>;
@@ -392,7 +496,12 @@ const launch = (options: BootOptions = {}) => {
   const stage = createStage();
   const api = createApi(
     studio,
-    { store: options.store ?? EMPTY_STORE, presence: options.presence ?? AUTO, link: options.link ?? "disconnected" },
+    {
+      store: options.store ?? EMPTY_STORE,
+      presence: options.presence ?? AUTO,
+      link: options.link ?? "disconnected",
+      ttsInstall: options.ttsInstall ?? TTS_ABSENT,
+    },
     options,
   );
   const timers = createTimers();
@@ -483,7 +592,7 @@ describe("renderer の組み立て: 起動の順序", () => {
     stageReady.open();
     await harness.booted;
     await driverOf(harness).advance(TELL_MS);
-    const orcaItems = marks().filter((mark) => ["launcher:tasks", "launcher:requests", "launcher:notices"].includes(mark)).length;
+    const orcaItems = marks().filter((mark) => ["launcher:tasks", "launcher:chat", "launcher:notices"].includes(mark)).length;
     expect({ bubble: text(UI_MARKS.bubble), orcaItems }).toEqual({ bubble: "通知です", orcaItems: 3 });
   });
 
@@ -512,7 +621,7 @@ describe("renderer の組み立て: HUD", () => {
     const { api } = await boot({ store: ORCA_STORE, link: "disconnected" });
     api.emit.link("connected");
     expect(
-      ["launcher:tasks", "launcher:requests", "launcher:notices", "item-stack", "question-card"].filter(
+      ["launcher:tasks", "launcher:chat", "launcher:notices", "item-stack", "question-card"].filter(
         (mark) => !marks().includes(mark),
       ),
     ).toEqual([]);
@@ -533,11 +642,13 @@ describe("renderer の組み立て: HUD", () => {
     expect(badgeText()).toBe("2");
   });
 
-  it("ts-boot-answer: 質問のカードで回答すると question.answer が main へ渡る", async () => {
+  it("ts-boot-answer: 質問のカードで回答すると orcaAnswer が main へ渡り、store の変更としては渡らない", async () => {
     const { api } = await boot({ store: ORCA_STORE, link: "connected" });
-    document.querySelector<HTMLElement>(`${selectorOf("question-card")} [name="option"]`)?.click();
-    document.querySelector<HTMLElement>(`${selectorOf("question-card")} [name="answer"]`)?.click();
-    expect(api.mutations).toEqual([{ op: "question.answer", questionId: "q1", selected: [0], freeText: null }]);
+    answerQuestionCard();
+    expect({ answers: api.orca.answers, mutations: api.mutations }).toEqual({
+      answers: [{ questionId: "q1", selected: [0], freeText: null }],
+      mutations: [],
+    });
   });
 
   it("ts-boot-initial-manual: rendererReady が返した在席が既に manual の時も、挨拶のセリフを要求し、起動時の保存データが HUD に出る", async () => {
@@ -648,22 +759,42 @@ describe("renderer の組み立て: 天気", () => {
 describe("renderer の組み立て: ステージとの配線", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    for (const name of ["--bar-inset", "--fab-lift"]) document.documentElement.style.removeProperty(name);
   });
 
-  it("th-boot-fab-inset: item スタックの高さが変わると、--stack-inset に 高さ + 12px が入り、ステージの下端の空きにも渡る。外れると 0px に戻る", async () => {
+  it("th-boot-insets: チャット欄の高さ 44・スタックの高さ 100 の時、--bar-inset は 64px、--fab-lift は 164px、ステージの下端の空きは 164。スタックが無い時 --fab-lift は 0px。未接続になるとすべて 0", async () => {
+    const BAR_HEIGHT_PX = 44;
+    const STACK_HEIGHT_PX = 100;
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element): DOMRect {
-      return new DOMRect(0, 0, 0, this.getAttribute(UI_ATTRIBUTE) === "item-stack" ? STACK_HEIGHT_PX : 0);
+      const owner = this.getAttribute(UI_ATTRIBUTE);
+      if (owner === UI_MARKS.chatBar) return new DOMRect(0, 0, 0, BAR_HEIGHT_PX);
+      return new DOMRect(0, 0, 0, owner === "item-stack" && this.childElementCount > 0 ? STACK_HEIGHT_PX : 0);
     });
-    const { api, stage, hudRoot } = await boot({ store: ORCA_STORE, link: "disconnected" });
+    const root = document.documentElement.style;
+    const { api, stage } = await boot({ store: ORCA_STORE, link: "disconnected" });
     api.emit.link("connected");
-    const insetWhenShown = hudRoot.style.getPropertyValue("--stack-inset");
-    const stageInset = stage.insets.at(-1);
+    const bar = root.getPropertyValue("--bar-inset");
+    const lift = root.getPropertyValue("--fab-lift");
+    const inset = stage.insets.at(-1);
+    api.emit.store(storeWith({ chats: [chat("home", true)] }));
+    const liftNoStack = root.getPropertyValue("--fab-lift");
+    api.emit.store(ORCA_STORE);
     api.emit.link("disconnected");
-    expect([insetWhenShown, stageInset, hudRoot.style.getPropertyValue("--stack-inset")]).toEqual([
-      `${STACK_HEIGHT_PX + HUD_LAYOUT.fab.stackGapPx}px`,
-      STACK_HEIGHT_PX + HUD_LAYOUT.fab.stackGapPx,
-      "0px",
-    ]);
+    const afterDisconnect = [root.getPropertyValue("--bar-inset"), root.getPropertyValue("--fab-lift"), stage.insets.at(-1)];
+    expect({ bar, lift, liftNoStack, inset, afterDisconnect }).toEqual({
+      bar: "64px",
+      lift: "164px",
+      liftNoStack: "0px",
+      inset: 164,
+      afterDisconnect: ["0px", "0px", 0],
+    });
+  });
+
+  it("th-boot-insets: これまでの --stack-inset は設定しない", async () => {
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 0, 0, 100));
+    const { api, hudRoot } = await boot({ store: ORCA_STORE, link: "disconnected" });
+    api.emit.link("connected");
+    expect([hudRoot, document.documentElement].map((element) => element.style.getPropertyValue("--stack-inset"))).toEqual(["", ""]);
   });
 
   it("th-boot-framing: 起動時の保存データの画角（chest）が、ステージの起動の直後に渡り、その後の設定の変更も渡る", async () => {
@@ -961,54 +1092,254 @@ describe("renderer の組み立て: セリフの順序と状態", () => {
   });
 });
 
-describe("renderer の組み立て: 依頼の作成", () => {
-  const TITLE = "調査してください";
-  const BASE = storeWith({ chats: [chat("c1", true)] });
-  const WITH_REQUEST: StoreData = {
-    ...BASE,
-    requests: [
-      {
-        id: "r-new",
-        title: TITLE,
-        kind: "調査",
-        priority: "中",
-        detail: "",
-        createdAt: AT,
-        status: "open",
-        claimedBy: null,
-        replies: [],
-      },
-    ],
-  };
+const HOME_AND_C2 = storeWith({ chats: [chat("home", true), chat("c2", false)] });
 
-  const createRequest = async (reply: Result<StoreData, StoreFailure | IpcFailure>) => {
-    const harness = await boot({ store: BASE, link: "connected", presence: AUTO });
-    harness.api.mutateReply.current = () => reply;
-    click("launcher:requests");
-    await flush();
-    const title = field("request-title");
-    if (title !== null) title.value = TITLE;
-    document.querySelector<HTMLElement>('[name="request-create"]')?.click();
-    await flush();
-    await harness.advance(2000);
-    return harness;
-  };
-
-  it("依頼の保存に成功すると、新しい依頼の id でセリフを要求し、吹き出しに追加した旨が出る", async () => {
-    const { api } = await createRequest({ ok: true, value: WITH_REQUEST });
-    expect([
-      api.requests.filter((trigger) => trigger.kind === "request-created"),
-      text("bubble"),
-    ]).toEqual([[{ kind: "request-created", requestId: "r-new" }], renderTemplate("request-created", { title: TITLE })]);
+describe("renderer の組み立て: パネルの開閉と接続", () => {
+  it("th-panel-state: 未接続になると chat・tasks・notices のパネルは閉じ、todo のパネルは開いたまま", async () => {
+    const openers: readonly (readonly [PanelId, string])[] = [
+      ["chat", "launcher:chat"],
+      ["tasks", "launcher:tasks"],
+      ["notices", "launcher:notices"],
+      ["todo", UI_MARKS.todoButton],
+    ];
+    const afterDisconnect: (PanelId | null)[] = [];
+    for (const [panel, opener] of openers) {
+      const { api } = await boot({ store: ORCA_STORE, link: "connected" });
+      click(opener);
+      await flush();
+      api.emit.link("disconnected");
+      afterDisconnect.push(openedTitle() === LAUNCHER_ITEMS[panel].title ? panel : null);
+    }
+    expect(afterDisconnect).toEqual([null, null, null, "todo"]);
   });
 
-  it("依頼の保存が失敗した時は、セリフを要求せず、吹き出しにも出ない", async () => {
-    const { api } = await createRequest({ ok: false, code: "store-limit-exceeded" });
-    expect([
-      api.mutations.map((mutation) => mutation.op),
-      api.requests.some((trigger) => trigger.kind === "request-created"),
-      text("bubble") === renderTemplate("request-created", { title: TITLE }),
-    ]).toEqual([["request.create"], false, false]);
+  it("th-boot-todo-link: 接続の状態が変わると、開いている todo のパネルの送信のボタンが接続の状態に合う。パネルは開いたまま", async () => {
+    const store = { ...EMPTY_STORE, todos: [todoItem("t1", "牛乳")] };
+    const { api } = await boot({ store, link: "disconnected" });
+    click(UI_MARKS.todoButton);
+    await flush();
+    const sendButtons = (): number => countOf("todo-send");
+    const initial = sendButtons();
+    api.emit.link("connected");
+    const connected = sendButtons();
+    api.emit.link("disconnected");
+    expect({ initial, connected, disconnected: sendButtons(), opened: openedTitle() }).toEqual({
+      initial: 0,
+      connected: 1,
+      disconnected: 0,
+      opened: LAUNCHER_ITEMS.todo.title,
+    });
+  });
+});
+
+describe("renderer の組み立て: 最上部の行", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("th-boot-top-bar: 天気のウィジェットは最上部の行の中に在り、ウィンドウの幅が変わると日付の形が変わる", async () => {
+    await boot();
+    const inTopBar = document.querySelector(`${selectorOf(UI_MARKS.topBar)} ${selectorOf(UI_MARKS.weatherWidget)}`) !== null;
+    const wide = text(UI_MARKS.date);
+    vi.stubGlobal("innerWidth", 500);
+    window.dispatchEvent(new Event("resize"));
+    expect({ inTopBar, wide, narrow: text(UI_MARKS.date) }).toEqual({ inTopBar: true, wide: "2026年12月15日（火）", narrow: "12/15（火）" });
+  });
+
+  it("th-boot-todo-panel: Todo のボタンで todo のパネルが開閉し、開いた時に panel-open（todo）のセリフを要求する。質問カードの回答は orcaAnswer を呼び、失敗なら回答済みにならず answerFailed を吹き出しに出す", async () => {
+    const { api, advance } = await boot({ store: ORCA_STORE, link: "connected" });
+    const openedPanels: (string | null)[] = [];
+    click(UI_MARKS.todoButton);
+    await flush();
+    openedPanels.push(openedTitle() === LAUNCHER_ITEMS.todo.title ? "todo" : null);
+    click(UI_MARKS.todoButton);
+    await flush();
+    openedPanels.push(openedTitle() === LAUNCHER_ITEMS.todo.title ? "todo" : null);
+    const answered = (): boolean => document.querySelector('[data-question-id="q1"]')?.getAttribute("data-answered") === "true";
+    api.orca.answerReply.current = SEND_FAILED;
+    answerQuestionCard();
+    await flush();
+    await advance(TELL_MS);
+    const onFailure = { returned: answered(), bubble: text(UI_MARKS.bubble) };
+    api.orca.answerReply.current = SENT;
+    answerQuestionCard();
+    await flush();
+    expect({
+      open: openedPanels,
+      speech: api.requests.filter((trigger) => trigger.kind === "panel-open"),
+      answers: api.orca.answers.length,
+      onFailure,
+      answeredAfterRetry: answered(),
+    }).toEqual({
+      open: ["todo", null],
+      speech: [{ kind: "panel-open", panel: "todo" }],
+      answers: 2,
+      onFailure: { returned: false, bubble: UI_MESSAGES.answerFailed },
+      answeredAfterRetry: true,
+    });
+  });
+
+  it("th-boot-todo-panel: チャットのパネルを開いても panel-open（chat）のセリフを要求する", async () => {
+    const { api } = await boot({ store: HOME_AND_C2, link: "connected" });
+    click("launcher:chat");
+    await flush();
+    expect(api.requests.filter((trigger) => trigger.kind === "panel-open")).toEqual([{ kind: "panel-open", panel: "chat" }]);
+  });
+});
+
+describe("renderer の組み立て: チャット欄", () => {
+  const typeAndSend = (text: string): void => {
+    fill(mark<HTMLInputElement>(UI_MARKS.chatInput), text);
+    mark(UI_MARKS.chatSend)?.click();
+  };
+
+  it("th-boot-chat-send: チャット欄の送信は orcaSendChat を呼び、失敗（orca-send-failed）の時は吹き出しに chatSendFailed を出し、本文は残る", async () => {
+    const { api, advance } = await boot({ store: HOME_AND_C2, link: "connected" });
+    api.orca.chatReply.current = SEND_FAILED;
+    typeAndSend("こんにちは");
+    await flush();
+    await advance(TELL_MS);
+    expect({ calls: api.orca.chats, bubble: text(UI_MARKS.bubble), kept: mark<HTMLInputElement>(UI_MARKS.chatInput)?.value }).toEqual({
+      calls: [{ chatId: "home", text: "こんにちは" }],
+      bubble: UI_MESSAGES.chatSendFailed,
+      kept: "こんにちは",
+    });
+  });
+
+  it("th-boot-chat-send: 送信に成功すると、入力は空になり、吹き出しには何も出ない", async () => {
+    const { api, advance } = await boot({ store: HOME_AND_C2, link: "connected" });
+    typeAndSend("こんにちは");
+    await flush();
+    await advance(TELL_MS);
+    expect({ calls: api.orca.chats.length, bubble: text(UI_MARKS.bubble), input: mark<HTMLInputElement>(UI_MARKS.chatInput)?.value }).toEqual({
+      calls: 1,
+      bubble: "",
+      input: "",
+    });
+  });
+
+  it("th-boot-chat-send: 送信の処理が例外で終わっても、吹き出しに chatSendFailed が出て、本文は残る", async () => {
+    const { api, advance } = await boot({ store: HOME_AND_C2, link: "connected" });
+    vi.spyOn(api.api, "orcaSendChat").mockRejectedValue(new Error("ipc"));
+    typeAndSend("こんにちは");
+    await flush();
+    await advance(TELL_MS);
+    expect([text(UI_MARKS.bubble), mark<HTMLInputElement>(UI_MARKS.chatInput)?.value]).toEqual([UI_MESSAGES.chatSendFailed, "こんにちは"]);
+  });
+
+  it("th-boot-chat-bar: 接続中だけチャット欄が在り、送り先を示すボタンを押すとチャットのパネルが開く（開いていれば開いたまま）", async () => {
+    const { api } = await boot({ store: HOME_AND_C2, link: "disconnected" });
+    const whenDisconnected = countOf(UI_MARKS.chatBar);
+    api.emit.link("connected");
+    const whenConnected = countOf(UI_MARKS.chatBar);
+    click(UI_MARKS.chatTarget);
+    await flush();
+    const afterFirst = openedTitle();
+    click(UI_MARKS.chatTarget);
+    await flush();
+    expect({ whenDisconnected, whenConnected, afterFirst, afterSecond: openedTitle() }).toEqual({
+      whenDisconnected: 0,
+      whenConnected: 1,
+      afterFirst: LAUNCHER_ITEMS.chat.title,
+      afterSecond: LAUNCHER_ITEMS.chat.title,
+    });
+  });
+
+  it("th-boot-watch: チャットのパネルでチャットを選ぶと orcaWatchChat へその id を伝え、パネルを閉じると null を伝える。チャット欄の送り先は選んだチャットになる", async () => {
+    const { api } = await boot({ store: HOME_AND_C2, link: "connected" });
+    click("launcher:chat");
+    await flush();
+    document.querySelector<HTMLElement>('[name="chat-select"][data-chat-id="c2"]')?.click();
+    click(UI_MARKS.panelClose);
+    await flush();
+    const target = mark(UI_MARKS.chatTarget)?.getAttribute("data-chat-id");
+    expect({ watched: api.orca.watched, target }).toEqual({ watched: [{ chatId: "c2" }, { chatId: null }], target: "c2" });
+  });
+
+  it("th-boot-watch: 選んだチャットのままチャットのパネルを開き直すと、そのチャットを見ている旨を伝え直し、別のパネルへ切り替えると null を伝える", async () => {
+    const { api } = await boot({ store: HOME_AND_C2, link: "connected" });
+    click("launcher:chat");
+    await flush();
+    document.querySelector<HTMLElement>('[name="chat-select"][data-chat-id="c2"]')?.click();
+    click(UI_MARKS.panelClose);
+    click("launcher:chat");
+    await flush();
+    click("launcher:tasks");
+    await flush();
+    expect(api.orca.watched).toEqual([{ chatId: "c2" }, { chatId: null }, { chatId: "c2" }, { chatId: null }]);
+  });
+
+  it("th-boot-watch: 未接続になると、選んだチャットを外して null を伝え、チャット欄の送り先はホームチャットに戻る", async () => {
+    const { api } = await boot({ store: HOME_AND_C2, link: "connected" });
+    click("launcher:chat");
+    await flush();
+    document.querySelector<HTMLElement>('[name="chat-select"][data-chat-id="c2"]')?.click();
+    api.emit.link("disconnected");
+    api.emit.link("connected");
+    expect({ watched: api.orca.watched, target: mark(UI_MARKS.chatTarget)?.getAttribute("data-chat-id") }).toEqual({
+      watched: [{ chatId: "c2" }, { chatId: null }],
+      target: "home",
+    });
+  });
+});
+
+describe("renderer の組み立て: 二重の送信", () => {
+  const TWO_TODOS = { ...EMPTY_STORE, todos: [todoItem("t1", "牛乳"), todoItem("t2", "卵")] };
+
+  it("th-boot-todo-send: Todo の送信は、結果が返るまで同じ Todo の送信を受け付けない（パネルを描き直しても）。ほかの Todo は送れ、結果が返れば同じ Todo をまた送れる", async () => {
+    const pending = gate();
+    const { api } = await boot({ store: TWO_TODOS, link: "connected" });
+    api.gates.set("orca-send-todo", pending.promise);
+    click(UI_MARKS.todoButton);
+    await flush();
+    const sendOf = (id: string): HTMLElement | null => document.querySelector<HTMLElement>(`[data-todo-id="${id}"] ${selectorOf("todo-send")}`);
+    sendOf("t1")?.click();
+    api.emit.store({ ...TWO_TODOS, todos: [...TWO_TODOS.todos] });
+    sendOf("t1")?.click();
+    sendOf("t2")?.click();
+    const whilePending = api.orca.todos.map((request) => request.todoId);
+    pending.open();
+    await flush();
+    sendOf("t1")?.click();
+    await flush();
+    expect({ whilePending, total: api.orca.todos.map((request) => request.todoId) }).toEqual({
+      whilePending: ["t1", "t2"],
+      total: ["t1", "t2", "t1"],
+    });
+  });
+
+  it("th-boot-todo-send: Todo の送信が失敗（orca-send-failed）しても、例外でも、吹き出しに todoSendFailed が出る", async () => {
+    const { api, advance } = await boot({ store: TWO_TODOS, link: "connected" });
+    click(UI_MARKS.todoButton);
+    await flush();
+    api.orca.todoReply.current = SEND_FAILED;
+    document.querySelector<HTMLElement>(`[data-todo-id="t1"] ${selectorOf("todo-send")}`)?.click();
+    await flush();
+    await advance(TELL_MS);
+    const afterFailure = text(UI_MARKS.bubble);
+    vi.spyOn(api.api, "orcaSendTodo").mockRejectedValue(new Error("ipc"));
+    document.querySelector<HTMLElement>(`[data-todo-id="t2"] ${selectorOf("todo-send")}`)?.click();
+    await flush();
+    await advance(TELL_MS);
+    expect([afterFailure, text(UI_MARKS.bubble)]).toEqual([UI_MESSAGES.todoSendFailed, UI_MESSAGES.todoSendFailed]);
+  });
+
+  it("th-boot-answer-once: 質問への回答は、結果が返るまで同じ質問の回答を受け付けない（カードが作り直されても）。結果が返った後は、成功なら回答済みのまま", async () => {
+    const pending = gate();
+    const { api } = await boot({ store: ORCA_STORE, link: "connected" });
+    api.gates.set("orca-answer", pending.promise);
+    answerQuestionCard();
+    api.emit.link("disconnected");
+    api.emit.link("connected");
+    answerQuestionCard();
+    const whilePending = api.orca.answers.length;
+    pending.open();
+    await flush();
+    expect({
+      whilePending,
+      total: api.orca.answers.length,
+      answered: document.querySelector('[data-question-id="q1"]')?.getAttribute("data-answered"),
+    }).toEqual({ whilePending: 1, total: 1, answered: "true" });
   });
 });
 
@@ -1150,14 +1481,14 @@ describe("renderer の組み立て: 開いているパネルの描き直し", ()
 
   it("入力欄の書きかけは、保存データの変化でパネルを描き直しても、値・選択・フォーカスが残る", async () => {
     const { api } = await boot({ store: CHAT_STORE, link: "connected" });
-    click("launcher:requests");
+    click(UI_MARKS.todoButton);
     await flush();
-    const before = field("chat-text");
+    const before = field("title");
     before?.focus();
     if (before !== null) before.value = "書きかけ";
     before?.setSelectionRange(1, 2);
-    api.emit.store(storeWith({ chats: CHAT_STORE.orca.chats, messages: [{ id: "m1", chatId: "c1", role: "bot", text: "返信", at: AT }] }));
-    const after = field("chat-text");
+    api.emit.store({ ...CHAT_STORE, todos: [todoItem("t1", "牛乳")] });
+    const after = field("title");
     expect([after === before, after?.value, document.activeElement === after, [after?.selectionStart, after?.selectionEnd]]).toEqual([
       false,
       "書きかけ",
@@ -1167,10 +1498,13 @@ describe("renderer の組み立て: 開いているパネルの描き直し", ()
   });
 
   it("パネルをスクロールした状態で保存データの変化を受けて描き直しても、スクロール位置が保たれる。別のパネルを開くと先頭から", async () => {
-    const { api } = await boot({ store: CHAT_STORE, link: "connected" });
+    const { api } = await boot({
+      store: storeWith({ chats: CHAT_STORE.orca.chats, messages: [{ id: "m0", chatId: "c1", role: "bot", text: "最初", at: AT }] }),
+      link: "connected",
+    });
     const body = (): HTMLElement | null => document.querySelector<HTMLElement>(".panel-body");
     const messages = (): HTMLElement | null => document.querySelector<HTMLElement>(".chat-messages");
-    click("launcher:requests");
+    click("launcher:chat");
     await flush();
     const bodyBefore = body();
     if (bodyBefore !== null) bodyBefore.scrollTop = 120;
@@ -1193,37 +1527,27 @@ describe("renderer の組み立て: 開いているパネルの描き直し", ()
       ],
     });
     await boot({ store, link: "connected" });
-    click("launcher:requests");
+    click("launcher:chat");
     await flush();
     document.querySelector<HTMLElement>('[name="chat-select"][data-chat-id="c2"]')?.click();
     expect(Array.from(document.querySelectorAll(".chat-message-text"), (element) => element.textContent)).toEqual(["二番目の会話"]);
   });
 
-  it("チャットを選んでも、依頼フォームの書きかけとパネルのスクロール位置は残り、チャットの入力欄の書きかけは引き継がれず、送り先は選んだチャットになる", async () => {
+  it("チャットを選んでも、パネルのスクロール位置は残り、チャット欄の送り先は選んだチャットになる", async () => {
     await boot({ store: CHAT_STORE, link: "connected" });
-    click("launcher:requests");
+    click("launcher:chat");
     await flush();
-    const title = field("request-title");
-    if (title !== null) title.value = "書きかけの依頼";
-    const chatText = field("chat-text");
-    if (chatText !== null) chatText.value = "書きかけの返信";
     const body = document.querySelector<HTMLElement>(".panel-body");
     if (body !== null) body.scrollTop = 120;
     document.querySelector<HTMLElement>('[name="chat-select"][data-chat-id="c2"]')?.click();
     expect([
-      field("request-title")?.value,
-      field("chat-text")?.value,
       document.querySelector<HTMLElement>(".panel-body")?.scrollTop,
-      Array.from(document.querySelectorAll('[name="request-chat"] option[selected]'), (option) => option.getAttribute("value")),
-    ]).toEqual(["書きかけの依頼", "", 120, ["c2"]]);
+      mark(UI_MARKS.chatTarget)?.getAttribute("data-chat-id"),
+    ]).toEqual([120, "c2"]);
   });
 
   describe("IME の変換中", () => {
-    const reply = (id: string, body: string): StoreData =>
-      storeWith({
-        chats: CHAT_STORE.orca.chats,
-        messages: [{ id, chatId: "c1", role: "bot", text: body, at: AT }],
-      });
+    const reply = (title: string): StoreData => ({ ...CHAT_STORE, todos: [todoItem(title, title)] });
 
     const watchPanelDraws = (): { readonly count: () => number; readonly stop: () => void } => {
       const drawn = { count: 0 };
@@ -1244,30 +1568,30 @@ describe("renderer の組み立て: 開いているパネルの描き直し", ()
 
     it("入力欄が変換中の間は、保存データが変わってもパネルを描き直さず、変換が終わった後に、最後の保存データで 1 回だけ描き直す", async () => {
       const { api } = await boot({ store: CHAT_STORE, link: "connected" });
-      click("launcher:requests");
+      click(UI_MARKS.todoButton);
       await flush();
-      const input = field("chat-text");
+      const input = field("title");
       const watch = watchPanelDraws();
       compose(input, "compositionstart");
-      api.emit.store(reply("m1", "一つ目の返信"));
-      api.emit.store(reply("m2", "二つ目の返信"));
+      api.emit.store(reply("一つ目"));
+      api.emit.store(reply("二つ目"));
       await flush();
-      const whileComposing = [watch.count(), field("chat-text") === input];
+      const whileComposing = [watch.count(), field("title") === input];
       compose(input, "compositionend");
       await flush();
       watch.stop();
       expect([
         whileComposing,
         watch.count(),
-        Array.from(document.querySelectorAll(".chat-message-text"), (element) => element.textContent),
-      ]).toEqual([[0, true], 1, ["二つ目の返信"]]);
+        Array.from(document.querySelectorAll(".todo-title"), (element) => element.textContent),
+      ]).toEqual([[0, true], 1, ["二つ目"]]);
     });
 
     it("変換の間に保存データの変化が無ければ、変換が終わってもパネルを描き直さない", async () => {
       await boot({ store: CHAT_STORE, link: "connected" });
-      click("launcher:requests");
+      click(UI_MARKS.todoButton);
       await flush();
-      const input = field("chat-text");
+      const input = field("title");
       const watch = watchPanelDraws();
       compose(input, "compositionstart");
       compose(input, "compositionend");
@@ -1290,5 +1614,232 @@ describe("renderer の組み立て: 開いているパネルの描き直し", ()
       "http://127.0.0.1:47822/mcp",
       2,
     ]);
+  });
+});
+
+describe("renderer の組み立て: 描き直しで戻した書きかけ", () => {
+  const addButton = (): HTMLButtonElement | null => document.querySelector<HTMLButtonElement>('[name="add"]');
+
+  it("th-panel-restore: 予定のパネルで描き直しで戻した題は、追加の後に空へ戻り、書きかけが戻らない", async () => {
+    const { api } = await boot();
+    click("launcher:schedule");
+    await flush();
+    fill(field("title"), "会議");
+    api.emit.store({ ...EMPTY_STORE });
+    const restored = field("title")?.value;
+    addButton()?.click();
+    await flush();
+    expect({ restored, afterAdd: field("title")?.value, ops: api.mutations.map((mutation) => mutation.op) }).toEqual({
+      restored: "会議",
+      afterAdd: "",
+      ops: ["schedule.add"],
+    });
+  });
+
+  it("th-panel-restore: 設定のパネルで戻した文字列・チェック・選択は欄の既定の値ではなく、リセットで元の既定値へ戻る", async () => {
+    const { api } = await boot();
+    click("launcher:settings");
+    await sleep(20);
+    const framingOf = (): string | undefined => document.querySelector<HTMLSelectElement>('[name="framing"]')?.value;
+    const settingsValues = () => ({
+      feed: document.querySelector<HTMLInputElement>('[name="feed-url"]')?.value,
+      voice: field("voice-enabled")?.checked,
+      framing: framingOf(),
+    });
+    const defaults = settingsValues();
+    fill(document.querySelector<HTMLInputElement>('[name="feed-url"]'), "https://example.com/rss");
+    const voice = field("voice-enabled");
+    if (voice !== null) voice.checked = !voice.checked;
+    const toggled = voice?.checked;
+    fill(document.querySelector<HTMLSelectElement>('[name="framing"]'), "chest", "change");
+    api.emit.store({ ...EMPTY_STORE });
+    const restored = settingsValues();
+    document.querySelector<HTMLInputElement>('[name="feed-url"]')?.form?.reset();
+    expect({ restored, afterReset: settingsValues() }).toEqual({
+      restored: { feed: "https://example.com/rss", voice: toggled, framing: "chest" },
+      afterReset: defaults,
+    });
+  });
+
+  it("th-panel-restore: 予定のパネルで戻した日付と時刻は、追加の後にパネルの既定値（今日・空）へ戻る", async () => {
+    const { api } = await boot();
+    click("launcher:schedule");
+    await flush();
+    const defaults = [field("date")?.value, field("time")?.value];
+    fill(field("date"), "2026-12-20");
+    fill(field("time"), "10:30");
+    fill(field("title"), "会議");
+    api.emit.store({ ...EMPTY_STORE });
+    const restored = [field("date")?.value, field("time")?.value];
+    addButton()?.click();
+    await flush();
+    expect({ restored, afterAdd: [field("date")?.value, field("time")?.value] }).toEqual({
+      restored: ["2026-12-20", "10:30"],
+      afterAdd: defaults,
+    });
+  });
+
+  it("th-panel-restore: Todo のパネルで描き直しで戻した題は、input イベントが出て、追加のボタンが直ちに押せる", async () => {
+    const { api } = await boot();
+    click(UI_MARKS.todoButton);
+    await flush();
+    fill(field("title"), "牛乳");
+    api.emit.store({ ...EMPTY_STORE });
+    expect({ title: field("title")?.value, disabled: addButton()?.disabled }).toEqual({ title: "牛乳", disabled: false });
+  });
+
+  it("th-panel-restore: Todo のパネルで戻した題とメモは、追加すると空に戻り、追加はまた押せなくなる", async () => {
+    const { api } = await boot();
+    click(UI_MARKS.todoButton);
+    await flush();
+    fill(field("title"), "牛乳");
+    fill(document.querySelector<HTMLTextAreaElement>('[name="memo"]'), "低脂肪");
+    api.emit.store({ ...EMPTY_STORE });
+    await flush();
+    addButton()?.click();
+    await flush();
+    expect({
+      mutations: api.mutations,
+      title: field("title")?.value,
+      memo: document.querySelector<HTMLTextAreaElement>('[name="memo"]')?.value,
+      disabled: addButton()?.disabled,
+    }).toEqual({ mutations: [{ op: "todo.add", title: "牛乳", memo: "低脂肪" }], title: "", memo: "", disabled: true });
+  });
+});
+
+describe("renderer の組み立て: Irodori-TTS の導入", () => {
+  const consentBox = (): HTMLInputElement | null => mark<HTMLInputElement>(UI_MARKS.ttsConsent);
+  const startButton = (): HTMLButtonElement | null => mark<HTMLButtonElement>(UI_MARKS.ttsInstallStart);
+  const DOWNLOADING: TtsInstallStatus = {
+    phase: "downloading-model",
+    receivedBytes: 823745648,
+    totalBytes: IRODORI_MODEL.bytes,
+    failure: null,
+  };
+
+  const openSettings = async () => {
+    const harness = await boot();
+    click("launcher:settings");
+    await sleep(20);
+    return harness;
+  };
+
+  it("th-boot-tts-install: tts:install-changed の購読は起動の時の 1 回だけで、保存データの変化で設定のパネルを 3 回描き直しても増えない。通知で進み具合だけが変わり、同意は描き直しの後も残り、閉じて開き直すと外れる", async () => {
+    const { api } = await openSettings();
+    consentBox()?.click();
+    for (const framing of ["chest", "waist", "auto"] as const) api.emit.store(withFraming(EMPTY_STORE, framing));
+    const consentAfterRedraw = consentBox()?.checked;
+    const startDisabledAfterRedraw = startButton()?.disabled;
+    click(UI_MARKS.panelClose);
+    click("launcher:settings");
+    await sleep(20);
+    const consentAfterReopen = consentBox()?.checked;
+    const voicePath = mark(UI_MARKS.irodoriVoicePath);
+    api.emit.tts(DOWNLOADING);
+    const progress = text(UI_MARKS.ttsInstallProgress);
+    expect({
+      subscriptions: api.tts.subscriptions,
+      progress,
+      consentAfterRedraw,
+      startDisabledAfterRedraw,
+      consentAfterReopen,
+    }).toEqual({
+      subscriptions: 1,
+      progress: "50% 823.7 / 1647.5 MB",
+      consentAfterRedraw: true,
+      startDisabledAfterRedraw: false,
+      consentAfterReopen: false,
+    });
+    expect(mark(UI_MARKS.irodoriVoicePath)).toBe(voicePath);
+  });
+
+  it("th-boot-tts-install: 設定のパネルが閉じている間の通知は、次に開いた時の導入の欄に反映される", async () => {
+    const { api } = await boot();
+    api.emit.tts(DOWNLOADING);
+    click("launcher:settings");
+    await sleep(20);
+    expect(text(UI_MARKS.ttsInstallProgress)).toBe("50% 823.7 / 1647.5 MB");
+  });
+
+  it("th-boot-tts-install: 起動の時に ttsInstallStatus で読んだ状態が設定のパネルに出る", async () => {
+    const { api } = await boot({ ttsInstall: { phase: "ready", receivedBytes: 0, totalBytes: 0, failure: null } });
+    click("launcher:settings");
+    await sleep(20);
+    expect({ remove: countOf(UI_MARKS.ttsInstallRemove), start: countOf(UI_MARKS.ttsInstallStart), subscriptions: api.tts.subscriptions }).toEqual({
+      remove: 1,
+      start: 0,
+      subscriptions: 1,
+    });
+  });
+
+  it("th-boot-tts-install: 取得・取り消し・削除の操作は、同意の後に ttsInstallStart・ttsInstallCancel・ttsInstallRemove を 1 回ずつ呼ぶ", async () => {
+    const { api } = await openSettings();
+    startButton()?.click();
+    const beforeConsent = api.tts.starts;
+    consentBox()?.click();
+    startButton()?.click();
+    api.emit.tts(DOWNLOADING);
+    mark(UI_MARKS.ttsInstallCancel)?.click();
+    api.emit.tts({ phase: "ready", receivedBytes: 0, totalBytes: 0, failure: null });
+    mark(UI_MARKS.ttsInstallRemove)?.click();
+    mark(UI_MARKS.ttsInstallRemove)?.click();
+    await flush();
+    expect({ beforeConsent, starts: api.tts.starts, cancels: api.tts.cancels, removes: api.tts.removes }).toEqual({
+      beforeConsent: 0,
+      starts: 1,
+      cancels: 1,
+      removes: 1,
+    });
+  });
+});
+
+describe("renderer の組み立て: 天気の地点", () => {
+  const withWeather = (latitude: number, longitude: number, cityLabel: string): StoreData => ({
+    ...EMPTY_STORE,
+    settings: { ...EMPTY_STORE.settings, weather: { latitude, longitude, cityLabel } },
+  });
+  const selectedPrefecture = (): string | null =>
+    mark<HTMLSelectElement>(UI_MARKS.prefectureSelect)?.selectedOptions[0]?.textContent ?? null;
+  const searchPostal = async (postal: string): Promise<void> => {
+    fill(mark<HTMLInputElement>(UI_MARKS.postalInput), postal);
+    mark<HTMLInputElement>(UI_MARKS.postalInput)?.form?.requestSubmit();
+    await flush();
+  };
+
+  it("th-boot-place-redraw: 北海道を選んだ後に郵便番号で別の地点を保存すると、描き直したプルダウンは先頭を表す。郵便番号の欄の Enter は検索を 1 回呼ぶだけで、settings.update を出さない", async () => {
+    const { api } = await boot();
+    click("launcher:settings");
+    await sleep(20);
+    const hokkaido = PREFECTURES.find((prefecture) => prefecture.name === "北海道");
+    fill(mark<HTMLSelectElement>(UI_MARKS.prefectureSelect), hokkaido?.code ?? "", "change");
+    api.emit.store(withWeather(hokkaido?.latitude ?? 0, hokkaido?.longitude ?? 0, "北海道"));
+    const selectedOnHokkaido = selectedPrefecture();
+    const updatesBefore = settingsUpdates(api.mutations).length;
+
+    await searchPostal("1000001");
+    const lookups = api.postal.lookups.length;
+    const savesOnEnter = settingsUpdates(api.mutations).length - updatesBefore;
+
+    api.postal.reply.current = { ok: true, value: [{ prefecture: "東京都", label: "千代田区千代田", latitude: 35.69, longitude: 139.75 }] };
+    await searchPostal("1000001");
+    api.emit.store(withWeather(35.69, 139.75, "千代田区千代田"));
+    expect({ selectedOnHokkaido, selectedAfterSave: selectedPrefecture(), lookups, savesOnEnter }).toEqual({
+      selectedOnHokkaido: "北海道",
+      selectedAfterSave: UI_MESSAGES.prefectureNone,
+      lookups: 1,
+      savesOnEnter: 0,
+    });
+  });
+
+  it("th-boot-place-redraw: 郵便番号の検索で 1 件の候補が返ると、その地点で settings.update を 1 回出す", async () => {
+    const { api } = await boot();
+    click("launcher:settings");
+    await sleep(20);
+    api.postal.reply.current = { ok: true, value: [{ prefecture: "東京都", label: "千代田区千代田", latitude: 35.69, longitude: 139.75 }] };
+    await searchPostal("100-0001");
+    expect({ lookups: api.postal.lookups, saved: settingsUpdates(api.mutations).map((mutation) => mutation.op === "settings.update" && mutation.settings.weather) }).toEqual({
+      lookups: [{ postal: "1000001" }],
+      saved: [{ latitude: 35.69, longitude: 139.75, cityLabel: "千代田区千代田" }],
+    });
   });
 });

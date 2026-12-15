@@ -16,11 +16,13 @@ import type {
   StoreData,
   StoreFailure,
   StoreMutation,
+  TtsInstallStatus,
 } from "../../contract/types";
 import { APP_DISPLAY_NAME } from "../../shared/app-identity";
+import { createChatBar } from "../hud/chat-bar";
 import { createItemStack } from "../hud/item-stack";
 import { createLauncher } from "../hud/launcher";
-import { renderLocalPanel } from "../hud/panels-local";
+import { refreshTtsInstall, renderLocalPanel } from "../hud/panels-local";
 import type { LocalPanelActions } from "../hud/panels-local";
 import { renderOrcaPanel } from "../hud/panels-orca";
 import type { OrcaPanelActions } from "../hud/panels-orca";
@@ -29,7 +31,7 @@ import { createHudShell } from "../hud/shell";
 import { createWeatherWidget } from "../hud/weather-widget";
 import { createCharacterRuntime } from "./character-runtime";
 import type { CharacterRuntime } from "./character-runtime";
-import { capturePanelState, omitPanelFields, restorePanelState } from "./panel-state";
+import { capturePanelState, restorePanelState } from "./panel-state";
 import type { PanelState } from "./panel-state";
 import { createWeatherSession } from "./weather-session";
 
@@ -46,12 +48,12 @@ export type BootDeps = {
 
 const NO_MCP: McpInfo = { state: "disabled", url: "", token: "" };
 
+const TTS_UNREAD: TtsInstallStatus = { phase: "absent", receivedBytes: 0, totalBytes: 0, failure: null };
+
 const LABELS = {
   orcaMissing: "Orca.app が見つかりませんでした。設定でパスを確かめてください。",
   storeFailed: "保存できませんでした。",
 } as const;
-
-const CHAT_BOUND_FIELDS: readonly string[] = ["chat-text", "request-chat"];
 
 const STAGE_REJECTED: Result<StageHandles, StageBootFailure> = { ok: false, code: "asset-load-failed" };
 
@@ -74,6 +76,9 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const link: { current: OrcaLinkState } = { current: "disconnected" };
   const mcp: { current: McpInfo } = { current: NO_MCP };
   const selectedChat: { current: string | null } = { current: null };
+  const watchedChat: { current: string | null } = { current: null };
+  const ttsInstall: { current: TtsInstallStatus } = { current: TTS_UNREAD };
+  const ttsConsent = { current: false };
   const character: { current: CharacterRuntime | null } = { current: null };
   const openTicket = { current: 0 };
   const redrawTicket = { current: 0 };
@@ -81,12 +86,18 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const redrawDeferred = { current: false };
   const stage: { current: StageHandles | null } = { current: null };
   const bottomInset = { current: 0 };
+  const stackHeight = { current: 0 };
+  const chatBarObserved = { current: false };
   const presenceMode: { current: PresenceMode } = { current: "hidden" };
   const hudReady = { current: false };
   const live = { current: false };
   const earlyPushes: { current: readonly SpeechPayload[] } = { current: [] };
+  const inFlight = new Map<string, Promise<boolean>>();
 
   const shell = createHudShell(deps.hudRoot, deps.clock);
+  const syncWidth = (): void => shell.setWidth(window.innerWidth);
+  syncWidth();
+  window.addEventListener("resize", syncWidth);
 
   const requestSpeech = (trigger: SpeechTrigger): void => {
     character.current?.requestSpeech(trigger);
@@ -107,16 +118,27 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     return reply;
   };
 
-  const createRequest = async (mutation: StoreMutation): Promise<void> => {
-    const known = new Set(store.current.requests.map((request) => request.id));
-    const reply = await send(mutation);
-    if (!reply.ok) return;
-    const created = reply.value.requests.find((request) => !known.has(request.id));
-    if (created !== undefined) requestSpeech({ kind: "request-created", requestId: created.id });
+  const mutate = (mutation: StoreMutation): void => {
+    void send(mutation);
   };
 
-  const mutate = (mutation: StoreMutation): void => {
-    void (mutation.op === "request.create" ? createRequest(mutation) : send(mutation));
+  const delivered = async (request: Promise<{ readonly ok: boolean }>, failure: string): Promise<boolean> => {
+    const accepted = await request.then(
+      (reply) => reply.ok,
+      () => false,
+    );
+    if (!accepted) announce(failure);
+    return accepted;
+  };
+
+  const deliveredOnce = (key: string, request: () => Promise<{ readonly ok: boolean }>, failure: string): Promise<boolean> => {
+    const running = inFlight.get(key);
+    if (running !== undefined) return running;
+    const started = delivered(request(), failure).finally(() => {
+      inFlight.delete(key);
+    });
+    inFlight.set(key, started);
+    return started;
   };
 
   const fetchSpeech = async (trigger: SpeechTrigger): Promise<SpeechPayload | null> => {
@@ -133,6 +155,15 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
       mcp.current = await api.mcpInfo();
     } catch {
       mcp.current = NO_MCP;
+    }
+  };
+
+  const loadTtsInstall = async (): Promise<void> => {
+    try {
+      const reply = await api.ttsInstallStatus();
+      if (reply.ok) ttsInstall.current = reply.value;
+    } catch {
+      return;
     }
   };
 
@@ -163,8 +194,18 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const panelFrame = (): HTMLElement | null =>
     deps.hudRoot.querySelector<HTMLElement>(`[${UI_ATTRIBUTE}="${UI_MARKS.panel}"]`);
 
+  const syncWatch = (): void => {
+    const wanted = shell.openedPanel() === "chat" ? selectedChat.current : null;
+    if (wanted === watchedChat.current) return;
+    watchedChat.current = wanted;
+    void api.orcaWatchChat({ chatId: wanted }).catch(() => undefined);
+  };
+  shell.onPanelClosed(syncWatch);
+
   const localActions: LocalPanelActions = {
     mutate,
+    sendTodo: (request) =>
+      deliveredOnce(`todo:${request.todoId}`, () => api.orcaSendTodo(request), UI_MESSAGES.todoSendFailed),
     requestSpeech,
     regenerateToken: async () => {
       const renewed = await api.mcpRegenerateToken();
@@ -177,6 +218,19 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     hideWindow: () => {
       void api.windowHide();
     },
+    lookupPostal: (request) => api.placeLookupPostal(request),
+    ttsInstallStart: () => {
+      void api.ttsInstallStart().catch(() => undefined);
+    },
+    ttsInstallCancel: () => {
+      void api.ttsInstallCancel().catch(() => undefined);
+    },
+    ttsInstallRemove: () => {
+      void api.ttsInstallRemove().catch(() => undefined);
+    },
+    setTtsConsent: (consent) => {
+      ttsConsent.current = consent;
+    },
   };
 
   const orcaActions: OrcaPanelActions = {
@@ -186,14 +240,27 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     },
     selectChat: (chatId) => {
       selectedChat.current = chatId;
-      redrawOpenPanel(CHAT_BOUND_FIELDS);
+      refreshChatBar();
+      syncWatch();
+      redrawOpenPanel();
     },
   };
 
   const contentOf = (panel: PanelId): readonly HTMLElement[] =>
     isOrcaPanel(panel)
       ? renderOrcaPanel(panel, { store: store.current, selectedChatId: selectedChat.current }, orcaActions)
-      : renderLocalPanel(panel, { store: store.current, now: deps.clock(), mcp: mcp.current }, localActions);
+      : renderLocalPanel(
+          panel,
+          {
+            store: store.current,
+            now: deps.clock(),
+            mcp: mcp.current,
+            link: link.current,
+            ttsInstall: ttsInstall.current,
+            ttsConsent: ttsConsent.current,
+          },
+          localActions,
+        );
 
   const isComposing = (): boolean => {
     const field = composing.current;
@@ -205,13 +272,14 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     shell.openPanel(panel, contentOf(panel));
     const frame = panelFrame();
     if (kept !== null && frame !== null) restorePanelState(frame, kept);
+    syncWatch();
   };
 
-  const redrawOpenPanel = (dropped: readonly string[]): void => {
+  const redrawOpenPanel = (): void => {
     const panel = shell.openedPanel();
     if (panel === null) return;
     const frame = panelFrame();
-    draw(panel, frame === null ? null : omitPanelFields(capturePanelState(frame), dropped));
+    draw(panel, frame === null ? null : capturePanelState(frame));
   };
 
   const redrawForStore = async (refetchMcp: boolean): Promise<void> => {
@@ -225,7 +293,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
       redrawDeferred.current = true;
       return;
     }
-    redrawOpenPanel([]);
+    redrawOpenPanel();
   };
 
   const canOpen = (panel: PanelId): boolean => !isOrcaPanel(panel) || link.current === "connected";
@@ -241,6 +309,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     await prepare(panel);
     if (mine !== openTicket.current || !canOpen(panel)) return;
     widget.closePopover();
+    ttsConsent.current = false;
     draw(panel, null);
     if (panel === "notices" && unreadNotices(store.current) > 0) mutate({ op: "notice.read-all" });
     requestSpeech({ kind: "panel-open", panel });
@@ -260,11 +329,27 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     void redrawForStore(false);
   });
 
-  const applyStackHeight = (px: number): void => {
-    const inset = px > 0 ? px + HUD_LAYOUT.fab.stackGapPx : 0;
-    deps.hudRoot.style.setProperty("--stack-inset", `${inset}px`);
-    bottomInset.current = inset;
-    stage.current?.setBottomInset(inset);
+  const applyInsets = (): void => {
+    const bar = chatBar.height();
+    const barInset = bar > 0 ? bar + HUD_LAYOUT.chatBar.bottomPx + HUD_LAYOUT.chatBar.gapPx : 0;
+    const lift = stackHeight.current > 0 ? barInset + stackHeight.current : 0;
+    const root = deps.hudRoot.ownerDocument.documentElement.style;
+    root.setProperty("--bar-inset", `${barInset}px`);
+    root.setProperty("--fab-lift", `${lift}px`);
+    bottomInset.current = barInset + stackHeight.current;
+    stage.current?.setBottomInset(bottomInset.current);
+  };
+
+  const barResize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => applyInsets());
+
+  const refreshChatBar = (): void => {
+    chatBar.update({ connected: link.current === "connected", chats: store.current.orca.chats, selectedChatId: selectedChat.current });
+    const bar = deps.hudRoot.querySelector(`[${UI_ATTRIBUTE}="${UI_MARKS.chatBar}"]`);
+    if (bar !== null && !chatBarObserved.current) {
+      barResize?.observe(bar);
+      chatBarObserved.current = true;
+    }
+    applyInsets();
   };
 
   const applyStore = (next: StoreData): void => {
@@ -272,6 +357,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     store.current = next;
     weatherSession.setPlace(next.settings.weather);
     stage.current?.setFraming(next.settings.display.framing);
+    refreshChatBar();
     itemStack.render(next.orca, link.current);
     launcher.setBadge(unreadNotices(next));
     void redrawForStore(mcpSettingsChanged(previous, next));
@@ -279,10 +365,14 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
 
   const applyLink = (state: OrcaLinkState): void => {
     link.current = state;
+    if (state === "disconnected") selectedChat.current = null;
     launcher.setLink(state);
+    refreshChatBar();
     itemStack.render(store.current.orca, state);
     const opened = shell.openedPanel();
     if (state === "disconnected" && opened !== null && isOrcaPanel(opened)) shell.closePanel();
+    if (opened === "todo") void redrawForStore(false);
+    syncWatch();
   };
 
   const syncWeatherVisibility = (): void => {
@@ -311,8 +401,14 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     }
     earlyPushes.current = [...earlyPushes.current, payload];
   });
+  api.onTtsInstallChanged((status) => {
+    ttsInstall.current = status;
+    const frame = panelFrame();
+    if (frame !== null && shell.openedPanel() === "settings") refreshTtsInstall(frame, status, ttsConsent.current, localActions);
+  });
 
-  store.current = await api.storeSnapshot();
+  const [snapshot] = await Promise.all([api.storeSnapshot(), loadTtsInstall()]);
+  store.current = snapshot;
 
   const launcher = createLauncher(deps.hudRoot, {
     onSelect: (panel) => {
@@ -321,21 +417,33 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     onOpen: () => widget.closePopover(),
   });
 
-  const itemStack = createItemStack(deps.hudRoot, {
-    answer: (questionId, selected, freeText) => {
-      mutate({ op: "question.answer", questionId, selected, freeText });
+  const chatBar = createChatBar(deps.hudRoot, {
+    onSend: (chatId, text) => delivered(api.orcaSendChat({ chatId, text }), UI_MESSAGES.chatSendFailed),
+    onOpenChat: () => {
+      if (shell.openedPanel() !== "chat") void openFromLauncher("chat");
     },
-    openOrca: orcaActions.openOrca,
-    onHeight: applyStackHeight,
   });
 
-  const widget = createWeatherWidget(deps.hudRoot, {
+  const itemStack = createItemStack(deps.hudRoot, {
+    answer: (questionId, selected, freeText) =>
+      deliveredOnce(`question:${questionId}`, () => api.orcaAnswer({ questionId, selected, freeText }), UI_MESSAGES.answerFailed),
+    openOrca: orcaActions.openOrca,
+    onHeight: (px) => {
+      stackHeight.current = px;
+      applyInsets();
+    },
+  });
+
+  const widget = createWeatherWidget(shell.weatherSlot, {
     onRefresh: () => weatherSession.refresh(),
     onRetry: () => weatherSession.retry(),
     onPopoverOpen: () => {
       launcher.close();
       if (weatherSession.current().state !== "loading") requestSpeech({ kind: "weather-open" });
     },
+  });
+  shell.onTodoToggle(() => {
+    void openFromLauncher("todo");
   });
 
   const weatherSession = createWeatherSession({
