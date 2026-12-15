@@ -22,8 +22,9 @@ const attempt = async <T>(run: () => Promise<T>, fallback: T): Promise<T> => {
 const isDirectory = async (path: string): Promise<boolean> => (await attempt<Stats | null>(() => stat(path), null))?.isDirectory() === true;
 
 const readLimited = async (path: string, maxBytes: number): Promise<ModelFileRead> => {
-  const { size } = await stat(path);
-  return size > maxBytes ? { kind: "too-large", size } : { kind: "ok", bytes: await readFile(path) };
+  const info = await stat(path);
+  if (!info.isFile()) return MISSING;
+  return info.size > maxBytes ? { kind: "too-large", size: info.size } : { kind: "ok", bytes: await readFile(path) };
 };
 
 const readConfined = async (modelsRoot: string, name: string, relativePath: string, maxBytes: number): Promise<ModelFileRead> => {
