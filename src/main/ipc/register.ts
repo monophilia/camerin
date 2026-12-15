@@ -1,5 +1,6 @@
 import { APP_PROTOCOL, IPC_INVOKE } from "../../contract/types";
 import type {
+  FeedFailure,
   FeedProvider,
   IpcFailure,
   IpcReply,
@@ -12,13 +13,14 @@ import type {
   WeatherView,
 } from "../../contract/types";
 import { isSpeechTrigger, isStoreMutation } from "../../shared/guards/ipc";
+import { isBoolean } from "../../shared/guards/primitives";
 import type { SpeechService } from "../services/speech";
 import type { StoreService } from "../services/store-service";
 
 export type IpcDeps = {
   readonly store: Pick<StoreService, "snapshot" | "mutate">;
   readonly speech: Pick<SpeechService, "request">;
-  readonly weather: FeedProvider<WeatherView>;
+  readonly weather: { get(refresh: boolean): Promise<Result<WeatherView, FeedFailure>> };
   readonly news: FeedProvider<readonly RawFeed[]>;
   mcpInfo(): Promise<McpInfo>;
   mcpRegenerateToken(): Promise<McpInfo>;
@@ -45,7 +47,7 @@ const routesOf = (deps: IpcDeps): Routes => ({
   [IPC_INVOKE.storeMutate]: async (payload) => (isStoreMutation(payload) ? deps.store.mutate(payload) : INVALID),
   [IPC_INVOKE.speechRequest]: async (payload) =>
     isSpeechTrigger(payload) ? { ok: true, value: await deps.speech.request(payload) } : INVALID,
-  [IPC_INVOKE.weatherGet]: async () => deps.weather.fetch(),
+  [IPC_INVOKE.weatherGet]: async (payload) => (isBoolean(payload) ? deps.weather.get(payload) : INVALID),
   [IPC_INVOKE.newsRaw]: async () => deps.news.fetch(),
   [IPC_INVOKE.mcpInfo]: async () => deps.mcpInfo(),
   [IPC_INVOKE.mcpRegenerateToken]: async () => deps.mcpRegenerateToken(),

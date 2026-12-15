@@ -15,7 +15,7 @@ export const exposePreloadApi = (): void => {
     storeSnapshot: () => ipcRenderer.invoke(IPC_INVOKE.storeSnapshot),
     storeMutate: (mutation) => ipcRenderer.invoke(IPC_INVOKE.storeMutate, mutation),
     speechRequest: (trigger) => ipcRenderer.invoke(IPC_INVOKE.speechRequest, trigger),
-    weatherGet: () => ipcRenderer.invoke(IPC_INVOKE.weatherGet),
+    weatherGet: (refresh) => ipcRenderer.invoke(IPC_INVOKE.weatherGet, refresh),
     newsRaw: () => ipcRenderer.invoke(IPC_INVOKE.newsRaw),
     mcpInfo: () => ipcRenderer.invoke(IPC_INVOKE.mcpInfo),
     mcpRegenerateToken: () => ipcRenderer.invoke(IPC_INVOKE.mcpRegenerateToken),

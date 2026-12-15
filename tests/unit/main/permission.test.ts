@@ -26,7 +26,7 @@ const OTHER_PERMISSIONS = [
 ];
 
 const OTHER_REQUESTERS = [
-  "app://room/assets/models/room/room.glb",
+  "app://room/assets/rig/parts/face_base.png",
   "app://room/renderer/index.html/extra",
   "app://other/renderer/index.html",
   "https://example.com/",
