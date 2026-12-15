@@ -1,14 +1,10 @@
 {
-  "schema": 2,
-  "modelName": "violet-gothic-nb3-42",
-  "version": "1.0.0",
+  "schema": 3,
+  "canvasWidth": 1152,
+  "canvasHeight": 1536,
   "headPivot": [
     576,
     340.6
-  ],
-  "neckPivot": [
-    576,
-    366.9
   ],
   "eyeLCenter": [
     619,
@@ -22,15 +18,9 @@
     577.5,
     312.5
   ],
-  "bust": false,
-  "canvasWidth": 1152,
-  "canvasHeight": 1536,
   "parts": [
     {
       "id": "back_hair",
-      "name": "Back Hair",
-      "nameZh": "后发",
-      "group": "hair",
       "zIndex": 0,
       "pivot": [
         576,
@@ -38,21 +28,38 @@
       ],
       "meshCols": 16,
       "meshRows": 14,
-      "src": "./characters/violet-gothic/parts/back_hair.png",
       "bounds": {
         "x": 435,
         "y": 106,
         "w": 286,
         "h": 268
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "head",
+      "parallax": {
+        "x": [
+          -0.08,
+          -0.52
+        ],
+        "y": [
+          -0.06,
+          -0.34
+        ]
+      },
+      "hair": {
+        "bendSpring": "backMid",
+        "tipSpring": "backTip",
+        "driveLimit": null,
+        "sideGuard": null,
+        "bendGain": 0.032,
+        "bendPow": 1.15,
+        "sweepGain": 8.5,
+        "sweepPow": 2.2,
+        "liftGain": 2.6,
+        "liftPow": 1.7
+      }
     },
     {
       "id": "body_inner",
-      "name": "Body Inner",
-      "nameZh": "内搭身体",
-      "group": "body",
       "zIndex": 1,
       "pivot": [
         576,
@@ -60,21 +67,16 @@
       ],
       "meshCols": 16,
       "meshRows": 36,
-      "src": "./characters/violet-gothic/parts/body_inner.png",
       "bounds": {
         "x": 420,
         "y": 318,
         "w": 315,
         "h": 1172
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "body"
     },
     {
       "id": "neck_shadow",
-      "name": "Neck Shadow",
-      "nameZh": "颈部阴影",
-      "group": "body",
       "zIndex": 2,
       "pivot": [
         576,
@@ -82,22 +84,17 @@
       ],
       "meshCols": 6,
       "meshRows": 4,
-      "src": "./characters/violet-gothic/parts/neck_shadow.png",
       "bounds": {
         "x": 536,
         "y": 326,
         "w": 82,
         "h": 38
       },
-      "visible": true,
-      "opacity": 1,
-      "clipBy": "body_inner"
+      "clipBy": "body_inner",
+      "anchor": "body"
     },
     {
       "id": "skirt_pleated",
-      "name": "Skirt",
-      "nameZh": "裙摆",
-      "group": "body",
       "zIndex": 3,
       "pivot": [
         576,
@@ -105,21 +102,25 @@
       ],
       "meshCols": 16,
       "meshRows": 14,
-      "src": "./characters/violet-gothic/parts/skirt_pleated.png",
       "bounds": {
         "x": 351,
         "y": 612,
         "w": 453,
         "h": 321
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "body",
+      "sway": {
+        "spring": "cloth",
+        "pow": 1.55,
+        "gainX": 8.5,
+        "walkGainX": 4.5,
+        "liftSpring": "ribbon",
+        "liftGain": 1.6,
+        "scale": 1
+      }
     },
     {
       "id": "arm_R",
-      "name": "Right Arm",
-      "nameZh": "右臂",
-      "group": "body",
       "zIndex": 4,
       "pivot": [
         483.3,
@@ -127,21 +128,17 @@
       ],
       "meshCols": 10,
       "meshRows": 14,
-      "src": "./characters/violet-gothic/parts/arm_R.png",
       "bounds": {
         "x": 264,
         "y": 377,
         "w": 247,
         "h": 482
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "body",
+      "arm": "R"
     },
     {
       "id": "arm_L",
-      "name": "Left Arm",
-      "nameZh": "左臂",
-      "group": "body",
       "zIndex": 5,
       "pivot": [
         668.7,
@@ -149,21 +146,17 @@
       ],
       "meshCols": 10,
       "meshRows": 14,
-      "src": "./characters/violet-gothic/parts/arm_L.png",
       "bounds": {
         "x": 645,
         "y": 377,
         "w": 246,
         "h": 482
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "body",
+      "arm": "L"
     },
     {
       "id": "jacket_torso",
-      "name": "Corset Top",
-      "nameZh": "束腰上衣",
-      "group": "body",
       "zIndex": 6,
       "pivot": [
         576,
@@ -171,21 +164,17 @@
       ],
       "meshCols": 14,
       "meshRows": 12,
-      "src": "./characters/violet-gothic/parts/jacket_torso.png",
       "bounds": {
         "x": 473,
         "y": 369,
         "w": 209,
         "h": 297
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "body",
+      "chestLift": true
     },
     {
       "id": "ribbon_chest",
-      "name": "Chest Ribbon",
-      "nameZh": "胸前领结",
-      "group": "accessory",
       "zIndex": 7,
       "pivot": [
         576,
@@ -193,22 +182,26 @@
       ],
       "meshCols": 8,
       "meshRows": 8,
-      "src": "./characters/violet-gothic/parts/ribbon_chest.png",
       "bounds": {
         "x": 523,
         "y": 373,
         "w": 109,
         "h": 112
       },
-      "visible": true,
-      "opacity": 1,
-      "physicsScale": 0.45
+      "anchor": "body",
+      "chestLift": true,
+      "sway": {
+        "spring": "ribbon",
+        "pow": 1.45,
+        "gainX": 9,
+        "walkGainX": 0,
+        "liftSpring": "ribbon",
+        "liftGain": 1.6,
+        "scale": 0.45
+      }
     },
     {
       "id": "hip_pouch_ribbon_L",
-      "name": "Hip Chain Charm",
-      "nameZh": "腰链挂坠",
-      "group": "accessory",
       "zIndex": 8,
       "pivot": [
         637,
@@ -216,22 +209,25 @@
       ],
       "meshCols": 8,
       "meshRows": 10,
-      "src": "./characters/violet-gothic/parts/hip_pouch_ribbon_L.png",
       "bounds": {
         "x": 629,
         "y": 647,
         "w": 88,
         "h": 99
       },
-      "visible": true,
-      "opacity": 1,
-      "physicsScale": 0.7
+      "anchor": "body",
+      "sway": {
+        "spring": "ribbon",
+        "pow": 1.45,
+        "gainX": 9,
+        "walkGainX": 0,
+        "liftSpring": "ribbon",
+        "liftGain": 1.6,
+        "scale": 0.7
+      }
     },
     {
       "id": "ear_R",
-      "name": "Right Ear",
-      "nameZh": "右耳",
-      "group": "head",
       "zIndex": 9,
       "pivot": [
         518,
@@ -239,21 +235,26 @@
       ],
       "meshCols": 4,
       "meshRows": 4,
-      "src": "./characters/violet-gothic/parts/ear_R.png",
       "bounds": {
         "x": 489,
         "y": 246,
         "w": 33,
         "h": 52
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "head",
+      "parallax": {
+        "x": [
+          -0.22,
+          -0.22
+        ],
+        "y": [
+          -0.15,
+          -0.15
+        ]
+      }
     },
     {
       "id": "ear_L",
-      "name": "Left Ear",
-      "nameZh": "左耳",
-      "group": "head",
       "zIndex": 10,
       "pivot": [
         637,
@@ -261,21 +262,26 @@
       ],
       "meshCols": 4,
       "meshRows": 4,
-      "src": "./characters/violet-gothic/parts/ear_L.png",
       "bounds": {
         "x": 633,
         "y": 246,
         "w": 33,
         "h": 52
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "head",
+      "parallax": {
+        "x": [
+          -0.22,
+          -0.22
+        ],
+        "y": [
+          -0.15,
+          -0.15
+        ]
+      }
     },
     {
       "id": "face_base",
-      "name": "Face Base",
-      "nameZh": "脸部底图",
-      "group": "head",
       "zIndex": 11,
       "pivot": [
         576,
@@ -283,21 +289,26 @@
       ],
       "meshCols": 14,
       "meshRows": 14,
-      "src": "./characters/violet-gothic/parts/face_base.png",
       "bounds": {
         "x": 497,
         "y": 141,
         "w": 160,
         "h": 204
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "head",
+      "parallax": {
+        "x": [
+          0.36,
+          0.36
+        ],
+        "y": [
+          0.28,
+          0.28
+        ]
+      }
     },
     {
       "id": "nose",
-      "name": "Nose",
-      "nameZh": "鼻子",
-      "group": "face",
       "zIndex": 12,
       "pivot": [
         574,
@@ -305,21 +316,16 @@
       ],
       "meshCols": 2,
       "meshRows": 2,
-      "src": "./characters/violet-gothic/parts/nose.png",
       "bounds": {
         "x": 568,
         "y": 278,
         "w": 12,
         "h": 17
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "head"
     },
     {
       "id": "eye_R_sclera",
-      "name": "Right Sclera",
-      "nameZh": "右眼白",
-      "group": "face",
       "zIndex": 13,
       "pivot": [
         538,
@@ -327,21 +333,22 @@
       ],
       "meshCols": 8,
       "meshRows": 4,
-      "src": "./characters/violet-gothic/parts/eye_R_sclera.png",
       "bounds": {
         "x": 517,
         "y": 246,
         "w": 42,
         "h": 29
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "head",
+      "eye": {
+        "side": "R",
+        "squash": true,
+        "gaze": false,
+        "alpha": "open"
+      }
     },
     {
       "id": "eye_R_iris",
-      "name": "Right Iris",
-      "nameZh": "右虹膜",
-      "group": "face",
       "zIndex": 14,
       "pivot": [
         538,
@@ -349,22 +356,23 @@
       ],
       "meshCols": 6,
       "meshRows": 6,
-      "src": "./characters/violet-gothic/parts/eye_R_iris.png",
       "bounds": {
         "x": 526,
         "y": 243,
         "w": 30,
         "h": 33
       },
-      "visible": true,
-      "opacity": 1,
-      "clipBy": "eye_R_sclera"
+      "clipBy": "eye_R_sclera",
+      "anchor": "head",
+      "eye": {
+        "side": "R",
+        "squash": true,
+        "gaze": true,
+        "alpha": "open"
+      }
     },
     {
       "id": "eye_R_highlight_sub",
-      "name": "Right Sub Highlight",
-      "nameZh": "右副高光",
-      "group": "face",
       "zIndex": 15,
       "pivot": [
         538,
@@ -372,22 +380,23 @@
       ],
       "meshCols": 4,
       "meshRows": 4,
-      "src": "./characters/violet-gothic/parts/eye_R_highlight_sub.png",
       "bounds": {
         "x": 547,
         "y": 263,
         "w": 8,
         "h": 7
       },
-      "visible": true,
-      "opacity": 1,
-      "clipBy": "eye_R_sclera"
+      "clipBy": "eye_R_sclera",
+      "anchor": "head",
+      "eye": {
+        "side": "R",
+        "squash": true,
+        "gaze": true,
+        "alpha": "open"
+      }
     },
     {
       "id": "eye_R_highlight_main",
-      "name": "Right Main Highlight",
-      "nameZh": "右主高光",
-      "group": "face",
       "zIndex": 16,
       "pivot": [
         538,
@@ -395,22 +404,23 @@
       ],
       "meshCols": 4,
       "meshRows": 4,
-      "src": "./characters/violet-gothic/parts/eye_R_highlight_main.png",
       "bounds": {
         "x": 536,
         "y": 249,
         "w": 9,
         "h": 9
       },
-      "visible": true,
-      "opacity": 1,
-      "clipBy": "eye_R_sclera"
+      "clipBy": "eye_R_sclera",
+      "anchor": "head",
+      "eye": {
+        "side": "R",
+        "squash": true,
+        "gaze": true,
+        "alpha": "open"
+      }
     },
     {
       "id": "eye_R_starry",
-      "name": "Right Starry Eye",
-      "nameZh": "右星星眼",
-      "group": "face",
       "zIndex": 17,
       "pivot": [
         538,
@@ -418,22 +428,23 @@
       ],
       "meshCols": 4,
       "meshRows": 4,
-      "src": "./characters/violet-gothic/parts/eye_R_starry.png",
       "bounds": {
         "x": 528,
         "y": 246,
         "w": 27,
         "h": 27
       },
-      "visible": true,
-      "opacity": 1,
-      "clipBy": "eye_R_sclera"
+      "clipBy": "eye_R_sclera",
+      "anchor": "head",
+      "eye": {
+        "side": "R",
+        "squash": true,
+        "gaze": true,
+        "alpha": "starry"
+      }
     },
     {
       "id": "eye_R_lashes_lower",
-      "name": "Right Lower Lashes",
-      "nameZh": "右下睫毛",
-      "group": "face",
       "zIndex": 18,
       "pivot": [
         538,
@@ -441,21 +452,22 @@
       ],
       "meshCols": 6,
       "meshRows": 2,
-      "src": "./characters/violet-gothic/parts/eye_R_lashes_lower.png",
       "bounds": {
         "x": 521,
         "y": 263,
         "w": 32,
         "h": 13
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "head",
+      "eye": {
+        "side": "R",
+        "squash": true,
+        "gaze": false,
+        "alpha": "open"
+      }
     },
     {
       "id": "eye_R_lashes_upper",
-      "name": "Right Upper Lashes",
-      "nameZh": "右上睫毛",
-      "group": "face",
       "zIndex": 19,
       "pivot": [
         538,
@@ -463,21 +475,22 @@
       ],
       "meshCols": 8,
       "meshRows": 4,
-      "src": "./characters/violet-gothic/parts/eye_R_lashes_upper.png",
       "bounds": {
         "x": 505,
         "y": 241,
         "w": 56,
         "h": 31
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "head",
+      "eye": {
+        "side": "R",
+        "squash": true,
+        "gaze": false,
+        "alpha": "open"
+      }
     },
     {
       "id": "eye_R_crease",
-      "name": "Right Crease",
-      "nameZh": "右双眼皮",
-      "group": "face",
       "zIndex": 20,
       "pivot": [
         538,
@@ -485,21 +498,22 @@
       ],
       "meshCols": 6,
       "meshRows": 2,
-      "src": "./characters/violet-gothic/parts/eye_R_crease.png",
       "bounds": {
         "x": 523,
         "y": 238,
         "w": 35,
         "h": 12
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "head",
+      "eye": {
+        "side": "R",
+        "squash": false,
+        "gaze": false,
+        "alpha": "crease"
+      }
     },
     {
       "id": "eye_R_closed",
-      "name": "Right Closed Eye",
-      "nameZh": "右闭眼",
-      "group": "face",
       "zIndex": 21,
       "pivot": [
         538,
@@ -507,21 +521,22 @@
       ],
       "meshCols": 8,
       "meshRows": 4,
-      "src": "./characters/violet-gothic/parts/eye_R_closed.png",
       "bounds": {
         "x": 506,
         "y": 241,
         "w": 55,
         "h": 21
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "head",
+      "eye": {
+        "side": "R",
+        "squash": false,
+        "gaze": false,
+        "alpha": "closed"
+      }
     },
     {
       "id": "eye_L_sclera",
-      "name": "Left Sclera",
-      "nameZh": "左眼白",
-      "group": "face",
       "zIndex": 22,
       "pivot": [
         619,
@@ -529,21 +544,22 @@
       ],
       "meshCols": 8,
       "meshRows": 4,
-      "src": "./characters/violet-gothic/parts/eye_L_sclera.png",
       "bounds": {
         "x": 598,
         "y": 247,
         "w": 42,
         "h": 28
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "head",
+      "eye": {
+        "side": "L",
+        "squash": true,
+        "gaze": false,
+        "alpha": "open"
+      }
     },
     {
       "id": "eye_L_iris",
-      "name": "Left Iris",
-      "nameZh": "左虹膜",
-      "group": "face",
       "zIndex": 23,
       "pivot": [
         619,
@@ -551,22 +567,23 @@
       ],
       "meshCols": 6,
       "meshRows": 6,
-      "src": "./characters/violet-gothic/parts/eye_L_iris.png",
       "bounds": {
         "x": 602,
         "y": 243,
         "w": 29,
         "h": 33
       },
-      "visible": true,
-      "opacity": 1,
-      "clipBy": "eye_L_sclera"
+      "clipBy": "eye_L_sclera",
+      "anchor": "head",
+      "eye": {
+        "side": "L",
+        "squash": true,
+        "gaze": true,
+        "alpha": "open"
+      }
     },
     {
       "id": "eye_L_highlight_sub",
-      "name": "Left Sub Highlight",
-      "nameZh": "左副高光",
-      "group": "face",
       "zIndex": 24,
       "pivot": [
         619,
@@ -574,22 +591,23 @@
       ],
       "meshCols": 4,
       "meshRows": 4,
-      "src": "./characters/violet-gothic/parts/eye_L_highlight_sub.png",
       "bounds": {
         "x": 622,
         "y": 263,
         "w": 7,
         "h": 6
       },
-      "visible": true,
-      "opacity": 1,
-      "clipBy": "eye_L_sclera"
+      "clipBy": "eye_L_sclera",
+      "anchor": "head",
+      "eye": {
+        "side": "L",
+        "squash": true,
+        "gaze": true,
+        "alpha": "open"
+      }
     },
     {
       "id": "eye_L_highlight_main",
-      "name": "Left Main Highlight",
-      "nameZh": "左主高光",
-      "group": "face",
       "zIndex": 25,
       "pivot": [
         619,
@@ -597,22 +615,23 @@
       ],
       "meshCols": 4,
       "meshRows": 4,
-      "src": "./characters/violet-gothic/parts/eye_L_highlight_main.png",
       "bounds": {
         "x": 611,
         "y": 250,
         "w": 8,
         "h": 8
       },
-      "visible": true,
-      "opacity": 1,
-      "clipBy": "eye_L_sclera"
+      "clipBy": "eye_L_sclera",
+      "anchor": "head",
+      "eye": {
+        "side": "L",
+        "squash": true,
+        "gaze": true,
+        "alpha": "open"
+      }
     },
     {
       "id": "eye_L_starry",
-      "name": "Left Starry Eye",
-      "nameZh": "左星星眼",
-      "group": "face",
       "zIndex": 26,
       "pivot": [
         619,
@@ -620,22 +639,23 @@
       ],
       "meshCols": 4,
       "meshRows": 4,
-      "src": "./characters/violet-gothic/parts/eye_L_starry.png",
       "bounds": {
         "x": 602,
         "y": 246,
         "w": 26,
         "h": 27
       },
-      "visible": true,
-      "opacity": 1,
-      "clipBy": "eye_L_sclera"
+      "clipBy": "eye_L_sclera",
+      "anchor": "head",
+      "eye": {
+        "side": "L",
+        "squash": true,
+        "gaze": true,
+        "alpha": "starry"
+      }
     },
     {
       "id": "eye_L_lashes_lower",
-      "name": "Left Lower Lashes",
-      "nameZh": "左下睫毛",
-      "group": "face",
       "zIndex": 27,
       "pivot": [
         619,
@@ -643,21 +663,22 @@
       ],
       "meshCols": 6,
       "meshRows": 2,
-      "src": "./characters/violet-gothic/parts/eye_L_lashes_lower.png",
       "bounds": {
         "x": 605,
         "y": 262,
         "w": 32,
         "h": 13
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "head",
+      "eye": {
+        "side": "L",
+        "squash": true,
+        "gaze": false,
+        "alpha": "open"
+      }
     },
     {
       "id": "eye_L_lashes_upper",
-      "name": "Left Upper Lashes",
-      "nameZh": "左上睫毛",
-      "group": "face",
       "zIndex": 28,
       "pivot": [
         619,
@@ -665,21 +686,22 @@
       ],
       "meshCols": 8,
       "meshRows": 4,
-      "src": "./characters/violet-gothic/parts/eye_L_lashes_upper.png",
       "bounds": {
         "x": 596,
         "y": 241,
         "w": 55,
         "h": 31
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "head",
+      "eye": {
+        "side": "L",
+        "squash": true,
+        "gaze": false,
+        "alpha": "open"
+      }
     },
     {
       "id": "eye_L_crease",
-      "name": "Left Crease",
-      "nameZh": "左双眼皮",
-      "group": "face",
       "zIndex": 29,
       "pivot": [
         619,
@@ -687,21 +709,22 @@
       ],
       "meshCols": 6,
       "meshRows": 2,
-      "src": "./characters/violet-gothic/parts/eye_L_crease.png",
       "bounds": {
         "x": 599,
         "y": 239,
         "w": 35,
         "h": 11
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "head",
+      "eye": {
+        "side": "L",
+        "squash": false,
+        "gaze": false,
+        "alpha": "crease"
+      }
     },
     {
       "id": "eye_L_closed",
-      "name": "Left Closed Eye",
-      "nameZh": "左闭眼",
-      "group": "face",
       "zIndex": 30,
       "pivot": [
         619,
@@ -709,21 +732,22 @@
       ],
       "meshCols": 8,
       "meshRows": 4,
-      "src": "./characters/violet-gothic/parts/eye_L_closed.png",
       "bounds": {
         "x": 596,
         "y": 241,
         "w": 55,
         "h": 21
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "head",
+      "eye": {
+        "side": "L",
+        "squash": false,
+        "gaze": false,
+        "alpha": "closed"
+      }
     },
     {
       "id": "mouth_cavity",
-      "name": "Mouth Cavity",
-      "nameZh": "口腔",
-      "group": "face",
       "zIndex": 31,
       "pivot": [
         577.5,
@@ -731,21 +755,17 @@
       ],
       "meshCols": 8,
       "meshRows": 6,
-      "src": "./characters/violet-gothic/parts/mouth_cavity.png",
       "bounds": {
         "x": 559,
         "y": 302,
         "w": 37,
         "h": 23
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "head",
+      "mouth": "open"
     },
     {
       "id": "mouth_tongue",
-      "name": "Tongue",
-      "nameZh": "舌头",
-      "group": "face",
       "zIndex": 32,
       "pivot": [
         577.5,
@@ -753,22 +773,18 @@
       ],
       "meshCols": 6,
       "meshRows": 4,
-      "src": "./characters/violet-gothic/parts/mouth_tongue.png",
       "bounds": {
         "x": 563,
         "y": 309,
         "w": 29,
         "h": 16
       },
-      "visible": true,
-      "opacity": 1,
-      "clipBy": "mouth_cavity"
+      "clipBy": "mouth_cavity",
+      "anchor": "head",
+      "mouth": "open"
     },
     {
       "id": "mouth_teeth",
-      "name": "Teeth",
-      "nameZh": "牙齿",
-      "group": "face",
       "zIndex": 33,
       "pivot": [
         577.5,
@@ -776,22 +792,18 @@
       ],
       "meshCols": 6,
       "meshRows": 2,
-      "src": "./characters/violet-gothic/parts/mouth_teeth.png",
       "bounds": {
         "x": 563,
         "y": 302,
         "w": 29,
         "h": 8
       },
-      "visible": true,
-      "opacity": 1,
-      "clipBy": "mouth_cavity"
+      "clipBy": "mouth_cavity",
+      "anchor": "head",
+      "mouth": "teeth"
     },
     {
       "id": "mouth_lip_open",
-      "name": "Open Lips",
-      "nameZh": "张嘴唇线",
-      "group": "face",
       "zIndex": 34,
       "pivot": [
         577.5,
@@ -799,21 +811,17 @@
       ],
       "meshCols": 8,
       "meshRows": 6,
-      "src": "./characters/violet-gothic/parts/mouth_lip_open.png",
       "bounds": {
         "x": 559,
         "y": 301,
         "w": 37,
         "h": 28
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "head",
+      "mouth": "open"
     },
     {
       "id": "mouth_pout",
-      "name": "Pout",
-      "nameZh": "嘟嘴",
-      "group": "face",
       "zIndex": 35,
       "pivot": [
         577.5,
@@ -821,21 +829,17 @@
       ],
       "meshCols": 6,
       "meshRows": 6,
-      "src": "./characters/violet-gothic/parts/mouth_pout.png",
       "bounds": {
         "x": 569,
         "y": 306,
         "w": 17,
         "h": 14
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "head",
+      "mouth": "pout"
     },
     {
       "id": "mouth_closed",
-      "name": "Closed Mouth",
-      "nameZh": "闭嘴微笑",
-      "group": "face",
       "zIndex": 36,
       "pivot": [
         577.5,
@@ -843,21 +847,17 @@
       ],
       "meshCols": 8,
       "meshRows": 4,
-      "src": "./characters/violet-gothic/parts/mouth_closed.png",
       "bounds": {
         "x": 561,
         "y": 306,
         "w": 33,
         "h": 13
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "head",
+      "mouth": "closed"
     },
     {
       "id": "brow_R",
-      "name": "Right Brow",
-      "nameZh": "右眉",
-      "group": "face",
       "zIndex": 37,
       "pivot": [
         533,
@@ -865,21 +865,17 @@
       ],
       "meshCols": 8,
       "meshRows": 2,
-      "src": "./characters/violet-gothic/parts/brow_R.png",
       "bounds": {
         "x": 505,
         "y": 223,
         "w": 56,
         "h": 14
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "head",
+      "brow": true
     },
     {
       "id": "brow_L",
-      "name": "Left Brow",
-      "nameZh": "左眉",
-      "group": "face",
       "zIndex": 38,
       "pivot": [
         621,
@@ -887,20 +883,17 @@
       ],
       "meshCols": 8,
       "meshRows": 2,
-      "src": "./characters/violet-gothic/parts/brow_L.png",
       "bounds": {
         "x": 593,
         "y": 223,
         "w": 56,
         "h": 14
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "head",
+      "brow": true
     },
     {
       "id": "hair_crown_cap",
-      "name": "Hair Crown Cap",
-      "group": "hair",
       "zIndex": 12,
       "pivot": [
         576,
@@ -908,20 +901,38 @@
       ],
       "meshCols": 12,
       "meshRows": 10,
-      "src": "./assets/parts/hair_crown_cap.png",
       "bounds": {
         "x": 474,
         "y": 104,
         "w": 204,
         "h": 130
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "head",
+      "parallax": {
+        "x": [
+          0.14,
+          0.24
+        ],
+        "y": [
+          0.12,
+          0.2
+        ]
+      },
+      "hair": {
+        "bendSpring": null,
+        "tipSpring": "bangsC",
+        "driveLimit": null,
+        "sideGuard": null,
+        "bendGain": 0,
+        "bendPow": 1,
+        "sweepGain": 0.7,
+        "sweepPow": 1.8,
+        "liftGain": 0,
+        "liftPow": 1
+      }
     },
     {
       "id": "hair_side_outer_R",
-      "name": "Outer Right Side Hair",
-      "group": "hair",
       "zIndex": 39,
       "pivot": [
         536,
@@ -929,20 +940,41 @@
       ],
       "meshCols": 10,
       "meshRows": 16,
-      "src": "./assets/parts/hair_side_outer_R.png",
       "bounds": {
         "x": 430,
         "y": 108,
         "w": 156,
         "h": 252
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "head",
+      "parallax": {
+        "x": [
+          0.2,
+          0.54
+        ],
+        "y": [
+          0.16,
+          0.4
+        ]
+      },
+      "hair": {
+        "bendSpring": "sideOuter",
+        "tipSpring": "sideOuter",
+        "driveLimit": null,
+        "sideGuard": {
+          "side": "R",
+          "kind": "outer"
+        },
+        "bendGain": -0.028,
+        "bendPow": 1.15,
+        "sweepGain": 4.4,
+        "sweepPow": 2.1,
+        "liftGain": 2,
+        "liftPow": 1.55
+      }
     },
     {
       "id": "hair_side_outer_L",
-      "name": "Outer Left Side Hair",
-      "group": "hair",
       "zIndex": 40,
       "pivot": [
         620,
@@ -950,20 +982,41 @@
       ],
       "meshCols": 10,
       "meshRows": 16,
-      "src": "./assets/parts/hair_side_outer_L.png",
       "bounds": {
         "x": 584,
         "y": 108,
         "w": 139,
         "h": 252
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "head",
+      "parallax": {
+        "x": [
+          0.2,
+          0.54
+        ],
+        "y": [
+          0.16,
+          0.4
+        ]
+      },
+      "hair": {
+        "bendSpring": "sideOuter",
+        "tipSpring": "sideOuter",
+        "driveLimit": null,
+        "sideGuard": {
+          "side": "L",
+          "kind": "outer"
+        },
+        "bendGain": -0.028,
+        "bendPow": 1.15,
+        "sweepGain": 4.4,
+        "sweepPow": 2.1,
+        "liftGain": 2,
+        "liftPow": 1.55
+      }
     },
     {
       "id": "hair_side_inner_R",
-      "name": "Inner Right Side Hair",
-      "group": "hair",
       "zIndex": 41,
       "pivot": [
         524,
@@ -971,20 +1024,41 @@
       ],
       "meshCols": 8,
       "meshRows": 14,
-      "src": "./assets/parts/hair_side_inner_R.png",
       "bounds": {
         "x": 472,
         "y": 122,
         "w": 73,
         "h": 228
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "head",
+      "parallax": {
+        "x": [
+          0.2,
+          0.62
+        ],
+        "y": [
+          0.16,
+          0.48
+        ]
+      },
+      "hair": {
+        "bendSpring": "sideInner",
+        "tipSpring": "sideInner",
+        "driveLimit": null,
+        "sideGuard": {
+          "side": "R",
+          "kind": "inner"
+        },
+        "bendGain": -0.026,
+        "bendPow": 1.2,
+        "sweepGain": 3.8,
+        "sweepPow": 2.2,
+        "liftGain": 1.6,
+        "liftPow": 1.5
+      }
     },
     {
       "id": "hair_side_inner_L",
-      "name": "Inner Left Side Hair",
-      "group": "hair",
       "zIndex": 42,
       "pivot": [
         628,
@@ -992,20 +1066,41 @@
       ],
       "meshCols": 8,
       "meshRows": 14,
-      "src": "./assets/parts/hair_side_inner_L.png",
       "bounds": {
         "x": 607,
         "y": 122,
         "w": 75,
         "h": 228
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "head",
+      "parallax": {
+        "x": [
+          0.2,
+          0.62
+        ],
+        "y": [
+          0.16,
+          0.48
+        ]
+      },
+      "hair": {
+        "bendSpring": "sideInner",
+        "tipSpring": "sideInner",
+        "driveLimit": null,
+        "sideGuard": {
+          "side": "L",
+          "kind": "inner"
+        },
+        "bendGain": -0.026,
+        "bendPow": 1.2,
+        "sweepGain": 3.8,
+        "sweepPow": 2.2,
+        "liftGain": 1.6,
+        "liftPow": 1.5
+      }
     },
     {
       "id": "hair_bangs_R",
-      "name": "Right Bangs",
-      "group": "hair",
       "zIndex": 43,
       "pivot": [
         552,
@@ -1013,20 +1108,38 @@
       ],
       "meshCols": 10,
       "meshRows": 14,
-      "src": "./assets/parts/hair_bangs_R.png",
       "bounds": {
         "x": 470,
         "y": 112,
         "w": 99,
         "h": 154
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "head",
+      "parallax": {
+        "x": [
+          0.22,
+          0.76
+        ],
+        "y": [
+          0.18,
+          0.56
+        ]
+      },
+      "hair": {
+        "bendSpring": "bangsSide",
+        "tipSpring": "bangsSide",
+        "driveLimit": 1.1,
+        "sideGuard": null,
+        "bendGain": -0.026,
+        "bendPow": 1.15,
+        "sweepGain": 3.4,
+        "sweepPow": 2.1,
+        "liftGain": 1.3,
+        "liftPow": 1.5
+      }
     },
     {
       "id": "hair_bangs_L",
-      "name": "Left Bangs",
-      "group": "hair",
       "zIndex": 44,
       "pivot": [
         603,
@@ -1034,20 +1147,38 @@
       ],
       "meshCols": 10,
       "meshRows": 14,
-      "src": "./assets/parts/hair_bangs_L.png",
       "bounds": {
         "x": 584,
         "y": 112,
         "w": 101,
         "h": 154
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "head",
+      "parallax": {
+        "x": [
+          0.22,
+          0.76
+        ],
+        "y": [
+          0.18,
+          0.56
+        ]
+      },
+      "hair": {
+        "bendSpring": "bangsSide",
+        "tipSpring": "bangsSide",
+        "driveLimit": 1.1,
+        "sideGuard": null,
+        "bendGain": -0.026,
+        "bendPow": 1.15,
+        "sweepGain": 3.4,
+        "sweepPow": 2.1,
+        "liftGain": 1.3,
+        "liftPow": 1.5
+      }
     },
     {
       "id": "hair_bangs_C",
-      "name": "Center Bangs",
-      "group": "hair",
       "zIndex": 45,
       "pivot": [
         576,
@@ -1055,15 +1186,71 @@
       ],
       "meshCols": 12,
       "meshRows": 12,
-      "src": "./assets/parts/hair_bangs_C.png",
       "bounds": {
         "x": 502,
         "y": 109,
         "w": 148,
         "h": 133
       },
-      "visible": true,
-      "opacity": 1
+      "anchor": "head",
+      "parallax": {
+        "x": [
+          0.22,
+          0.76
+        ],
+        "y": [
+          0.18,
+          0.56
+        ]
+      },
+      "hair": {
+        "bendSpring": "bangsC",
+        "tipSpring": "bangsC",
+        "driveLimit": 1,
+        "sideGuard": null,
+        "bendGain": -0.024,
+        "bendPow": 1.15,
+        "sweepGain": 3,
+        "sweepPow": 2.1,
+        "liftGain": 1.2,
+        "liftPow": 1.5
+      }
+    },
+    {
+      "id": "peek_hand_R",
+      "zIndex": 46,
+      "pivot": [
+        440,
+        331
+      ],
+      "meshCols": 6,
+      "meshRows": 6,
+      "bounds": {
+        "x": 398,
+        "y": 304,
+        "w": 84,
+        "h": 42
+      },
+      "anchor": "peek-hand",
+      "hand": "R"
+    },
+    {
+      "id": "peek_hand_L",
+      "zIndex": 47,
+      "pivot": [
+        712,
+        331
+      ],
+      "meshCols": 6,
+      "meshRows": 6,
+      "bounds": {
+        "x": 670,
+        "y": 304,
+        "w": 84,
+        "h": 42
+      },
+      "anchor": "peek-hand",
+      "hand": "L"
     }
   ]
 }

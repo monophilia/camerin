@@ -1,0 +1,1046 @@
+{
+  "schema": 3,
+  "canvasWidth": 1152,
+  "canvasHeight": 1536,
+  "headPivot": [
+    576,
+    340.6
+  ],
+  "eyeLCenter": [
+    619,
+    261
+  ],
+  "eyeRCenter": [
+    538,
+    260.5
+  ],
+  "mouthCenter": [
+    577.5,
+    312.5
+  ],
+  "parts": [
+    {
+      "id": "back_hair",
+      "zIndex": 0,
+      "pivot": [
+        576,
+        128
+      ],
+      "meshCols": 16,
+      "meshRows": 14,
+      "bounds": {
+        "x": 435,
+        "y": 106,
+        "w": 286,
+        "h": 268
+      },
+      "anchor": "head",
+      "parallax": {
+        "x": [
+          -0.08,
+          -0.52
+        ],
+        "y": [
+          -0.06,
+          -0.34
+        ]
+      },
+      "hair": {
+        "bendSpring": "backMid",
+        "tipSpring": "backTip",
+        "driveLimit": null,
+        "sideGuard": null,
+        "bendGain": 0.032,
+        "bendPow": 1.15,
+        "sweepGain": 8.5,
+        "sweepPow": 2.2,
+        "liftGain": 2.6,
+        "liftPow": 1.7
+      }
+    },
+    {
+      "id": "body_inner",
+      "zIndex": 1,
+      "pivot": [
+        576,
+        620
+      ],
+      "meshCols": 16,
+      "meshRows": 36,
+      "bounds": {
+        "x": 420,
+        "y": 318,
+        "w": 315,
+        "h": 1172
+      },
+      "anchor": "body"
+    },
+    {
+      "id": "neck_shadow",
+      "zIndex": 2,
+      "pivot": [
+        576,
+        366.9
+      ],
+      "meshCols": 6,
+      "meshRows": 4,
+      "bounds": {
+        "x": 536,
+        "y": 326,
+        "w": 82,
+        "h": 38
+      },
+      "clipBy": "body_inner",
+      "anchor": "body"
+    },
+    {
+      "id": "skirt_pleated",
+      "zIndex": 3,
+      "pivot": [
+        576,
+        620
+      ],
+      "meshCols": 16,
+      "meshRows": 14,
+      "bounds": {
+        "x": 351,
+        "y": 612,
+        "w": 453,
+        "h": 321
+      },
+      "anchor": "body",
+      "sway": {
+        "spring": "cloth",
+        "pow": 1.55,
+        "gainX": 8.5,
+        "walkGainX": 4.5,
+        "liftSpring": "ribbon",
+        "liftGain": 1.6,
+        "scale": 1
+      }
+    },
+    {
+      "id": "arm_R",
+      "zIndex": 4,
+      "pivot": [
+        483.3,
+        411
+      ],
+      "meshCols": 10,
+      "meshRows": 14,
+      "bounds": {
+        "x": 264,
+        "y": 377,
+        "w": 247,
+        "h": 482
+      },
+      "anchor": "body",
+      "arm": "R"
+    },
+    {
+      "id": "arm_L",
+      "zIndex": 5,
+      "pivot": [
+        668.7,
+        411
+      ],
+      "meshCols": 10,
+      "meshRows": 14,
+      "bounds": {
+        "x": 645,
+        "y": 377,
+        "w": 246,
+        "h": 482
+      },
+      "anchor": "body",
+      "arm": "L"
+    },
+    {
+      "id": "jacket_torso",
+      "zIndex": 6,
+      "pivot": [
+        576,
+        480
+      ],
+      "meshCols": 14,
+      "meshRows": 12,
+      "bounds": {
+        "x": 473,
+        "y": 369,
+        "w": 209,
+        "h": 297
+      },
+      "anchor": "body",
+      "chestLift": true
+    },
+    {
+      "id": "ribbon_chest",
+      "zIndex": 7,
+      "pivot": [
+        576,
+        387
+      ],
+      "meshCols": 8,
+      "meshRows": 8,
+      "bounds": {
+        "x": 523,
+        "y": 373,
+        "w": 109,
+        "h": 112
+      },
+      "anchor": "body",
+      "chestLift": true,
+      "sway": {
+        "spring": "ribbon",
+        "pow": 1.45,
+        "gainX": 9,
+        "walkGainX": 0,
+        "liftSpring": "ribbon",
+        "liftGain": 1.6,
+        "scale": 0.45
+      }
+    },
+    {
+      "id": "face_base",
+      "zIndex": 11,
+      "pivot": [
+        576,
+        340.6
+      ],
+      "meshCols": 14,
+      "meshRows": 14,
+      "bounds": {
+        "x": 497,
+        "y": 141,
+        "w": 160,
+        "h": 204
+      },
+      "anchor": "head",
+      "parallax": {
+        "x": [
+          0.36,
+          0.36
+        ],
+        "y": [
+          0.28,
+          0.28
+        ]
+      }
+    },
+    {
+      "id": "nose",
+      "zIndex": 12,
+      "pivot": [
+        574,
+        286.5
+      ],
+      "meshCols": 2,
+      "meshRows": 2,
+      "bounds": {
+        "x": 568,
+        "y": 278,
+        "w": 12,
+        "h": 17
+      },
+      "anchor": "head"
+    },
+    {
+      "id": "eye_R_sclera",
+      "zIndex": 13,
+      "pivot": [
+        538,
+        260.5
+      ],
+      "meshCols": 8,
+      "meshRows": 4,
+      "bounds": {
+        "x": 517,
+        "y": 246,
+        "w": 42,
+        "h": 29
+      },
+      "anchor": "head",
+      "eye": {
+        "side": "R",
+        "squash": true,
+        "gaze": false,
+        "alpha": "open"
+      }
+    },
+    {
+      "id": "eye_R_iris",
+      "zIndex": 14,
+      "pivot": [
+        538,
+        260.5
+      ],
+      "meshCols": 6,
+      "meshRows": 6,
+      "bounds": {
+        "x": 526,
+        "y": 243,
+        "w": 30,
+        "h": 33
+      },
+      "clipBy": "eye_R_sclera",
+      "anchor": "head",
+      "eye": {
+        "side": "R",
+        "squash": true,
+        "gaze": true,
+        "alpha": "open"
+      }
+    },
+    {
+      "id": "eye_R_highlight_sub",
+      "zIndex": 15,
+      "pivot": [
+        538,
+        260.5
+      ],
+      "meshCols": 4,
+      "meshRows": 4,
+      "bounds": {
+        "x": 547,
+        "y": 263,
+        "w": 8,
+        "h": 7
+      },
+      "clipBy": "eye_R_sclera",
+      "anchor": "head",
+      "eye": {
+        "side": "R",
+        "squash": true,
+        "gaze": true,
+        "alpha": "open"
+      }
+    },
+    {
+      "id": "eye_R_highlight_main",
+      "zIndex": 16,
+      "pivot": [
+        538,
+        260.5
+      ],
+      "meshCols": 4,
+      "meshRows": 4,
+      "bounds": {
+        "x": 536,
+        "y": 249,
+        "w": 9,
+        "h": 9
+      },
+      "clipBy": "eye_R_sclera",
+      "anchor": "head",
+      "eye": {
+        "side": "R",
+        "squash": true,
+        "gaze": true,
+        "alpha": "open"
+      }
+    },
+    {
+      "id": "eye_R_lashes_upper",
+      "zIndex": 19,
+      "pivot": [
+        538,
+        260.5
+      ],
+      "meshCols": 8,
+      "meshRows": 4,
+      "bounds": {
+        "x": 505,
+        "y": 241,
+        "w": 56,
+        "h": 31
+      },
+      "anchor": "head",
+      "eye": {
+        "side": "R",
+        "squash": true,
+        "gaze": false,
+        "alpha": "open"
+      }
+    },
+    {
+      "id": "eye_R_closed",
+      "zIndex": 21,
+      "pivot": [
+        538,
+        260.5
+      ],
+      "meshCols": 8,
+      "meshRows": 4,
+      "bounds": {
+        "x": 506,
+        "y": 241,
+        "w": 55,
+        "h": 21
+      },
+      "anchor": "head",
+      "eye": {
+        "side": "R",
+        "squash": false,
+        "gaze": false,
+        "alpha": "closed"
+      }
+    },
+    {
+      "id": "eye_L_sclera",
+      "zIndex": 22,
+      "pivot": [
+        619,
+        261
+      ],
+      "meshCols": 8,
+      "meshRows": 4,
+      "bounds": {
+        "x": 598,
+        "y": 247,
+        "w": 42,
+        "h": 28
+      },
+      "anchor": "head",
+      "eye": {
+        "side": "L",
+        "squash": true,
+        "gaze": false,
+        "alpha": "open"
+      }
+    },
+    {
+      "id": "eye_L_iris",
+      "zIndex": 23,
+      "pivot": [
+        619,
+        261
+      ],
+      "meshCols": 6,
+      "meshRows": 6,
+      "bounds": {
+        "x": 602,
+        "y": 243,
+        "w": 29,
+        "h": 33
+      },
+      "clipBy": "eye_L_sclera",
+      "anchor": "head",
+      "eye": {
+        "side": "L",
+        "squash": true,
+        "gaze": true,
+        "alpha": "open"
+      }
+    },
+    {
+      "id": "eye_L_highlight_sub",
+      "zIndex": 24,
+      "pivot": [
+        619,
+        261
+      ],
+      "meshCols": 4,
+      "meshRows": 4,
+      "bounds": {
+        "x": 622,
+        "y": 263,
+        "w": 7,
+        "h": 6
+      },
+      "clipBy": "eye_L_sclera",
+      "anchor": "head",
+      "eye": {
+        "side": "L",
+        "squash": true,
+        "gaze": true,
+        "alpha": "open"
+      }
+    },
+    {
+      "id": "eye_L_highlight_main",
+      "zIndex": 25,
+      "pivot": [
+        619,
+        261
+      ],
+      "meshCols": 4,
+      "meshRows": 4,
+      "bounds": {
+        "x": 611,
+        "y": 250,
+        "w": 8,
+        "h": 8
+      },
+      "clipBy": "eye_L_sclera",
+      "anchor": "head",
+      "eye": {
+        "side": "L",
+        "squash": true,
+        "gaze": true,
+        "alpha": "open"
+      }
+    },
+    {
+      "id": "eye_L_lashes_upper",
+      "zIndex": 28,
+      "pivot": [
+        619,
+        261
+      ],
+      "meshCols": 8,
+      "meshRows": 4,
+      "bounds": {
+        "x": 596,
+        "y": 241,
+        "w": 55,
+        "h": 31
+      },
+      "anchor": "head",
+      "eye": {
+        "side": "L",
+        "squash": true,
+        "gaze": false,
+        "alpha": "open"
+      }
+    },
+    {
+      "id": "eye_L_closed",
+      "zIndex": 30,
+      "pivot": [
+        619,
+        261
+      ],
+      "meshCols": 8,
+      "meshRows": 4,
+      "bounds": {
+        "x": 596,
+        "y": 241,
+        "w": 55,
+        "h": 21
+      },
+      "anchor": "head",
+      "eye": {
+        "side": "L",
+        "squash": false,
+        "gaze": false,
+        "alpha": "closed"
+      }
+    },
+    {
+      "id": "mouth_cavity",
+      "zIndex": 31,
+      "pivot": [
+        577.5,
+        312.5
+      ],
+      "meshCols": 8,
+      "meshRows": 6,
+      "bounds": {
+        "x": 559,
+        "y": 302,
+        "w": 37,
+        "h": 23
+      },
+      "anchor": "head",
+      "mouth": "open"
+    },
+    {
+      "id": "mouth_tongue",
+      "zIndex": 32,
+      "pivot": [
+        577.5,
+        312.5
+      ],
+      "meshCols": 6,
+      "meshRows": 4,
+      "bounds": {
+        "x": 563,
+        "y": 309,
+        "w": 29,
+        "h": 16
+      },
+      "clipBy": "mouth_cavity",
+      "anchor": "head",
+      "mouth": "open"
+    },
+    {
+      "id": "mouth_teeth",
+      "zIndex": 33,
+      "pivot": [
+        577.5,
+        312.5
+      ],
+      "meshCols": 6,
+      "meshRows": 2,
+      "bounds": {
+        "x": 563,
+        "y": 302,
+        "w": 29,
+        "h": 8
+      },
+      "clipBy": "mouth_cavity",
+      "anchor": "head",
+      "mouth": "teeth"
+    },
+    {
+      "id": "mouth_lip_open",
+      "zIndex": 34,
+      "pivot": [
+        577.5,
+        312.5
+      ],
+      "meshCols": 8,
+      "meshRows": 6,
+      "bounds": {
+        "x": 559,
+        "y": 301,
+        "w": 37,
+        "h": 28
+      },
+      "anchor": "head",
+      "mouth": "open"
+    },
+    {
+      "id": "mouth_pout",
+      "zIndex": 35,
+      "pivot": [
+        577.5,
+        312.5
+      ],
+      "meshCols": 6,
+      "meshRows": 6,
+      "bounds": {
+        "x": 569,
+        "y": 306,
+        "w": 17,
+        "h": 14
+      },
+      "anchor": "head",
+      "mouth": "pout"
+    },
+    {
+      "id": "mouth_closed",
+      "zIndex": 36,
+      "pivot": [
+        577.5,
+        312.5
+      ],
+      "meshCols": 8,
+      "meshRows": 4,
+      "bounds": {
+        "x": 561,
+        "y": 306,
+        "w": 33,
+        "h": 13
+      },
+      "anchor": "head",
+      "mouth": "closed"
+    },
+    {
+      "id": "brow_R",
+      "zIndex": 37,
+      "pivot": [
+        533,
+        230
+      ],
+      "meshCols": 8,
+      "meshRows": 2,
+      "bounds": {
+        "x": 505,
+        "y": 223,
+        "w": 56,
+        "h": 14
+      },
+      "anchor": "head",
+      "brow": true
+    },
+    {
+      "id": "brow_L",
+      "zIndex": 38,
+      "pivot": [
+        621,
+        230
+      ],
+      "meshCols": 8,
+      "meshRows": 2,
+      "bounds": {
+        "x": 593,
+        "y": 223,
+        "w": 56,
+        "h": 14
+      },
+      "anchor": "head",
+      "brow": true
+    },
+    {
+      "id": "hair_crown_cap",
+      "zIndex": 12,
+      "pivot": [
+        576,
+        118
+      ],
+      "meshCols": 12,
+      "meshRows": 10,
+      "bounds": {
+        "x": 474,
+        "y": 104,
+        "w": 204,
+        "h": 130
+      },
+      "anchor": "head",
+      "parallax": {
+        "x": [
+          0.14,
+          0.24
+        ],
+        "y": [
+          0.12,
+          0.2
+        ]
+      },
+      "hair": {
+        "bendSpring": null,
+        "tipSpring": "bangsC",
+        "driveLimit": null,
+        "sideGuard": null,
+        "bendGain": 0,
+        "bendPow": 1,
+        "sweepGain": 0.7,
+        "sweepPow": 1.8,
+        "liftGain": 0,
+        "liftPow": 1
+      }
+    },
+    {
+      "id": "hair_side_outer_R",
+      "zIndex": 39,
+      "pivot": [
+        536,
+        122
+      ],
+      "meshCols": 10,
+      "meshRows": 16,
+      "bounds": {
+        "x": 430,
+        "y": 108,
+        "w": 156,
+        "h": 252
+      },
+      "anchor": "head",
+      "parallax": {
+        "x": [
+          0.2,
+          0.54
+        ],
+        "y": [
+          0.16,
+          0.4
+        ]
+      },
+      "hair": {
+        "bendSpring": "sideOuter",
+        "tipSpring": "sideOuter",
+        "driveLimit": null,
+        "sideGuard": {
+          "side": "R",
+          "kind": "outer"
+        },
+        "bendGain": -0.028,
+        "bendPow": 1.15,
+        "sweepGain": 4.4,
+        "sweepPow": 2.1,
+        "liftGain": 2,
+        "liftPow": 1.55
+      }
+    },
+    {
+      "id": "hair_side_outer_L",
+      "zIndex": 40,
+      "pivot": [
+        620,
+        122
+      ],
+      "meshCols": 10,
+      "meshRows": 16,
+      "bounds": {
+        "x": 584,
+        "y": 108,
+        "w": 139,
+        "h": 252
+      },
+      "anchor": "head",
+      "parallax": {
+        "x": [
+          0.2,
+          0.54
+        ],
+        "y": [
+          0.16,
+          0.4
+        ]
+      },
+      "hair": {
+        "bendSpring": "sideOuter",
+        "tipSpring": "sideOuter",
+        "driveLimit": null,
+        "sideGuard": {
+          "side": "L",
+          "kind": "outer"
+        },
+        "bendGain": -0.028,
+        "bendPow": 1.15,
+        "sweepGain": 4.4,
+        "sweepPow": 2.1,
+        "liftGain": 2,
+        "liftPow": 1.55
+      }
+    },
+    {
+      "id": "hair_side_inner_R",
+      "zIndex": 41,
+      "pivot": [
+        524,
+        130
+      ],
+      "meshCols": 8,
+      "meshRows": 14,
+      "bounds": {
+        "x": 472,
+        "y": 122,
+        "w": 73,
+        "h": 228
+      },
+      "anchor": "head",
+      "parallax": {
+        "x": [
+          0.2,
+          0.62
+        ],
+        "y": [
+          0.16,
+          0.48
+        ]
+      },
+      "hair": {
+        "bendSpring": "sideInner",
+        "tipSpring": "sideInner",
+        "driveLimit": null,
+        "sideGuard": {
+          "side": "R",
+          "kind": "inner"
+        },
+        "bendGain": -0.026,
+        "bendPow": 1.2,
+        "sweepGain": 3.8,
+        "sweepPow": 2.2,
+        "liftGain": 1.6,
+        "liftPow": 1.5
+      }
+    },
+    {
+      "id": "hair_side_inner_L",
+      "zIndex": 42,
+      "pivot": [
+        628,
+        130
+      ],
+      "meshCols": 8,
+      "meshRows": 14,
+      "bounds": {
+        "x": 607,
+        "y": 122,
+        "w": 75,
+        "h": 228
+      },
+      "anchor": "head",
+      "parallax": {
+        "x": [
+          0.2,
+          0.62
+        ],
+        "y": [
+          0.16,
+          0.48
+        ]
+      },
+      "hair": {
+        "bendSpring": "sideInner",
+        "tipSpring": "sideInner",
+        "driveLimit": null,
+        "sideGuard": {
+          "side": "L",
+          "kind": "inner"
+        },
+        "bendGain": -0.026,
+        "bendPow": 1.2,
+        "sweepGain": 3.8,
+        "sweepPow": 2.2,
+        "liftGain": 1.6,
+        "liftPow": 1.5
+      }
+    },
+    {
+      "id": "hair_bangs_R",
+      "zIndex": 43,
+      "pivot": [
+        552,
+        120
+      ],
+      "meshCols": 10,
+      "meshRows": 14,
+      "bounds": {
+        "x": 470,
+        "y": 112,
+        "w": 99,
+        "h": 154
+      },
+      "anchor": "head",
+      "parallax": {
+        "x": [
+          0.22,
+          0.76
+        ],
+        "y": [
+          0.18,
+          0.56
+        ]
+      },
+      "hair": {
+        "bendSpring": "bangsSide",
+        "tipSpring": "bangsSide",
+        "driveLimit": 1.1,
+        "sideGuard": null,
+        "bendGain": -0.026,
+        "bendPow": 1.15,
+        "sweepGain": 3.4,
+        "sweepPow": 2.1,
+        "liftGain": 1.3,
+        "liftPow": 1.5
+      }
+    },
+    {
+      "id": "hair_bangs_L",
+      "zIndex": 44,
+      "pivot": [
+        603,
+        120
+      ],
+      "meshCols": 10,
+      "meshRows": 14,
+      "bounds": {
+        "x": 584,
+        "y": 112,
+        "w": 101,
+        "h": 154
+      },
+      "anchor": "head",
+      "parallax": {
+        "x": [
+          0.22,
+          0.76
+        ],
+        "y": [
+          0.18,
+          0.56
+        ]
+      },
+      "hair": {
+        "bendSpring": "bangsSide",
+        "tipSpring": "bangsSide",
+        "driveLimit": 1.1,
+        "sideGuard": null,
+        "bendGain": -0.026,
+        "bendPow": 1.15,
+        "sweepGain": 3.4,
+        "sweepPow": 2.1,
+        "liftGain": 1.3,
+        "liftPow": 1.5
+      }
+    },
+    {
+      "id": "hair_bangs_C",
+      "zIndex": 45,
+      "pivot": [
+        576,
+        118
+      ],
+      "meshCols": 12,
+      "meshRows": 12,
+      "bounds": {
+        "x": 502,
+        "y": 109,
+        "w": 148,
+        "h": 133
+      },
+      "anchor": "head",
+      "parallax": {
+        "x": [
+          0.22,
+          0.76
+        ],
+        "y": [
+          0.18,
+          0.56
+        ]
+      },
+      "hair": {
+        "bendSpring": "bangsC",
+        "tipSpring": "bangsC",
+        "driveLimit": 1,
+        "sideGuard": null,
+        "bendGain": -0.024,
+        "bendPow": 1.15,
+        "sweepGain": 3,
+        "sweepPow": 2.1,
+        "liftGain": 1.2,
+        "liftPow": 1.5
+      }
+    },
+    {
+      "id": "peek_hand_R",
+      "zIndex": 46,
+      "pivot": [
+        440,
+        331
+      ],
+      "meshCols": 6,
+      "meshRows": 6,
+      "bounds": {
+        "x": 398,
+        "y": 304,
+        "w": 84,
+        "h": 42
+      },
+      "anchor": "peek-hand",
+      "hand": "R"
+    },
+    {
+      "id": "charm",
+      "image": "ribbon_chest.png",
+      "anchor": "body",
+      "zIndex": 8,
+      "pivot": [
+        600,
+        651
+      ],
+      "meshCols": 6,
+      "meshRows": 6,
+      "bounds": {
+        "x": 560,
+        "y": 640,
+        "w": 80,
+        "h": 82
+      },
+      "opacity": 0.9,
+      "sway": {
+        "spring": "ribbon",
+        "pow": 1.45,
+        "gainX": 9,
+        "walkGainX": 2,
+        "liftSpring": "ribbon",
+        "liftGain": 1.6,
+        "scale": 0.6
+      }
+    }
+  ]
+}

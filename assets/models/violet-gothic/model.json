@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "displayName": "Violet Gothic",
+  "layout": {
+    "front": {
+      "waist": {
+        "bottomY": 755,
+        "refWidth": 580,
+        "refHeight": 655
+      },
+      "chest": {
+        "bottomY": 568,
+        "refWidth": 300,
+        "refHeight": 465
+      }
+    },
+    "side": {
+      "heightRatio": {
+        "waist": 0.66,
+        "chest": 0.54
+      }
+    },
+    "peek": {
+      "clipY": 331,
+      "headRefSpan": 290
+    },
+    "hit": {
+      "front": {
+        "minX": 390,
+        "maxX": 762,
+        "minY": 106,
+        "maxY": {
+          "waist": 755,
+          "chest": 565
+        }
+      },
+      "peek": {
+        "minX": 400,
+        "maxX": 752,
+        "minY": 106,
+        "maxY": 350
+      },
+      "sideHalfWidthRatio": 0.32
+    }
+  }
+}
