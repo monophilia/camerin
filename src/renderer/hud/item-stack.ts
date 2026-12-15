@@ -6,6 +6,7 @@ type Child = Node | string;
 type Actions = {
   answer(questionId: string, selected: readonly number[], freeText: string | null): void;
   openOrca(): void;
+  onHeight?: (px: number) => void;
 };
 type OpenStatus = (typeof OPEN_ITEM_STATUSES)[number];
 type Header = { readonly signature: string; readonly element: HTMLElement };
@@ -116,6 +117,17 @@ export const createItemStack = (root: HTMLElement, actions: Actions): { render(o
   const stack = make("section", { [UI_ATTRIBUTE]: ITEM_STACK, "aria-label": LABELS.stack });
   const cards = new Map<string, Card>();
   const blocks = new Map<string, HTMLElement>();
+  const reported = { current: 0 };
+
+  const notifyHeight = (): void => {
+    if (actions.onHeight === undefined) return;
+    const height = stack.isConnected ? stack.getBoundingClientRect().height : 0;
+    if (height === reported.current) return;
+    reported.current = height;
+    actions.onHeight(height);
+  };
+  const observer = actions.onHeight === undefined || typeof ResizeObserver === "undefined" ? null : new ResizeObserver(notifyHeight);
+  observer?.observe(stack);
 
   const blockFor = (question: OrcaQuestion, used: Set<string>): HTMLElement => {
     const key = JSON.stringify([question.id, question.askedAt, question.answered]);
@@ -193,10 +205,12 @@ export const createItemStack = (root: HTMLElement, actions: Actions): { render(o
         blocks.clear();
         stack.replaceChildren();
         stack.remove();
+        notifyHeight();
         return;
       }
       if (stack.parentElement === null) root.append(stack);
       reconcile(orca);
+      notifyHeight();
     },
   };
 };

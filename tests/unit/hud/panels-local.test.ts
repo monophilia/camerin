@@ -4,7 +4,10 @@ import {
   EMPTY_STORE,
   FIELD_CHAR_LIMITS,
   NEWS_FEED,
+  PANEL_IDS,
   STORE_LIMITS,
+  UI_ATTRIBUTE,
+  UI_MARKS,
   UI_MESSAGES,
 } from "../../../src/contract/types";
 import type {
@@ -16,7 +19,6 @@ import type {
   SpeechTrigger,
   StoreData,
   StoreMutation,
-  WeatherView,
 } from "../../../src/contract/types";
 import { renderLocalPanel } from "../../../src/renderer/hud/panels-local";
 import type { LocalPanelActions, LocalPanelView } from "../../../src/renderer/hud/panels-local";
@@ -141,22 +143,11 @@ const newsItem = (id: string, title: string): NewsItem => ({
 
 const storeWith = (patch: Partial<StoreData>): StoreData => ({ ...EMPTY_STORE, ...patch });
 
-const WEATHER: WeatherView = {
-  city: "東京",
-  condition: "晴れ",
-  tempC: 12,
-  humidityPct: 40,
-  hourly: [
-    { hour: 9, condition: "晴れ", tempC: 10, precipPct: 0 },
-    { hour: 12, condition: "くもり", tempC: 13, precipPct: 30 },
-  ],
-  fetchedAt: "2026-12-15T00:00:00.000Z",
-};
-
 const mount = (panel: PanelId, patch: Partial<LocalPanelView> = {}, override: Partial<LocalPanelActions> = {}) => {
   const mutations: StoreMutation[] = [];
   const speeches: SpeechTrigger[] = [];
   const copied: string[] = [];
+  const hideWindow = vi.fn();
   const actions: LocalPanelActions = {
     mutate: (mutation) => {
       mutations.push(mutation);
@@ -168,13 +159,14 @@ const mount = (panel: PanelId, patch: Partial<LocalPanelView> = {}, override: Pa
     copyText: (text) => {
       copied.push(text);
     },
+    hideWindow,
     ...override,
   };
-  const view: LocalPanelView = { store: EMPTY_STORE, now: NOW, weather: null, mcp: MCP_INFO, ...patch };
+  const view: LocalPanelView = { store: EMPTY_STORE, now: NOW, mcp: MCP_INFO, ...patch };
   const host = document.createElement("div");
   host.append(...renderLocalPanel(panel, view, actions));
   document.body.replaceChildren(host);
-  return { host, mutations, speeches, copied };
+  return { host, mutations, speeches, copied, hideWindow };
 };
 
 const control = (host: ParentNode, name: string): HTMLInputElement | null => host.querySelector<HTMLInputElement>(`[name="${name}"]`);
@@ -182,7 +174,7 @@ const control = (host: ParentNode, name: string): HTMLInputElement | null => hos
 const controls = (host: ParentNode, name: string): readonly HTMLInputElement[] =>
   Array.from(host.querySelectorAll<HTMLInputElement>(`[name="${name}"]`));
 
-const fill = (element: HTMLInputElement | null, value: string): void => {
+const fill = (element: HTMLInputElement | HTMLSelectElement | null, value: string): void => {
   if (element === null) return;
   element.value = value;
   element.dispatchEvent(new Event("input", { bubbles: true }));
@@ -245,47 +237,47 @@ describe("ニュースのパネル", () => {
   });
 });
 
-describe("天気のパネル", () => {
-  it("天気が取れない時は、取得できない旨の文言を出す", () => {
-    const { host } = mount("weather", { weather: null });
-    const panelText = host.textContent ?? "";
-    expect(panelText).toContain(UI_MESSAGES.weatherFailed);
-  });
-
-  it("天気が取れた時は、現在の天気と時間ごとの天気を出す", () => {
-    const { host } = mount("weather", { weather: WEATHER });
-    const text = host.textContent ?? "";
-    expect([text.includes(UI_MESSAGES.weatherFailed), text.includes("東京"), text.includes("晴れ")]).toEqual([false, true, true]);
-    expect(host.querySelectorAll("[data-hour]").length).toBe(WEATHER.hourly.length);
-  });
-});
-
-describe("ログインのパネル", () => {
-  it("今日受け取り済みならボタンは無効で、スタンプは連続日数ぶん押されている", () => {
-    const { host } = mount("login", { store: storeWith({ login: { streakDays: 3, lastClaimDate: TODAY } }) });
-    const button = control(host, "claim");
-    const stamped = host.querySelectorAll('[data-stamped="true"]').length;
-    expect([button?.disabled, stamped]).toEqual([true, 3]);
-    expect(host.querySelectorAll("[data-stamped]").length).toBe(STORE_LIMITS.loginStampCells);
-  });
-
-  it("最後の受け取りが昨日なら連続日数ぶん、それより前なら連続が途切れているので 0 個のスタンプが押されている", () => {
-    const stampedWhen = (lastClaimDate: string): number => {
-      const { host } = mount("login", { store: storeWith({ login: { streakDays: 5, lastClaimDate } }) });
-      return host.querySelectorAll('[data-stamped="true"]').length;
-    };
-    expect([stampedWhen("2026-12-14"), stampedWhen("2026-12-13")]).toEqual([5, 0]);
-  });
-
-  it("今日まだ受け取っていなければ、受け取りで login.claim とセリフの要求が渡る", () => {
-    const { host, mutations, speeches } = mount("login", { store: storeWith({ login: { streakDays: 2, lastClaimDate: "2026-12-14" } }) });
-    const button = control(host, "claim");
-    button?.click();
-    expect([button?.disabled, mutations, speeches]).toEqual([false, [{ op: "login.claim" }], [{ kind: "login-claimed" }]]);
+describe("ローカルのパネルの構成", () => {
+  it("ローカルのパネルは 予定・ニュース・設定 の 3 つで、設定に天気の地点の入力が在る", () => {
+    const ids = PANEL_IDS.filter((panel) => mount(panel).host.childElementCount > 0);
+    const { host } = mount("settings");
+    const weatherFields = Array.from(host.querySelectorAll('[name^="weather-"]'), (field) => field.getAttribute("name"));
+    expect({ ids, weatherFields }).toEqual({
+      ids: ["schedule", "news", "settings"],
+      weatherFields: ["weather-city", "weather-latitude", "weather-longitude"],
+    });
   });
 });
 
 describe("設定のパネル", () => {
+  it("設定パネルで画角を胸上にして保存すると、display.framing が chest の設定を送る", () => {
+    const { host, mutations } = mount("settings", { store: storeWith({ settings: DEFAULT_SETTINGS }) });
+    const framing = host.querySelector<HTMLSelectElement>('select[name="framing"]');
+    const before = framing?.value;
+    fill(framing, "chest");
+    control(host, "save")?.click();
+    const sent = settingsUpdates(mutations)[0];
+    expect(sent?.display).toEqual({ framing: "chest" });
+    expect(before).toBe(DEFAULT_SETTINGS.display.framing);
+    expect(Array.from(framing?.options ?? [], (option) => [option.value, option.textContent])).toEqual([
+      ["auto", "自動"],
+      ["waist", "腰上"],
+      ["chest", "胸上"],
+    ]);
+  });
+
+  it("お部屋を閉じるのボタンは設定パネルの末尾に在り、押すとウィンドウを隠す要求だけが渡る", () => {
+    const { host, mutations, hideWindow } = mount("settings");
+    const hide = host.querySelector<HTMLElement>(`[${UI_ATTRIBUTE}="${UI_MARKS.windowHide}"]`);
+    hide?.click();
+    expect([hide?.textContent, host.lastElementChild === hide, hideWindow.mock.calls.length, mutations]).toEqual([
+      UI_MESSAGES.windowHide,
+      true,
+      1,
+      [],
+    ]);
+  });
+
   it("表示の操作をするまでトークンを画面に出さない", () => {
     const { host } = mount("settings");
     const textBefore = host.textContent ?? "";
