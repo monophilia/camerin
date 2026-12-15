@@ -37,6 +37,9 @@ type Step<T> = (store: StoreData) => Result<{ readonly store: StoreData; readonl
 
 const settled = (): void => undefined;
 
+const outboxChanged = (before: StoreData, after: StoreData): boolean =>
+  after.orca.outbox.some((entry, index) => entry.state !== before.orca.outbox[index]?.state);
+
 export const createStoreService = (ports: StorePorts): StoreService => {
   const storeRef: { current: StoreData } = { current: EMPTY_STORE };
   const tailRef: { current: Promise<void> } = { current: Promise.resolve() };
@@ -74,6 +77,7 @@ export const createStoreService = (ports: StorePorts): StoreService => {
       const stepped = step(storeRef.current);
       if (!stepped.ok) return stepped;
       const { store, value } = stepped.value;
+      if (store === storeRef.current) return { ok: true, value };
       if (!ports.validate(store)) return { ok: false, code: "store-invalid-input" };
       const written = await ports.write(store);
       if (!written.ok) return { ok: false, code: "store-io" };
@@ -104,12 +108,12 @@ export const createStoreService = (ports: StorePorts): StoreService => {
     pull: (limit) =>
       transact((store) => {
         const pulled = pullOutbox(store, limit);
-        return { ok: true, value: { store: pulled.store, value: pulled.entries } };
+        return { ok: true, value: { store: outboxChanged(store, pulled.store) ? pulled.store : store, value: pulled.entries } };
       }),
     ack: (ids) =>
       transact((store) => {
         const acked = ackOutbox(store, ids);
-        return { ok: true, value: { store: acked.store, value: acked.acked } };
+        return { ok: true, value: { store: acked.acked === 0 ? store : acked.store, value: acked.acked } };
       }),
     onChange: (listener) => {
       listenersRef.current = [...listenersRef.current, listener];

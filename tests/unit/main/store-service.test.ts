@@ -239,4 +239,55 @@ describe("store-service", () => {
     expect(writes.at(-1)?.orca.outbox.map((entry) => entry.state)).toEqual(["acked"]);
     expect(service.snapshot()).toEqual(writes.at(-1));
   });
+
+  it("取り出す対象が無い pull は、成功の結果（0 件）を返し、保存も聞き手への通知もしない", async () => {
+    const { service, attempts, received } = await started();
+
+    const result = await service.pull(10);
+
+    expect(result).toEqual({ ok: true, value: [] });
+    expect([attempts.current, received]).toEqual([0, []]);
+  });
+
+  it("取り出し済みの項目だけが残る pull は、同じ項目を返し、保存も聞き手への通知もしない", async () => {
+    const { service, attempts, received } = await started();
+    unwrap(await service.mutate(createRequest));
+    const first = unwrap(await service.pull(10));
+    const writtenBefore = attempts.current;
+    const notifiedBefore = received.length;
+
+    const again = unwrap(await service.pull(10));
+
+    expect(again).toEqual(first);
+    expect([attempts.current, received.length]).toEqual([writtenBefore, notifiedBefore]);
+  });
+
+  it.each([
+    { name: "outbox に無い id", ids: ["no-such-id"] },
+    { name: "空の id の並び", ids: [] },
+  ])("受領が 0 件になる ack（$name）は、成功の結果（0）を返し、保存も聞き手への通知もしない", async ({ ids }) => {
+    const { service, attempts, received } = await started();
+    unwrap(await service.mutate(createRequest));
+    const writtenBefore = attempts.current;
+    const notifiedBefore = received.length;
+
+    const result = await service.ack(ids);
+
+    expect(result).toEqual({ ok: true, value: 0 });
+    expect([attempts.current, received.length]).toEqual([writtenBefore, notifiedBefore]);
+  });
+
+  it("受領済みの項目への ack は、成功の結果（0）を返し、保存も聞き手への通知もしない", async () => {
+    const { service, attempts, received } = await started();
+    unwrap(await service.mutate(createRequest));
+    const pulled = unwrap(await service.pull(10));
+    unwrap(await service.ack(pulled.map((entry) => entry.id)));
+    const writtenBefore = attempts.current;
+    const notifiedBefore = received.length;
+
+    const result = await service.ack(pulled.map((entry) => entry.id));
+
+    expect(result).toEqual({ ok: true, value: 0 });
+    expect([attempts.current, received.length]).toEqual([writtenBefore, notifiedBefore]);
+  });
 });
