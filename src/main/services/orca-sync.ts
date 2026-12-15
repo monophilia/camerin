@@ -1,4 +1,4 @@
-import { ITEM_STATUSES, LIST_OVERFLOW, QUESTION_STATES, QUESTION_TRANSITIONS, STORE_LIMITS } from "../../contract/types";
+import { ITEM_STATUSES, LIST_OVERFLOW, STORE_LIMITS } from "../../contract/types";
 import type {
   ChatMessage,
   McpToolInputs,
@@ -16,9 +16,8 @@ import type {
   StoreData,
   StoreFailure,
 } from "../../contract/types";
-import { oneOf } from "../../shared/guards/primitives";
 import { isStoreData } from "../../shared/guards/store";
-import { questionStateOf, stepQuestions, stepRequests } from "./lifecycle";
+import { questionTransition, stepQuestions, stepRequests } from "./lifecycle";
 import { type Bound, NEWS_BOUND, SCHEDULE_BOUND, appendBounded, exceedsRejectBound, messageBound, withOrca } from "./store-lists";
 
 type Applied = Result<{ readonly store: StoreData; readonly output: OrcaCommandOutput }, StoreFailure>;
@@ -30,8 +29,6 @@ const CHAT_BOUND: Bound<OrcaChat> = { limit: STORE_LIMITS.chats, policy: LIST_OV
 const NOTICE_BOUND: Bound<OrcaNotice> = { limit: STORE_LIMITS.notices, policy: LIST_OVERFLOW.notices };
 const QUESTION_BOUND: Bound<OrcaQuestion> = { limit: STORE_LIMITS.questions, policy: LIST_OVERFLOW.questions };
 const REPLY_BOUND: Bound<RequestReply> = { limit: STORE_LIMITS.repliesPerRequest, policy: LIST_OVERFLOW.repliesPerRequest };
-
-const isQuestionState = oneOf(QUESTION_STATES);
 
 const done = (store: StoreData, output: OrcaCommandOutput): Applied => ({ ok: true, value: { store, output } });
 const fail = (code: StoreFailure): Applied => ({ ok: false, code });
@@ -99,8 +96,8 @@ const notify = (store: StoreData, input: Input<"notify">, now: Date, newId: () =
 
 const askQuestion = (store: StoreData, input: Input<"ask_question">, now: Date): Applied => {
   if (violatesAskRule(input)) return fail("store-invalid-input");
-  const next = QUESTION_TRANSITIONS[questionStateOf(store.orca.questions.find((entry) => entry.id === input.id))].ask;
-  if (!isQuestionState(next)) return fail(next);
+  const next = questionTransition(store.orca.questions.find((entry) => entry.id === input.id), "ask");
+  if (!next.ok) return next;
   const asked: OrcaQuestion = {
     id: input.id,
     itemNumber: input.itemNumber,
@@ -110,7 +107,7 @@ const askQuestion = (store: StoreData, input: Input<"ask_question">, now: Date):
     multi: input.multi,
     allowFreeText: input.allowFreeText,
     askedAt: now.toISOString(),
-    answered: next === "answered",
+    answered: next.value === "answered",
   };
   const questions = upsertBounded(store.orca.questions, asked, (entry) => entry.id === input.id, QUESTION_BOUND);
   return questions.ok ? done(withOrca(store, { questions: questions.value }), { id: input.id }) : questions;

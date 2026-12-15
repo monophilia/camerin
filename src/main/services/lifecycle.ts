@@ -15,8 +15,16 @@ type Stepped<T> = Result<readonly T[], StoreFailure>;
 const isQuestionState = oneOf(QUESTION_STATES);
 const isRequestState = oneOf(REQUEST_STATES);
 
-export const questionStateOf = (question: OrcaQuestion | undefined): QuestionState =>
+const questionStateOf = (question: OrcaQuestion | undefined): QuestionState =>
   question === undefined ? "absent" : question.answered ? "answered" : "unanswered";
+
+export const questionTransition = (
+  question: OrcaQuestion | undefined,
+  event: QuestionEvent,
+): Result<QuestionState, StoreFailure> => {
+  const next = QUESTION_TRANSITIONS[questionStateOf(question)][event];
+  return isQuestionState(next) ? { ok: true, value: next } : { ok: false, code: next };
+};
 
 const gather = <T>(items: readonly T[], visit: (item: T) => Stepped<T>): Stepped<T> =>
   items.reduce<Stepped<T>>(
@@ -33,13 +41,13 @@ export const stepQuestions = (
   matches: (question: OrcaQuestion) => boolean,
   event: QuestionEvent,
 ): Stepped<OrcaQuestion> => {
-  const whenAbsent = QUESTION_TRANSITIONS.absent[event];
-  if (!isQuestionState(whenAbsent) && !questions.some(matches)) return { ok: false, code: whenAbsent };
+  const whenAbsent = questionTransition(undefined, event);
+  if (!whenAbsent.ok && !questions.some(matches)) return whenAbsent;
   return gather(questions, (question) => {
     if (!matches(question)) return { ok: true, value: [question] };
-    const next = QUESTION_TRANSITIONS[questionStateOf(question)][event];
-    if (!isQuestionState(next)) return { ok: false, code: next };
-    return { ok: true, value: next === "absent" ? [] : [{ ...question, answered: next === "answered" }] };
+    const next = questionTransition(question, event);
+    if (!next.ok) return next;
+    return { ok: true, value: next.value === "absent" ? [] : [{ ...question, answered: next.value === "answered" }] };
   });
 };
 
