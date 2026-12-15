@@ -1165,6 +1165,21 @@ describe("renderer の組み立て: モデルの起動と切り替え", () => {
       true,
     ]);
   });
+
+  it.each<{ readonly name: string; readonly reply: () => ReturnType<PreloadApi["modelOpenFolder"]>; readonly bubble: string }>([
+    { name: "失敗（model-folder-failed）", reply: async () => ({ ok: false, code: "model-folder-failed" }), bubble: UI_MESSAGES.modelFolderFailed },
+    { name: "例外", reply: () => Promise.reject(new Error("ipc down")), bubble: UI_MESSAGES.modelFolderFailed },
+    { name: "成功", reply: async () => ({ ok: true, value: true }), bubble: "panel-open" },
+  ])("th-boot-model-folder: 設定のパネルのフォルダを開くが $name で終わると、吹き出しは「$bubble」になる", async ({ reply, bubble }) => {
+    const { api, advance } = await boot();
+    vi.spyOn(api.api, "modelOpenFolder").mockImplementation(reply);
+    click("launcher:settings");
+    await flush();
+    click(UI_MARKS.modelFolderOpen);
+    await flush();
+    await advance(TELL_MS);
+    expect(text(UI_MARKS.bubble)).toBe(bubble);
+  });
 });
 
 describe("renderer の組み立て: ページの表示状態とセリフ", () => {
