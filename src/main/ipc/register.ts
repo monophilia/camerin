@@ -6,6 +6,8 @@ import type {
   IpcReply,
   Json,
   McpInfo,
+  ModelCatalog,
+  ModelFolderFailure,
   OrcaFailure,
   PostalLookupPort,
   RawFeed,
@@ -36,6 +38,10 @@ export type IpcDeps = {
   readonly orcaSend: OrcaSend;
   readonly postalLookup: PostalLookupPort;
   readonly ttsInstall: Pick<TtsInstall, "status" | "start" | "cancel" | "remove">;
+  readonly models: {
+    list(): Promise<ModelCatalog>;
+    openFolder(): Promise<Result<true, ModelFolderFailure>>;
+  };
   mcpInfo(): Promise<McpInfo>;
   mcpRegenerateToken(): Promise<McpInfo>;
   windowHide(): void;
@@ -89,6 +95,8 @@ const routesOf = (deps: IpcDeps): Routes => ({
     return { ok: true, value: true };
   },
   [IPC_INVOKE.ttsInstallRemove]: async () => deps.ttsInstall.remove(),
+  [IPC_INVOKE.modelList]: async () => deps.models.list(),
+  [IPC_INVOKE.modelOpenFolder]: async () => deps.models.openFolder(),
 });
 
 export const registerIpc = (ipc: IpcRegistrar, deps: IpcDeps): void => {

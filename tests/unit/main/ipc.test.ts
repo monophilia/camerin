@@ -12,6 +12,7 @@ import type {
   IpcReply,
   Json,
   McpInfo,
+  ModelCatalog,
   OrcaAnswerRequest,
   OrcaSendChatRequest,
   OrcaSendTodoRequest,
@@ -79,6 +80,20 @@ const SEND_TODO: OrcaSendTodoRequest = { todoId: "todo-1" };
 const CANDIDATE: PlaceCandidate = { label: "千代田", prefecture: "東京都", latitude: 35.69, longitude: 139.75 };
 const TTS_STATUS: TtsInstallStatus = { phase: "absent", receivedBytes: 0, totalBytes: 0, failure: null };
 const OK_TRUE = { ok: true, value: true } as const;
+const MODEL_FOLDER_FAILED = { ok: false, code: "model-folder-failed" } as const;
+const MODEL_CATALOG_VIEW: ModelCatalog = {
+  entries: [
+    {
+      ref: { source: "builtin", id: "violet-gothic" },
+      displayName: "Violet Gothic",
+      state: "ready",
+      problem: null,
+      rootUrl: "app://room/models/builtin/violet-gothic/",
+      backgroundUrl: "app://room/assets/background/room_bg.jpg",
+    },
+  ],
+  userDir: "/Users/example/Library/Application Support/character-room/models",
+};
 
 const PRELOAD_API_KEYS: Readonly<Record<keyof PreloadApi, true>> = {
   storeSnapshot: true,
@@ -100,6 +115,8 @@ const PRELOAD_API_KEYS: Readonly<Record<keyof PreloadApi, true>> = {
   ttsInstallStart: true,
   ttsInstallCancel: true,
   ttsInstallRemove: true,
+  modelList: true,
+  modelOpenFolder: true,
   onTtsInstallChanged: true,
   onLinkChanged: true,
   onPresenceChanged: true,
@@ -240,6 +257,16 @@ const harness = async (overrides: Partial<IpcDeps> = {}) => {
       remove: async () => {
         calls.push("ttsInstall.remove");
         return { ok: true, value: true };
+      },
+    },
+    models: {
+      list: async () => {
+        calls.push("models.list");
+        return MODEL_CATALOG_VIEW;
+      },
+      openFolder: async () => {
+        calls.push("models.openFolder");
+        return OK_TRUE;
       },
     },
     ...overrides,
@@ -480,8 +507,54 @@ describe("registerIpc: feed:weather", () => {
   );
 });
 
+describe("registerIpc: model:list と model:open-folder", () => {
+  const countOf = (calls: readonly string[], name: string): number => calls.filter((called) => called === name).length;
+
+  it("tm-ipc-model: model:list は deps.models.list を 1 回呼び、その結果をそのまま返す", async () => {
+    const { calls, call } = await harness();
+    const listed = await call(IPC_INVOKE.modelList);
+    expect([listed, countOf(calls, "models.list")]).toEqual([MODEL_CATALOG_VIEW, 1]);
+  });
+
+  it("tm-ipc-model: model:open-folder は deps.models.openFolder を 1 回呼び、その結果をそのまま返す", async () => {
+    const { calls, call } = await harness();
+    const opened = await call(IPC_INVOKE.modelOpenFolder);
+    expect([opened, countOf(calls, "models.openFolder")]).toEqual([OK_TRUE, 1]);
+  });
+
+  it("tm-ipc-model: model:open-folder の失敗は、コードを変えずに返す", async () => {
+    const { call } = await harness({
+      models: { list: async () => MODEL_CATALOG_VIEW, openFolder: async () => MODEL_FOLDER_FAILED },
+    });
+    expect(await call(IPC_INVOKE.modelOpenFolder)).toEqual(MODEL_FOLDER_FAILED);
+  });
+
+  it.each([
+    { channel: IPC_INVOKE.modelList, expected: MODEL_CATALOG_VIEW },
+    { channel: IPC_INVOKE.modelOpenFolder, expected: OK_TRUE },
+  ] satisfies readonly { readonly channel: string; readonly expected: IpcReply }[])(
+    "tm-ipc-model: $channel は渡された引数を見ず、引数が無いときと同じ結果を返す",
+    async ({ channel, expected }) => {
+      const { call } = await harness();
+      const withoutArgument = await call(channel);
+      const withArgument = await call(channel, { unexpected: ["x", 1, null] });
+      expect([withoutArgument, withArgument]).toEqual([expected, expected]);
+    },
+  );
+
+  it.each([
+    { name: "ほかの URL", url: "https://example.com/" },
+    { name: "アプリの別のページ", url: "app://room/renderer/other.html" },
+    { name: "フレームが無い", url: null },
+  ])("tm-ipc-model: $name のフレームからの model:list と model:open-folder は ipc-forbidden-sender で、deps を呼ばない", async ({ url }) => {
+    const { calls, call } = await harness();
+    const results = [await call(IPC_INVOKE.modelList, null, url), await call(IPC_INVOKE.modelOpenFolder, null, url)];
+    expect({ results, calls }).toEqual({ results: [FORBIDDEN, FORBIDDEN], calls: [] });
+  });
+});
+
 describe("preload と bridge", () => {
-  it("ts-ipc-channels: IPC_INVOKE の 19 個のチャンネルすべてに受け口が登録され、preload の公開する関数名と一致する", async () => {
+  it("ts-ipc-channels: IPC_INVOKE の 21 個のチャンネルすべてに受け口が登録され、preload の公開する関数名と一致する", async () => {
     const { registered } = await harness();
     const exposedKeys = expose().flatMap(({ api }) => Object.keys(api));
     const preloadApiKeys = Object.keys(PRELOAD_API_KEYS);
@@ -519,6 +592,8 @@ describe("preload と bridge", () => {
     { channel: IPC_INVOKE.ttsInstallStart, args: [], call: (api: PreloadApi) => api.ttsInstallStart() },
     { channel: IPC_INVOKE.ttsInstallCancel, args: [], call: (api: PreloadApi) => api.ttsInstallCancel() },
     { channel: IPC_INVOKE.ttsInstallRemove, args: [], call: (api: PreloadApi) => api.ttsInstallRemove() },
+    { channel: IPC_INVOKE.modelList, args: [], call: (api: PreloadApi) => api.modelList() },
+    { channel: IPC_INVOKE.modelOpenFolder, args: [], call: (api: PreloadApi) => api.modelOpenFolder() },
   ])("ts-ipc-channels: preload の関数は $channel を引数つきで invoke する", async ({ channel, args, call }) => {
     const [exposure] = expose();
     expect(exposure).toBeDefined();
