@@ -764,6 +764,63 @@ button:focus-visible {
   font-size: 12px;
 }
 
+.todo-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--accent-border);
+}
+
+.todo-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.todo-title {
+  overflow-wrap: anywhere;
+}
+
+.todo-row[data-done="true"] .todo-title {
+  color: var(--ink-muted);
+  text-decoration: line-through;
+}
+
+.todo-memo {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.todo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.todo-sent {
+  margin-right: auto;
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.panel-body .todo-send {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.todo-send svg {
+  width: 14px;
+  height: 14px;
+}
+
 .panel-body .news-item {
   display: flex;
   flex-direction: column;

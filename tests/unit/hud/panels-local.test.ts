@@ -13,12 +13,14 @@ import {
 import type {
   McpInfo,
   NewsItem,
+  OrcaSendTodoRequest,
   PanelId,
   RawFeed,
   ScheduleItem,
   SpeechTrigger,
   StoreData,
   StoreMutation,
+  TodoItem,
 } from "../../../src/contract/types";
 import { renderLocalPanel } from "../../../src/renderer/hud/panels-local";
 import type { LocalPanelActions, LocalPanelView } from "../../../src/renderer/hud/panels-local";
@@ -141,16 +143,23 @@ const newsItem = (id: string, title: string): NewsItem => ({
   reactionText: null,
 });
 
+const todoItem = (id: string, title: string): TodoItem => ({ id, title, memo: "", done: false, createdAt: PUB_ISO, sentAt: null });
+
 const storeWith = (patch: Partial<StoreData>): StoreData => ({ ...EMPTY_STORE, ...patch });
 
 const mount = (panel: PanelId, patch: Partial<LocalPanelView> = {}, override: Partial<LocalPanelActions> = {}) => {
   const mutations: StoreMutation[] = [];
   const speeches: SpeechTrigger[] = [];
   const copied: string[] = [];
+  const sentTodos: OrcaSendTodoRequest[] = [];
   const hideWindow = vi.fn();
   const actions: LocalPanelActions = {
     mutate: (mutation) => {
       mutations.push(mutation);
+    },
+    sendTodo: async (request) => {
+      sentTodos.push(request);
+      return true;
     },
     requestSpeech: (trigger) => {
       speeches.push(trigger);
@@ -162,11 +171,11 @@ const mount = (panel: PanelId, patch: Partial<LocalPanelView> = {}, override: Pa
     hideWindow,
     ...override,
   };
-  const view: LocalPanelView = { store: EMPTY_STORE, now: NOW, mcp: MCP_INFO, ...patch };
+  const view: LocalPanelView = { store: EMPTY_STORE, now: NOW, mcp: MCP_INFO, link: "connected", ...patch };
   const host = document.createElement("div");
   host.append(...renderLocalPanel(panel, view, actions));
   document.body.replaceChildren(host);
-  return { host, mutations, speeches, copied, hideWindow };
+  return { host, mutations, speeches, copied, sentTodos, hideWindow };
 };
 
 const control = (host: ParentNode, name: string): HTMLInputElement | null => host.querySelector<HTMLInputElement>(`[name="${name}"]`);
@@ -238,13 +247,32 @@ describe("ニュースのパネル", () => {
 });
 
 describe("ローカルのパネルの構成", () => {
-  it("th-panels-removed: ローカルのパネルは 予定・ニュース・設定 の 3 つで、設定に天気の地点の入力が在る", () => {
+  it("th-panels-removed: ローカルのパネルは 予定・ニュース・設定・Todo の 4 つで、tasks・notices・chat は空。設定に天気の地点の入力が在る", () => {
     const ids = PANEL_IDS.filter((panel) => mount(panel).host.childElementCount > 0);
     const { host } = mount("settings");
     const weatherFields = Array.from(host.querySelectorAll('[name^="weather-"]'), (field) => field.getAttribute("name"));
     expect({ ids, weatherFields }).toEqual({
-      ids: ["schedule", "news", "settings"],
+      ids: ["schedule", "news", "settings", "todo"],
       weatherFields: ["weather-city", "weather-latitude", "weather-longitude"],
+    });
+  });
+
+  it("th-panels-todo: todo のパネルには、保存データの Todo の一覧と接続の状態が渡り、送信は sendTodo、完了は mutate に届く", () => {
+    const store = storeWith({ todos: [todoItem("t1", "牛乳を買う")] });
+    const connected = mount("todo", { store, link: "connected" });
+    connected.host.querySelector<HTMLElement>(`[${UI_ATTRIBUTE}="todo-send"]`)?.click();
+    control(connected.host, "done")?.click();
+    const disconnected = mount("todo", { store, link: "disconnected" });
+    expect({
+      titles: Array.from(connected.host.querySelectorAll(".todo-title"), (title) => title.textContent),
+      sentTodos: connected.sentTodos,
+      mutations: connected.mutations,
+      sendButtonsWhenDisconnected: disconnected.host.querySelectorAll(`[${UI_ATTRIBUTE}="todo-send"]`).length,
+    }).toEqual({
+      titles: ["牛乳を買う"],
+      sentTodos: [{ todoId: "t1" }],
+      mutations: [{ op: "todo.toggle", id: "t1" }],
+      sendButtonsWhenDisconnected: 0,
     });
   });
 });
@@ -323,6 +351,15 @@ describe("設定のパネル", () => {
     );
     expect([saved?.news.feedUrls, saved?.orca.appPath]).toEqual([["https://example.com/feed.xml"], "/Applications/Orca2.app"]);
     expect(isStoreMutation(mutations[0])).toBe(true);
+  });
+
+  it("設定を保存しても、この画面に欄の無い voice.irodori と orca.botName は、保存データの値のまま渡る", () => {
+    const irodori = { binaryPath: "/opt/irodori", modelPath: "/opt/model.gguf", voiceFilePath: "/opt/v.voice.gguf" };
+    const settings = { ...DEFAULT_SETTINGS, voice: { ...DEFAULT_SETTINGS.voice, irodori }, orca: { ...DEFAULT_SETTINGS.orca, botName: "named" } };
+    const { host, mutations } = mount("settings", { store: storeWith({ settings }) });
+    control(host, "save")?.click();
+    const saved = settingsUpdates(mutations)[0];
+    expect([saved?.voice.irodori, saved?.orca.botName]).toEqual([irodori, "named"]);
   });
 
   const HTTPS_REQUIRED = "https の URL を入れてください。";
