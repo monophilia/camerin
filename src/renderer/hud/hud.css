@@ -495,3 +495,257 @@ button:focus-visible {
     transition-duration: 0s !important;
   }
 }
+
+.panel-section {
+  margin-bottom: 16px;
+}
+
+.panel-section h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+
+.panel-body textarea,
+.panel-body select {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--hud-glass-edge);
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.7);
+  color: inherit;
+  font: inherit;
+}
+
+.task-row,
+.notice-row,
+.request-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+.task-title,
+.notice-title,
+.request-title,
+.chat-message-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.task-state,
+.notice-kind,
+.request-status,
+.request-meta,
+.request-claimed-by,
+.chat-state,
+.outbox-state {
+  font-size: 12px;
+  opacity: 0.7;
+}
+
+.task-row[data-state="failed"] .task-state,
+.notice-row[data-kind="error"] .notice-kind {
+  color: #c0392b;
+  opacity: 1;
+}
+
+.notice-row[data-read="false"] .notice-title {
+  font-weight: 600;
+}
+
+.notice-body {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.panel-body .chat-select {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  width: 100%;
+  text-align: left;
+}
+
+.panel-body .chat-select[aria-pressed="true"] {
+  border-color: var(--hud-accent);
+  background: rgb(79 109 245 / 0.16);
+}
+
+.chat-title {
+  font-weight: 600;
+}
+
+.chat-summary {
+  flex-basis: 100%;
+  font-size: 12px;
+  opacity: 0.8;
+  overflow-wrap: anywhere;
+}
+
+.chat-view {
+  margin-top: 8px;
+}
+
+.chat-messages {
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.chat-message {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.5);
+}
+
+.chat-message[data-role="user"] {
+  background: rgb(79 109 245 / 0.14);
+}
+
+.chat-form {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.chat-form input[type="text"] {
+  flex: 1;
+}
+
+.request-replies {
+  flex-basis: 100%;
+  margin: 0;
+  padding: 0 0 0 16px;
+  font-size: 13px;
+}
+
+.request-reply {
+  overflow-wrap: anywhere;
+}
+
+.orca-open {
+  margin-top: 8px;
+}
+
+[data-ui="item-stack"] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.stack-card {
+  box-sizing: border-box;
+  padding: 10px 14px;
+  border: 1px solid var(--hud-glass-edge);
+  border-radius: var(--hud-radius);
+  background: var(--hud-glass);
+  box-shadow: var(--hud-shadow);
+  backdrop-filter: blur(14px);
+  font-size: 14px;
+  pointer-events: auto;
+}
+
+.stack-card[data-status="needs-you"] {
+  border-color: var(--hud-accent);
+}
+
+.card-header {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.card-title {
+  margin: 0;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.card-status {
+  font-size: 12px;
+  opacity: 0.7;
+}
+
+.question {
+  margin: 8px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.question fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 8px;
+  padding: 0;
+  border: 0;
+}
+
+.question-text {
+  margin: 0 0 4px;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+
+.question-option {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.question-option[data-recommended="true"] .option-label {
+  font-weight: 600;
+}
+
+.option-recommended {
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--hud-accent);
+  color: #fff;
+  font-size: 11px;
+}
+
+.option-detail {
+  font-size: 12px;
+  opacity: 0.7;
+}
+
+.question input[type="text"] {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--hud-glass-edge);
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.7);
+  color: inherit;
+  font: inherit;
+}
+
+.question button,
+.orca-open {
+  padding: 4px 12px;
+  border: 1px solid var(--hud-glass-edge);
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.7);
+  cursor: pointer;
+}
+
+.question button:hover,
+.orca-open:hover {
+  background: rgb(79 109 245 / 0.14);
+}
+
+.question-answered {
+  margin: 0;
+  font-size: 13px;
+  opacity: 0.7;
+}
