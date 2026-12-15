@@ -1,4 +1,4 @@
-import { LIST_OVERFLOW, QUESTION_STATES, QUESTION_TRANSITIONS, STORE_LIMITS } from "../../contract/types";
+import { LIST_OVERFLOW, STORE_LIMITS } from "../../contract/types";
 import type {
   ChatMessage,
   NewsItem,
@@ -13,8 +13,8 @@ import type {
   StoreFailure,
   StoreMutation,
 } from "../../contract/types";
-import { oneOf } from "../../shared/guards/primitives";
 import { isStoreData } from "../../shared/guards/store";
+import { stepQuestions } from "./lifecycle";
 import { type Bound, NEWS_BOUND, SCHEDULE_BOUND, appendBounded, exceedsRejectBound, messageBound, withOrca } from "./store-lists";
 
 type Applied = Result<StoreData, StoreFailure>;
@@ -32,9 +32,7 @@ const OUTBOX_BOUND: Bound<OutboxEntry> = {
   droppable: (entry) => entry.state === "acked",
 };
 
-const isQuestionState = oneOf(QUESTION_STATES);
-
-const ok = (value: StoreData): Applied => ({ ok: true, value });
+const ok =(value: StoreData): Applied => ({ ok: true, value });
 const fail = (code: StoreFailure): Applied => ({ ok: false, code });
 
 const enqueue = (store: StoreData, entry: OutboxEntry): Applied => {
@@ -121,12 +119,9 @@ const answerQuestion = (store: StoreData, mutation: Mutation<"question.answer">,
   if (question === undefined) return fail("store-not-found");
   const freeText = mutation.freeText === "" ? null : mutation.freeText;
   if (violatesQuestionRule(question, mutation.selected, freeText)) return fail("store-invalid-input");
-  const next = QUESTION_TRANSITIONS[question.answered ? "answered" : "unanswered"].answer;
-  if (!isQuestionState(next)) return fail(next);
-  const questions = store.orca.questions.map((entry) =>
-    entry.id === question.id ? { ...entry, answered: next === "answered" } : entry,
-  );
-  return enqueue(withOrca(store, { questions }), {
+  const questions = stepQuestions(store.orca.questions, (entry) => entry.id === question.id, "answer");
+  if (!questions.ok) return questions;
+  return enqueue(withOrca(store, { questions: questions.value }), {
     id: newId(),
     kind: "answer",
     state: "queued",
