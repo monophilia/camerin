@@ -64,8 +64,7 @@ type Handle = { readonly kind: string };
 
 const handle = (kind: string): Handle => ({ kind });
 
-// Babylon の型拡張が WebGLUniformLocation に必須の欄 _currentState を足している間は、この欄が要る
-const uniformLocation = (): WebGLUniformLocation => ({ _currentState: undefined });
+const uniformLocation = (): WebGLUniformLocation => ({});
 
 const programHandle = (): WebGLProgram => ({});
 
