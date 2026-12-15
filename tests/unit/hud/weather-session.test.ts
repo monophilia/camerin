@@ -101,6 +101,15 @@ describe("天気の取得の判断", () => {
     }).toEqual({ callsWhileHidden: 0, timersWhileHidden: 0, callsAfterShow: 2 });
   });
 
+  it("th-wsession-hidden: 見えなくなった時点で、取り直しの予約が取り消される", async () => {
+    const { session, timers } = mount(fetchedNow);
+    session.setVisible(true);
+    await flush();
+    const timersWhileVisible = timers.size;
+    session.setVisible(false);
+    expect([timersWhileVisible, timers.size]).toEqual([1, 0]);
+  });
+
   it("th-wsession-expiry: 見えるようになると取って ready になり、取得時刻 + 30 分 + 1 秒が来た時に取り直す（30 分ちょうどでは取り直さない）", async () => {
     const { session, calls, advance } = mount(fetchedNow);
     session.setVisible(true);

@@ -69,7 +69,7 @@ describe("hud css", () => {
   const declaration = (selector: string, property: string, media: string | null = null): string | null =>
     rules.find((rule) => rule.selector === selector && rule.media === media)?.declarations[property] ?? null;
 
-  it("スタイルシートの transition が掛かる属性は transform と opacity だけ", () => {
+  it("th-css-transition: スタイルシートの transition が掛かる属性は transform と opacity だけ", () => {
     const allowed: readonly string[] = LAUNCHER.animatedProperties;
     const properties = transitionProperties(css).filter((property) => property !== "none");
     const otherTransitionProperties = properties.filter((property) => !allowed.includes(property));
@@ -77,7 +77,7 @@ describe("hud css", () => {
     expect(properties).toEqual(expect.arrayContaining([...LAUNCHER.animatedProperties]));
   });
 
-  it("ボタンは 56px の円で、767px 以下では 52px。バッジは右上（-3px と -2px）", () => {
+  it("th-css-fab: ボタンは 56px の円で、767px 以下では 52px。バッジは右上（-3px と -2px）", () => {
     const desktop = declaration(HANDLE, "width");
     const narrow = declaration(HANDLE, "width", NARROW_QUERY);
     const badge = [
@@ -99,7 +99,7 @@ describe("hud css", () => {
     expect([declaration(HANDLE, "height"), declaration(HANDLE, "border-radius")]).toEqual([`${HUD_LAYOUT.fab.desktopSizePx}px`, "50%"]);
   });
 
-  it("メニューの時間と遅延は、契約の値（260ms と 20ms）と同じ", () => {
+  it("th-css-stagger: メニューの時間と遅延は、契約の値（260ms と 20ms）と同じ", () => {
     const slide = declaration(":root", "--launcher-slide");
     const stagger = declaration(":root", "--launcher-stagger");
     expect([slide, stagger]).toEqual([`${LAUNCHER.slideMs}ms`, `${LAUNCHER.staggerMs}ms`]);

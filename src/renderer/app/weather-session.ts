@@ -1,5 +1,6 @@
 import { WEATHER, WEATHER_WIDGET } from "../../contract/types";
 import type { FeedFailure, IpcFailure, Result, Settings, WeatherView, WeatherWidgetState } from "../../contract/types";
+import { samePlace } from "../../shared/weather-place";
 
 type Place = Settings["weather"];
 type Reply = Result<WeatherView, FeedFailure | IpcFailure>;
@@ -20,9 +21,6 @@ export type WeatherSession = {
   retry(): void;
   current(): { readonly state: WeatherWidgetState; readonly weather: WeatherView | null };
 };
-
-const samePlace = (a: Place, b: Place): boolean =>
-  a.latitude === b.latitude && a.longitude === b.longitude && a.cityLabel === b.cityLabel;
 
 const expiryAt = (value: WeatherView): number => Date.parse(value.fetchedAt) + WEATHER.cacheMs + WEATHER_WIDGET.expiryMarginMs;
 

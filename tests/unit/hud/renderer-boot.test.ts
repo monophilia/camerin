@@ -203,6 +203,7 @@ const createStudio = () => {
 
 const createStage = () => {
   const visibleCalls: boolean[] = [];
+  const batteryCalls: boolean[] = [];
   const framings: FramingPreference[] = [];
   const insets: number[] = [];
   const pointers: (readonly [number, number])[] = [];
@@ -221,7 +222,9 @@ const createStage = () => {
     setVisible: (visible) => {
       visibleCalls.push(visible);
     },
-    setOnBattery: () => undefined,
+    setOnBattery: (onBattery) => {
+      batteryCalls.push(onBattery);
+    },
     setFraming: (preference) => {
       framings.push(preference);
     },
@@ -232,7 +235,7 @@ const createStage = () => {
       frameRef.current = frame;
     },
   };
-  return { handles, visibleCalls, framings, insets, pointers, hit, frameRef };
+  return { handles, visibleCalls, batteryCalls, framings, insets, pointers, hit, frameRef };
 };
 
 const createTimers = () => {
@@ -515,7 +518,7 @@ describe("renderer の組み立て: HUD", () => {
     ).toEqual([]);
   });
 
-  it("ts-boot-link-drop（th-boot-orca-disconnect）: タスクのパネルを開いたまま未接続になると、パネルが閉じ、Orca の UI が消える", async () => {
+  it("th-boot-orca-disconnect: タスクのパネルを開いたまま未接続になると、パネルが閉じ、Orca の UI が消える", async () => {
     const { api } = await boot({ store: ORCA_STORE, link: "connected" });
     click("launcher:tasks");
     await flush();
@@ -696,6 +699,13 @@ describe("renderer の組み立て: ステージとの配線", () => {
     await advance(2000);
     expect({ visible: stage.visibleCalls, bubble: text(UI_MARKS.bubble) }).toEqual({ visible: [true, false], bubble: "" });
   });
+
+  it("在席の通知の onBattery が、ステージの省電力の設定へ渡る", async () => {
+    const { api, stage } = await boot({ presence: AUTO });
+    api.emit.presence({ ...AUTO, onBattery: true });
+    api.emit.presence({ ...AUTO, onBattery: false });
+    expect(stage.batteryCalls).toEqual([false, true, false]);
+  });
 });
 
 describe("renderer の組み立て: 行動とクリック", () => {
@@ -726,6 +736,19 @@ describe("renderer の組み立て: 行動とクリック", () => {
     clickCanvas();
     await advance(2000);
     expect([taps(), autoTriggers]).toEqual([["tap"], []]);
+  });
+
+  it("手動表示のまま自律で歩いているキャラクターをクリックすると、正面に戻り着いた時に tap のセリフを要求する", async () => {
+    const WALKING: PresenceNotice = { mode: "manual", intent: "autonomous", onBattery: false };
+    const { stage, api, advance, clickCanvas } = await boot({ presence: WALKING });
+    const taps = (): number => api.requests.filter((trigger) => trigger.kind === "tap").length;
+    const stateNow = (): string | undefined => stage.frameRef.current?.(0).pose.state;
+    await advance(12000);
+    const stateBeforeClick = stateNow();
+    clickCanvas();
+    const tapsAtClick = taps();
+    await advance(6000);
+    expect([stateBeforeClick, tapsAtClick, stateNow(), taps()]).toEqual(["roam_walk", 0, "front", 1]);
   });
 });
 

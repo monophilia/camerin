@@ -238,7 +238,7 @@ describe("ニュースのパネル", () => {
 });
 
 describe("ローカルのパネルの構成", () => {
-  it("ローカルのパネルは 予定・ニュース・設定 の 3 つで、設定に天気の地点の入力が在る", () => {
+  it("th-panels-removed: ローカルのパネルは 予定・ニュース・設定 の 3 つで、設定に天気の地点の入力が在る", () => {
     const ids = PANEL_IDS.filter((panel) => mount(panel).host.childElementCount > 0);
     const { host } = mount("settings");
     const weatherFields = Array.from(host.querySelectorAll('[name^="weather-"]'), (field) => field.getAttribute("name"));
@@ -250,7 +250,7 @@ describe("ローカルのパネルの構成", () => {
 });
 
 describe("設定のパネル", () => {
-  it("設定パネルで画角を胸上にして保存すると、display.framing が chest の設定を送る", () => {
+  it("th-settings-framing: 設定パネルで画角を胸上にして保存すると、display.framing が chest の設定を送る", () => {
     const { host, mutations } = mount("settings", { store: storeWith({ settings: DEFAULT_SETTINGS }) });
     const framing = host.querySelector<HTMLSelectElement>('select[name="framing"]');
     const before = framing?.value;

@@ -70,7 +70,7 @@ describe("hud shell", () => {
     expect([textOf(root, UI_MARKS.clock), textOf(root, UI_MARKS.date)]).toEqual(["09:06", "2026年12月16日（水）"]);
   });
 
-  it("時計・日付・吹き出しは、上部の HUD の 1 つの入れ物の中に在る", () => {
+  it("th-shell-top-hud: 時計・日付・吹き出しは、上部の HUD の 1 つの入れ物の中に在る", () => {
     const root = newRoot();
     createHudShell(root, () => new Date());
     const parts = [UI_MARKS.clock, UI_MARKS.date, UI_MARKS.bubble].map((mark) => root.querySelector(selectorOf(mark)));
@@ -103,7 +103,7 @@ describe("hud shell", () => {
     expect([shell.openedPanel(), onClosed.mock.calls.length]).toEqual([null, 1]);
   });
 
-  it("パネルを開いている間だけパネルの幕が在り、幕を押すとパネルが閉じる", () => {
+  it("th-shell-backdrop: パネルを開いている間だけパネルの幕が在り、幕を押すとパネルが閉じる", () => {
     const root = newRoot();
     const shell = createHudShell(root, () => new Date());
     const backdrops = (): number => root.querySelectorAll(selectorOf(UI_MARKS.panelBackdrop)).length;
@@ -115,7 +115,7 @@ describe("hud shell", () => {
     expect({ whileOpen, afterClick, afterClose }).toEqual({ whileOpen: 1, afterClick: null, afterClose: 0 });
   });
 
-  it("IME の変換中の Esc では、メニューもパネルも閉じない", () => {
+  it("th-launcher-esc-ime: IME の変換中の Esc では、メニューもパネルも閉じない", () => {
     const root = newRoot();
     const shell = createHudShell(root, () => new Date());
     const launcher = createLauncher(root, { onSelect: vi.fn(), onOpen: vi.fn() });
@@ -146,7 +146,7 @@ describe("hud launcher", () => {
 
   const handleOf = (root: ParentNode): HTMLElement | null => root.querySelector<HTMLElement>(selectorOf(UI_MARKS.launcherHandle));
 
-  it("未接続では 予定・ニュース・設定 の 3 項目、接続中は タスク・通知・依頼チャット を足した 6 項目で、天気とログインと「閉じる」は無い", () => {
+  it("th-launcher-items: 未接続では 予定・ニュース・設定 の 3 項目、接続中は タスク・通知・依頼チャット を足した 6 項目で、天気とログインと「閉じる」は無い", () => {
     const { root, launcher } = makeLauncher();
     const disconnected = itemMarks(root);
     launcher.setLink("connected");
@@ -159,7 +159,7 @@ describe("hud launcher", () => {
     });
   });
 
-  it("接続中に未読が在っても、未接続にすると Orca の見出し・項目・バッジが DOM から無くなる", () => {
+  it("th-launcher-orca-hidden: 接続中に未読が在っても、未接続にすると Orca の見出し・項目・バッジが DOM から無くなる", () => {
     const { root, launcher } = makeLauncher();
     launcher.setLink("connected");
     launcher.setBadge(3);
@@ -169,7 +169,7 @@ describe("hud launcher", () => {
     expect(root.textContent).not.toContain(LAUNCHER_SECTIONS.orca);
   });
 
-  it("ボタンを押すとメニューが開き、aria-expanded が true になり、行にボタンに近い順の番号が入る", () => {
+  it("th-launcher-open: ボタンを押すとメニューが開き、aria-expanded が true になり、行にボタンに近い順の番号が入る", () => {
     const { root, onOpen } = makeLauncher();
     click(root, UI_MARKS.launcherHandle);
     const menu = menuOf(root);
@@ -184,7 +184,7 @@ describe("hud launcher", () => {
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
-  it("幕のクリック、Esc、項目の選択、ボタンの再クリックのどれでも閉じる", () => {
+  it("th-launcher-close: 幕のクリック、Esc、項目の選択、ボタンの再クリックのどれでも閉じる", () => {
     const closedAfter = (action: (root: HTMLElement) => void): boolean => {
       const { root } = makeLauncher();
       click(root, UI_MARKS.launcherHandle);
@@ -200,7 +200,7 @@ describe("hud launcher", () => {
     expect(closedBy).toEqual({ backdrop: true, escape: true, select: true, toggle: true });
   });
 
-  it("閉じている間はメニューが inert で、開くと先頭の項目へ、Esc で閉じるとボタンへフォーカスが移る", () => {
+  it("th-launcher-focus: 閉じている間はメニューが inert で、開くと先頭の項目へ、Esc で閉じるとボタンへフォーカスが移る", () => {
     const { root } = makeLauncher();
     const inertWhenClosed = menuOf(root)?.inert;
     click(root, UI_MARKS.launcherHandle);
@@ -214,7 +214,41 @@ describe("hud launcher", () => {
     });
   });
 
-  it("未読が 0 件ならバッジは無く、3 件ならボタンに 3 と通知の項目に点、10 件ならボタンに 9+。未接続にすると消える", () => {
+  it("th-launcher-focus: 項目を選んで閉じると、ボタンへフォーカスが移る", () => {
+    const { root } = makeLauncher();
+    click(root, UI_MARKS.launcherHandle);
+    const focusOnOpen = focusedMark();
+    click(root, itemMark("schedule"));
+    expect({ focusOnOpen, focusOnSelect: focusedMark() }).toEqual({
+      focusOnOpen: "launcher:schedule",
+      focusOnSelect: "launcher-handle",
+    });
+  });
+
+  it("th-launcher-focus: 幕のクリックとボタンの再クリックで閉じても、ボタンへフォーカスが移る", () => {
+    const focusAfter = (action: (root: HTMLElement) => void): string | null => {
+      const { root } = makeLauncher();
+      click(root, UI_MARKS.launcherHandle);
+      action(root);
+      return focusedMark();
+    };
+    expect({
+      backdrop: focusAfter((root) => click(root, UI_MARKS.launcherBackdrop)),
+      toggle: focusAfter((root) => click(root, UI_MARKS.launcherHandle)),
+    }).toEqual({ backdrop: "launcher-handle", toggle: "launcher-handle" });
+  });
+
+  it("公開の close() はメニューを閉じるが、フォーカスは動かさない", () => {
+    const { root, launcher } = makeLauncher();
+    const elsewhere = document.createElement("button");
+    root.append(elsewhere);
+    click(root, UI_MARKS.launcherHandle);
+    elsewhere.focus();
+    launcher.close();
+    expect({ open: launcher.isOpen(), focusKept: document.activeElement === elsewhere }).toEqual({ open: false, focusKept: true });
+  });
+
+  it("th-launcher-badge: 未読が 0 件ならバッジは無く、3 件ならボタンに 3 と通知の項目に点、10 件ならボタンに 9+。未接続にすると消える", () => {
     const { root, launcher } = makeLauncher();
     launcher.setLink("connected");
     const badges = (): readonly (string | null)[] => {
@@ -233,7 +267,7 @@ describe("hud launcher", () => {
     expect([zero, three, ten, afterDisconnect]).toEqual([[], ["3", ""], ["9+", ""], []]);
   });
 
-  it("項目を選ぶと、そのパネルの id を知らせる", () => {
+  it("th-launcher-select: 項目を選ぶと、そのパネルの id を知らせる", () => {
     const { root, onSelect } = makeLauncher();
     click(root, UI_MARKS.launcherHandle);
     click(root, itemMark("news"));
@@ -243,7 +277,7 @@ describe("hud launcher", () => {
 });
 
 describe("hud icons", () => {
-  it("6 つのパネルと 12 個の天気のアイコンは、どれも図形を 1 つ以上持つ SVG になる", () => {
+  it("th-icons: 6 つのパネルと 12 個の天気のアイコンは、どれも図形を 1 つ以上持つ SVG になる", () => {
     const names = [...PANEL_IDS, ...WEATHER_ICONS, "menu", "close", "refresh"] as const;
     const icons = names.map((name) => ({ name, svg: createIcon(document, name) }));
     const empty = icons.filter(({ svg }) => svg.querySelectorAll("path, circle, line").length === 0).map(({ name }) => name);

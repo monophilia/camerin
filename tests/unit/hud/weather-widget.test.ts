@@ -41,7 +41,7 @@ const pressEscape = (): void => {
 };
 
 describe("天気ウィジェットの表示", () => {
-  it("取得中は「天気を取得中」を出し、再試行のボタンは無い", () => {
+  it("th-widget-loading: 取得中は「天気を取得中」を出し、再試行のボタンは無い", () => {
     const { root, render, find } = mount();
     render("loading");
     expect({
@@ -50,7 +50,7 @@ describe("天気ウィジェットの表示", () => {
     }).toEqual({ text: "天気を取得中", retry: 0 });
   });
 
-  it("取得できたら、アイコン・気温・状態・都市名を出す", () => {
+  it("th-widget-ready: 取得できたら、アイコン・気温・状態・都市名を出す", () => {
     const { render, find, textIn } = mount();
     render("ready", READY);
     const widget = find(UI_MARKS.weatherWidget);
@@ -60,7 +60,7 @@ describe("天気ウィジェットの表示", () => {
     }).toEqual({ icon: 1, text: ["18°C", "晴れ", "東京"] });
   });
 
-  it("失敗したら「天気を取得できませんでした。」と再試行のボタンを出し、押すと再試行を知らせる", () => {
+  it("th-widget-failed: 失敗したら「天気を取得できませんでした。」と再試行のボタンを出し、押すと再試行を知らせる", () => {
     const { handlers, render, find } = mount();
     render("failed");
     find<HTMLButtonElement>(UI_MARKS.weatherRetry)?.click();
@@ -77,7 +77,7 @@ describe("天気ウィジェットの表示", () => {
     expect(root.querySelectorAll(selectorOf(UI_MARKS.weatherRetry)).length).toBe(0);
   });
 
-  it("都市名にタグの文字が在っても、文字として出る", () => {
+  it("th-widget-text-safe: 都市名にタグの文字が在っても、文字として出る", () => {
     const { root, render, find, textIn } = mount();
     const city = "<img src=x onerror=1>";
     render("ready", { ...READY, city });
@@ -89,7 +89,7 @@ describe("天気ウィジェットの表示", () => {
 });
 
 describe("天気の詳細", () => {
-  it("ウィジェットを押すと直下に詳細が開き、5 つの時刻・湿度・取得した時刻を出し、開いたことを 1 回知らせる", () => {
+  it("th-widget-popover: ウィジェットを押すと直下に詳細が開き、5 つの時刻・湿度・取得した時刻を出し、開いたことを 1 回知らせる", () => {
     const { handlers, render, find, textIn } = mount();
     render("ready", READY);
     const widget = find<HTMLButtonElement>(UI_MARKS.weatherWidget);
@@ -121,7 +121,7 @@ describe("天気の詳細", () => {
     expect([popover?.textContent?.includes(UI_MESSAGES.weatherFailed), find(UI_MARKS.weatherRefresh) !== null]).toEqual([true, true]);
   });
 
-  it("更新のボタンを押すと更新を知らせ、取得中は押せない", () => {
+  it("th-widget-refresh: 更新のボタンを押すと更新を知らせ、取得中は押せない", () => {
     const { handlers, render, find } = mount();
     render("ready", READY);
     find<HTMLButtonElement>(UI_MARKS.weatherWidget)?.click();
@@ -134,7 +134,7 @@ describe("天気の詳細", () => {
     }).toEqual({ refreshes: 1, disabledWhileRefreshing: true });
   });
 
-  it("詳細は、外側のクリックと Esc で閉じ、描き直しでは閉じない", () => {
+  it("th-widget-close: 詳細は、外側のクリックと Esc で閉じ、描き直しでは閉じない", () => {
     const { widget, render, find } = mount();
     render("ready", READY);
     find<HTMLButtonElement>(UI_MARKS.weatherWidget)?.click();

@@ -188,7 +188,7 @@ describe("item スタックの高さの通知", () => {
     return { stack, heights };
   };
 
-  it("出ている時に実際の高さを、未接続で外れた時に 0 を知らせる", () => {
+  it("th-stack-height: 出ている時に実際の高さを、未接続で外れた時に 0 を知らせる", () => {
     stubLayout({ height: 180 });
     const { stack, heights } = mountMeasured();
     stack.render(EMPTY_ORCA, "disconnected");
