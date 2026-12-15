@@ -29,7 +29,7 @@ const templateLine = (id: TemplateLineId, params: Readonly<Record<string, string
   fixedLineId: null,
 });
 
-const countOpenSchedule = (store: StoreData): number => store.schedule.filter((item) => !item.done).length;
+export const countOpenSchedule = (store: StoreData): number => store.schedule.filter((item) => !item.done).length;
 
 const countNeedsYou = (store: StoreData): number =>
   store.orca.items.filter((item) => item.status === "needs-you").length;
