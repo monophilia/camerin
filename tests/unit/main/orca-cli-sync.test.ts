@@ -520,6 +520,23 @@ describe("createOrcaCliSync", () => {
       expect(readsOf("b").map((read) => read.at - sentAt).slice(0, 3)).toEqual([3000, 6000, 9000]);
     });
 
+    it("tm-sync-reply-poll: state が working の間は、末尾が bot でも読み直しを続け、state が done になった読み直しでやめる", async () => {
+      const rig = await pollRig();
+      const pollsOfA = () => rig.cli.reads.filter((read) => read.chatId === "a").length;
+      rig.sync.notifySent("a");
+      rig.world.transcripts.a = transcript("working", entry("user", "質問"), entry("assistant", "途中"));
+      await rig.time.advance(ORCA_CLI.replyPollMs);
+      const pollsWhileWorking = pollsOfA();
+      rig.world.transcripts.a = transcript("done", entry("user", "質問"), entry("assistant", "途中"), entry("assistant", "最後"));
+      await rig.time.advance(ORCA_CLI.replyPollMs);
+      await rig.time.advance(ORCA_CLI.replyPollMaxMs);
+      expect({
+        pollsWhileWorking,
+        pollsTotal: pollsOfA(),
+        texts: rig.store.snapshot().orca.messages.filter((message) => message.chatId === "a").map((message) => message.text),
+      }).toEqual({ pollsWhileWorking: 1, pollsTotal: 2, texts: ["質問", "途中", "最後"] });
+    });
+
     it("tm-sync-reply-poll: 読み直しで届いた返事は返事のセリフを 1 回だけ出し、次の同期が同じ会話を読んでも重ねない", async () => {
       const rig = await pollRig();
       rig.sync.notifySent("a");
