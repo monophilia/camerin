@@ -38,6 +38,8 @@ const audio = (wav: Uint8Array, timeline: PhonemeTimeline | null): VoiceResult =
 const cacheKey = (text: string, speakerStyleId: number): string => `${speakerStyleId}:${text}`;
 
 export const createVoiceService = (ports: VoicePorts): VoiceService => {
+  const listedStyle: { current: number | null } = { current: null };
+
   const findStored = async (
     line: ResolvedLine,
     manifest: VoiceManifest,
@@ -53,7 +55,9 @@ export const createVoiceService = (ports: VoicePorts): VoiceService => {
 
   const firstListedStyle = async (): Promise<number | null> => {
     const listed = await ports.engine.listStyleIds();
-    return listed.ok ? (listed.value[0] ?? null) : null;
+    const first = listed.ok ? (listed.value[0] ?? null) : null;
+    listedStyle.current = first;
+    return first;
   };
 
   const synthesize = async (
@@ -81,7 +85,8 @@ export const createVoiceService = (ports: VoicePorts): VoiceService => {
     obtain: async (line, settings) => {
       if (!settings.voice.enabled) return MUTED;
       const manifest = await ports.files.manifest();
-      const speakerStyleId = settings.voice.speakerStyleId ?? manifest.entries[0]?.speakerStyleId ?? null;
+      const speakerStyleId =
+        settings.voice.speakerStyleId ?? manifest.entries[0]?.speakerStyleId ?? listedStyle.current;
       const stored =
         line.origin === "fixed" && speakerStyleId !== null ? await findStored(line, manifest, speakerStyleId) : null;
       return stored === null ? synthesize(line, settings, speakerStyleId) : audio(stored, null);

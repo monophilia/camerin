@@ -73,14 +73,17 @@ const BASE_SCENARIO: Scenario = {
 
 const setup = (overrides: Partial<Scenario> = {}) => {
   const scenario: Scenario = { ...BASE_SCENARIO, ...overrides };
-  const calls = { ensure: 0, noteUse: 0, synth: 0, cacheWrites: 0 };
+  const calls = { ensure: 0, noteUse: 0, synth: 0, cacheWrites: 0, listStyleIds: 0 };
   const synthRequests: { readonly text: string; readonly speakerStyleId: number }[] = [];
   const cache = new Map<string, Uint8Array>();
 
   const engine: TtsEnginePort = {
     id: "aivis",
     health: async () => true,
-    listStyleIds: async () => scenario.styleIds,
+    listStyleIds: async () => {
+      calls.listStyleIds += 1;
+      return scenario.styleIds;
+    },
     synthesize: async (request) => {
       calls.synth += 1;
       synthRequests.push(request);
@@ -270,6 +273,46 @@ describe("voice", () => {
 
     expect([result.voiceStatus, result.wav, result.timeline]).toEqual(["audio", SYNTH_WAV, null]);
     expect([calls.synth, calls.cacheWrites, calls.ensure, calls.noteUse]).toEqual([1, 1, 2, 1]);
+  });
+
+  it("話者スタイルが未設定で manifest が 0 件の時、1 回目に listStyleIds で解決した後は、キャッシュに当たる定型セリフでエンジンを起動しない", async () => {
+    const { service, calls } = setup({ styleIds: { ok: true, value: [7, 8] } });
+
+    const first = await service.obtain(FIXED, settingsWith({ speakerStyleId: null }));
+    const second = await service.obtain(FIXED, settingsWith({ speakerStyleId: null }));
+
+    expect([first.voiceStatus, second.voiceStatus]).toEqual(["audio", "audio"]);
+    expect(second.wav).toEqual(SYNTH_WAV);
+    expect([calls.ensure, calls.listStyleIds, calls.synth, calls.cacheWrites]).toEqual([1, 1, 1, 1]);
+  });
+
+  it("話者スタイルが未設定で manifest が 0 件の時、2 回目以降の合成は、解決済みの話者スタイルを使い、listStyleIds を呼ばない", async () => {
+    const { service, calls, synthRequests } = setup({ styleIds: { ok: true, value: [7, 8] } });
+
+    await service.obtain(TEMPLATE, settingsWith({ speakerStyleId: null }));
+    await service.obtain(TEMPLATE, settingsWith({ speakerStyleId: null }));
+
+    expect(synthRequests.map((request) => request.speakerStyleId)).toEqual([7, 7]);
+    expect([calls.listStyleIds, calls.ensure]).toEqual([1, 2]);
+  });
+
+  it("話者スタイルが設定されている時は、解決済みの話者スタイルより設定を優先する", async () => {
+    const { service, synthRequests } = setup({ styleIds: { ok: true, value: [7, 8] } });
+    await service.obtain(TEMPLATE, settingsWith({ speakerStyleId: null }));
+
+    await service.obtain(TEMPLATE, settingsWith({ speakerStyleId: OTHER_STYLE }));
+
+    expect(synthRequests.map((request) => request.speakerStyleId)).toEqual([7, OTHER_STYLE]);
+  });
+
+  it("listStyleIds が失敗した時は、話者スタイルを覚えず、次の呼び出しでもう一度聞く", async () => {
+    const { service, calls } = setup({ styleIds: { ok: false, code: "tts-http-error" } });
+
+    const first = await service.obtain(FIXED, settingsWith({ speakerStyleId: null }));
+    const second = await service.obtain(FIXED, settingsWith({ speakerStyleId: null }));
+
+    expect([first.voiceStatus, second.voiceStatus]).toEqual(["unavailable", "unavailable"]);
+    expect([calls.listStyleIds, calls.synth]).toEqual([2, 0]);
   });
 
   it.each([
