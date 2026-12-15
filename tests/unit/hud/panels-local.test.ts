@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  DEFAULT_MODEL,
   DEFAULT_SETTINGS,
   EMPTY_STORE,
   FIELD_CHAR_LIMITS,
   IRODORI_MODEL,
+  MODEL_PROBLEM_MESSAGES,
   NEWS_FEED,
   PANEL_IDS,
   POSTAL,
@@ -15,7 +17,11 @@ import {
   UI_MESSAGES,
 } from "../../../src/contract/types";
 import type {
+  ActiveModel,
   McpInfo,
+  ModelCatalog,
+  ModelEntry,
+  ModelRef,
   NewsItem,
   OrcaSendTodoRequest,
   PanelId,
@@ -169,6 +175,9 @@ const mount = (panel: PanelId, patch: Partial<LocalPanelView> = {}, override: Pa
   const ttsInstallCancel = vi.fn();
   const ttsInstallRemove = vi.fn();
   const setTtsConsent = vi.fn();
+  const selectModel = vi.fn();
+  const reloadModels = vi.fn();
+  const openModelFolder = vi.fn();
   const actions: LocalPanelActions = {
     mutate: (mutation) => {
       mutations.push(mutation);
@@ -195,6 +204,9 @@ const mount = (panel: PanelId, patch: Partial<LocalPanelView> = {}, override: Pa
     ttsInstallCancel,
     ttsInstallRemove,
     setTtsConsent,
+    selectModel,
+    reloadModels,
+    openModelFolder,
     ...override,
   };
   const view: LocalPanelView = {
@@ -205,12 +217,30 @@ const mount = (panel: PanelId, patch: Partial<LocalPanelView> = {}, override: Pa
     ttsInstall: ABSENT,
     ttsConsent: false,
     postal: { phase: "idle" },
+    models: { catalog: null, active: null, reloading: false },
     ...patch,
   };
   const host = document.createElement("div");
   host.append(...renderLocalPanel(panel, view, actions));
   document.body.replaceChildren(host);
-  return { host, actions, mutations, speeches, copied, sentTodos, lookups, places, hideWindow, ttsInstallStart, ttsInstallCancel, ttsInstallRemove, setTtsConsent };
+  return {
+    host,
+    actions,
+    mutations,
+    speeches,
+    copied,
+    sentTodos,
+    lookups,
+    places,
+    hideWindow,
+    ttsInstallStart,
+    ttsInstallCancel,
+    ttsInstallRemove,
+    setTtsConsent,
+    selectModel,
+    reloadModels,
+    openModelFolder,
+  };
 };
 
 const mark = <T extends HTMLElement = HTMLElement>(host: ParentNode, name: string): T | null =>
@@ -348,7 +378,7 @@ describe("設定のパネル", () => {
     fill(framing, "chest");
     control(host, "save")?.click();
     const sent = settingsUpdates(mutations)[0];
-    expect(sent?.display).toEqual({ framing: "chest" });
+    expect(sent?.display).toEqual({ framing: "chest", model: DEFAULT_SETTINGS.display.model });
     expect(before).toBe(DEFAULT_SETTINGS.display.framing);
     expect(Array.from(framing?.options ?? [], (option) => [option.value, option.textContent])).toEqual([
       ["auto", "自動"],
@@ -830,5 +860,193 @@ describe("設定のパネル: 音声と Orca", () => {
     control(host, "save")?.click();
     const saved = settingsUpdates(mutations)[0];
     expect(saved?.orca.botName).toBe("named");
+  });
+});
+
+const MINI_COSTUME: ModelRef = { source: "user", id: "mini-costume" };
+const BROKEN_CLIP_CYCLE: ModelRef = { source: "user", id: "broken-clip-cycle" };
+
+const modelEntry = (ref: ModelRef, displayName: string, patch: Partial<ModelEntry> = {}): ModelEntry => ({
+  ref,
+  displayName,
+  state: "ready",
+  problem: null,
+  rootUrl: `app://room/models/${ref.source}/${ref.id}/`,
+  backgroundUrl: "app://room/assets/background/room_bg.jpg",
+  ...patch,
+});
+
+const VIOLET_ENTRY = modelEntry(DEFAULT_MODEL, "Violet Gothic");
+const MINI_COSTUME_ENTRY = modelEntry(MINI_COSTUME, "Mini Costume");
+
+const CATALOG: ModelCatalog = {
+  entries: [
+    VIOLET_ENTRY,
+    MINI_COSTUME_ENTRY,
+    modelEntry(BROKEN_CLIP_CYCLE, "Broken Clip Cycle", { state: "invalid", problem: "clip-chain" }),
+  ],
+  userDir: "/Users/me/Library/Application Support/character-room/models",
+};
+
+const modelStore = (model: ModelRef): StoreData => storeWith({ settings: { ...DEFAULT_SETTINGS, display: { ...DEFAULT_SETTINGS.display, model } } });
+
+const modelsView = (patch: Partial<LocalPanelView["models"]> = {}): LocalPanelView["models"] => ({
+  catalog: CATALOG,
+  active: null,
+  reloading: false,
+  ...patch,
+});
+
+const modelSelectOf = (host: ParentNode): HTMLSelectElement | null => mark<HTMLSelectElement>(host, UI_MARKS.modelSelect);
+
+const optionsOf = (host: ParentNode) =>
+  Array.from(modelSelectOf(host)?.options ?? [], (option) => ({
+    text: option.textContent,
+    value: option.value,
+    disabled: option.disabled,
+    selected: option.selected,
+  }));
+
+describe("設定のパネル: モデルと衣装", () => {
+  it("th-panel-model-options: 選択の項目は一覧の並びで、ユーザーのモデルは（追加）付き、invalid は押せず理由付き", () => {
+    const { host } = mount("settings", { store: modelStore(DEFAULT_MODEL), models: modelsView() });
+    const options = optionsOf(host);
+    const optionTexts = options.map((option) => option.text);
+    expect(optionTexts).toEqual(["Violet Gothic", "Mini Costume（追加）", "Broken Clip Cycle（追加）（切り抜きの指定が連なっています）"]);
+    expect({
+      values: options.map((option) => option.value),
+      disabled: options.map((option) => option.disabled),
+      selected: options.map((option) => option.selected),
+    }).toEqual({
+      values: ["builtin:violet-gothic", "user:mini-costume", "user:broken-clip-cycle"],
+      disabled: [false, false, true],
+      selected: [true, false, false],
+    });
+    expect(optionTexts[1]).toBe(`${MINI_COSTUME_ENTRY.displayName}${UI_MESSAGES.modelUserSuffix}`);
+    expect(optionTexts[2]?.endsWith(`（${MODEL_PROBLEM_MESSAGES["clip-chain"]}）`)).toBe(true);
+  });
+
+  it("th-panel-model-options: 選んだモデルが一覧に無いと、先頭に「見つからないモデル: id」の押せない項目を選んだ状態で置く", () => {
+    const { host } = mount("settings", { store: modelStore({ source: "user", id: "gone-costume" }), models: modelsView() });
+    const [missing, ...listed] = optionsOf(host);
+    expect({ missing, listed: listed.map((option) => [option.value, option.selected]) }).toEqual({
+      missing: { text: `${UI_MESSAGES.modelMissing}gone-costume`, value: "user:gone-costume", disabled: true, selected: true },
+      listed: [
+        ["builtin:violet-gothic", false],
+        ["user:mini-costume", false],
+        ["user:broken-clip-cycle", false],
+      ],
+    });
+  });
+
+  it("th-panel-model-options: 一覧を取れない間（catalog が null）は、既定のモデルだけを出す", () => {
+    const { host } = mount("settings", { store: modelStore(DEFAULT_MODEL), models: modelsView({ catalog: null }) });
+    expect(optionsOf(host)).toEqual([{ text: DEFAULT_MODEL.id, value: "builtin:violet-gothic", disabled: false, selected: true }]);
+  });
+
+  it("th-panel-model-status: problem が null なら「表示中: 名前」、null でなければ既定で表示している旨と理由を出す。起動中（active が null）は空", () => {
+    const statusOf = (active: ActiveModel | null): string | null =>
+      textOf(mount("settings", { store: modelStore(MINI_COSTUME), models: modelsView({ active }) }).host, UI_MARKS.modelStatus);
+    const active: ActiveModel = { entry: MINI_COSTUME_ENTRY, requested: MINI_COSTUME, problem: null };
+    const fallback: ActiveModel = { entry: VIOLET_ENTRY, requested: MINI_COSTUME, problem: "model-not-found" };
+    expect([statusOf(active), statusOf(fallback)]).toEqual([
+      "表示中: Mini Costume",
+      "選んだモデルを読み込めないため、既定のモデルで表示しています: モデルが見つかりません",
+    ]);
+    expect(statusOf(null)).toBe("");
+  });
+
+  it("th-panel-model-actions: 項目を選ぶと selectModel に source と id が渡り、再読込とフォルダを開くが各 1 回呼ばれ、再読込中は再読込を押せない。案内に説明とフォルダのパスが出る", () => {
+    const { host, selectModel, reloadModels, openModelFolder } = mount("settings", {
+      store: modelStore(DEFAULT_MODEL),
+      models: modelsView(),
+    });
+    fill(modelSelectOf(host), "user:mini-costume");
+    mark<HTMLButtonElement>(host, UI_MARKS.modelReload)?.click();
+    mark<HTMLButtonElement>(host, UI_MARKS.modelFolderOpen)?.click();
+    const selected = selectModel.mock.calls[0]?.[0];
+    const reloads = reloadModels.mock.calls.length;
+    const opens = openModelFolder.mock.calls.length;
+
+    const reloading = mount("settings", { store: modelStore(DEFAULT_MODEL), models: modelsView({ reloading: true }) });
+    const reloadWhileReloading = mark<HTMLButtonElement>(reloading.host, UI_MARKS.modelReload);
+    const reloadDisabledWhileReloading = reloadWhileReloading?.disabled;
+    reloadWhileReloading?.click();
+
+    expect([selected, reloads, opens, reloadDisabledWhileReloading]).toEqual([{ source: "user", id: "mini-costume" }, 1, 1, true]);
+    expect({
+      selectCalls: selectModel.mock.calls.length,
+      reloadCallsWhileReloading: reloading.reloadModels.mock.calls.length,
+      idleReloadDisabled: mark<HTMLButtonElement>(host, UI_MARKS.modelReload)?.disabled,
+      folder: [textOf(host, UI_MARKS.modelFolder)?.includes(UI_MESSAGES.modelFolderGuide), textOf(host, UI_MARKS.modelFolder)?.includes(CATALOG.userDir)],
+      reloadLabel: textOf(host, UI_MARKS.modelReload),
+      openLabel: textOf(host, UI_MARKS.modelFolderOpen),
+    }).toEqual({
+      selectCalls: 1,
+      reloadCallsWhileReloading: 0,
+      idleReloadDisabled: false,
+      folder: [true, true],
+      reloadLabel: UI_MESSAGES.modelReload,
+      openLabel: UI_MESSAGES.modelFolderOpen,
+    });
+  });
+
+  it("th-panel-model-actions: 一覧を取れない間（catalog が null）は、案内の文だけでフォルダのパスは出ない。文字は HTML として解釈しない", () => {
+    const withoutCatalog = mount("settings", { models: modelsView({ catalog: null }) });
+    const markup = "<img src=x onerror=alert(1)>";
+    const hostile: ModelCatalog = { entries: [modelEntry(DEFAULT_MODEL, markup)], userDir: markup };
+    const withMarkup = mount("settings", { models: modelsView({ catalog: hostile }) });
+    expect({
+      guideOnly: textOf(withoutCatalog.host, UI_MARKS.modelFolder),
+      images: withMarkup.host.querySelectorAll("img").length,
+      folderText: textOf(withMarkup.host, UI_MARKS.modelFolder),
+      optionText: optionsOf(withMarkup.host)[0]?.text,
+    }).toEqual({
+      guideOnly: UI_MESSAGES.modelFolderGuide,
+      images: 0,
+      folderText: `${UI_MESSAGES.modelFolderGuide}${markup}`,
+      optionText: markup,
+    });
+  });
+
+  it("th-panel-model-form: model-select は表示の fieldset の中で画角の label の次の要素に在り、name を持たない。再読込とフォルダを開くは type=button で、保存する display.model は描いた時点の値のまま", () => {
+    const store = modelStore(MINI_COSTUME);
+    const { host, mutations } = mount("settings", { store, models: modelsView() });
+    const framingSelect = host.querySelector<HTMLSelectElement>('select[name="framing"]');
+    const modelSelect = modelSelectOf(host);
+    const reloadButton = mark<HTMLButtonElement>(host, UI_MARKS.modelReload);
+    const openButton = mark<HTMLButtonElement>(host, UI_MARKS.modelFolderOpen);
+    const displayFieldset = framingSelect?.closest("fieldset");
+    const settingsForm = host.querySelector<HTMLFormElement>(".settings-form");
+    const framingLabel = framingSelect?.closest("label");
+    const modelMarks = [UI_MARKS.modelStatus, UI_MARKS.modelReload, UI_MARKS.modelFolder, UI_MARKS.modelFolderOpen];
+
+    fill(modelSelect, "builtin:violet-gothic");
+    reloadButton?.click();
+    openButton?.click();
+    const savesBeforeSave = settingsUpdates(mutations).length;
+    control(host, "save")?.click();
+    const savedSettings = settingsUpdates(mutations)[0];
+
+    expect([
+      framingLabel?.nextElementSibling?.contains(modelSelect) ?? false,
+      displayFieldset?.contains(modelSelect) ?? false,
+      modelSelect?.hasAttribute("name") ?? true,
+      reloadButton?.type,
+      savedSettings?.display.model,
+    ]).toEqual([true, true, false, "button", store.settings.display.model]);
+    expect({
+      openType: openButton?.type,
+      inFramingLabel: framingLabel?.contains(modelSelect) ?? true,
+      inSettingsForm: settingsForm?.contains(modelSelect) ?? false,
+      marksInDisplay: modelMarks.map((name) => displayFieldset?.contains(mark(host, name)) ?? false),
+      savesBeforeSave,
+    }).toEqual({
+      openType: "button",
+      inFramingLabel: false,
+      inSettingsForm: true,
+      marksInDisplay: [true, true, true, true],
+      savesBeforeSave: 0,
+    });
   });
 });

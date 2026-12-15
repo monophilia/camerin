@@ -997,10 +997,25 @@ button:focus-visible {
   accent-color: var(--accent);
 }
 
-.tts-install-actions {
+.tts-install-actions,
+.model-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.model-status,
+.model-folder {
+  margin: 0;
+}
+
+.model-status:empty {
+  display: none;
+}
+
+.model-folder code {
+  display: block;
+  overflow-wrap: anywhere;
 }
 
 .tts-ethics {
