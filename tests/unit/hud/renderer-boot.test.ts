@@ -584,6 +584,19 @@ describe("renderer の組み立て: 依頼の作成", () => {
   });
 });
 
+describe("renderer の組み立て: 「Orca を開く」", () => {
+  it("開く操作が orca-app-missing を返すと、吹き出しに見つからなかった旨が出る。成功した時は出ない", async () => {
+    const { api } = await boot({ store: ORCA_STORE, link: "connected" });
+    click("orca-open-button");
+    await flush();
+    const afterSuccess = text("bubble");
+    api.orcaOpenReply.current = { ok: false, code: "orca-app-missing" };
+    click("orca-open-button");
+    await flush();
+    expect([afterSuccess, text("bubble")]).toEqual(["", "Orca.app が見つかりませんでした。設定でパスを確かめてください。"]);
+  });
+});
+
 describe("renderer の組み立て: 開いているパネルの描き直し", () => {
   const CHAT_STORE = storeWith({ chats: [chat("c1", true), chat("c2", false)], messages: [] });
 

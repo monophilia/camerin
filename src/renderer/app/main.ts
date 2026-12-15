@@ -39,6 +39,10 @@ export type BootDeps = {
 
 const NO_MCP: McpInfo = { state: "disabled", url: "", token: "" };
 
+const LABELS = {
+  orcaMissing: "Orca.app が見つかりませんでした。設定でパスを確かめてください。",
+} as const;
+
 const SCENE_REJECTED: Result<SceneHandles, SceneBootFailure> = { ok: false, code: "asset-load-failed" };
 
 const isOrcaPanel = (panel: PanelId): boolean => LAUNCHER_ITEMS[panel].group === "orca";
@@ -113,6 +117,15 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     }
   };
 
+  const openOrca = async (): Promise<void> => {
+    try {
+      const reply = await api.orcaOpen();
+      if (!reply.ok) shell.setBubble(LABELS.orcaMissing, false);
+    } catch {
+      return;
+    }
+  };
+
   const prepare = (panel: PanelId): Promise<void> => {
     if (panel === "weather") return loadWeather();
     if (panel === "settings") return loadMcp();
@@ -138,7 +151,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const orcaActions: OrcaPanelActions = {
     mutate,
     openOrca: () => {
-      void api.orcaOpen();
+      void openOrca();
     },
     selectChat: (chatId) => {
       selectedChat.current = chatId;
