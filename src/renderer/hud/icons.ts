@@ -1,6 +1,6 @@
 import type { PanelId, WeatherIcon } from "../../contract/types";
 
-type IconName = PanelId | WeatherIcon | "menu" | "close" | "refresh";
+type IconName = PanelId | WeatherIcon | "menu" | "close" | "refresh" | "send" | "check";
 type Shape = readonly [tag: "path" | "circle" | "line", attributes: Readonly<Record<string, string>>];
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -27,7 +27,6 @@ const SHAPES: Readonly<Record<IconName, readonly Shape[]>> = {
   settings: [path("M4 7h16M4 12h16M4 17h16"), circle(9, 7, 2, true), circle(15, 12, 2, true), circle(10, 17, 2, true)],
   tasks: [box(4, 4, 16, 16, 2.5), path("M8 9.5l2 2 4.5-4.5M8 15.5h8")],
   notices: [path("M18 8a6 6 0 0 0-12 0c0 7-3 8.5-3 8.5h18s-3-1.5-3-8.5"), path("M13.7 20a2 2 0 0 1-3.4 0")],
-  requests: [path("M21 14a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z"), path("M8 9h8M8 12.5h5")],
   clear: [circle(12, 12, 4), path("M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41")],
   "mostly-clear": [circle(9, 9, 3.2), path("M9 2.5v1.5M2.5 9H4M4.6 4.6l1.1 1.1M13.4 4.6l-1.1 1.1"), path("M20 19h-8.5a3.2 3.2 0 1 1 .6-6.34A4.2 4.2 0 0 1 20 19Z")],
   "partly-cloudy": [
@@ -47,6 +46,13 @@ const SHAPES: Readonly<Record<IconName, readonly Shape[]>> = {
   menu: [line(4, 7, 20, 7), line(4, 12, 16, 12), line(4, 17, 20, 17)],
   close: [line(18, 6, 6, 18), line(6, 6, 18, 18)],
   refresh: [path("M21 12a9 9 0 1 1-3-6.7L21 8"), path("M21 3v5h-5")],
+  chat: [path("M21 14a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z"), path("M8 9h8M8 12.5h5")],
+  todo: [box(3, 5, 6, 6, 1.5), path("M3 17l2 2 4-4M13 6h8M13 12h8M13 18h8")],
+  send: [
+    path("M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11Z"),
+    path("M21.854 2.147L10.914 13.086"),
+  ],
+  check: [path("M20 6L9 17l-5-5")],
 };
 
 const SVG_ATTRIBUTES: Readonly<Record<string, string>> = {
