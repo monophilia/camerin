@@ -7,26 +7,41 @@ import type {
   Json,
   McpInfo,
   OrcaFailure,
+  PostalLookupPort,
   RawFeed,
   RendererBoot,
   Result,
   WeatherView,
 } from "../../contract/types";
-import { isSpeechTrigger, isStoreMutation } from "../../shared/guards/ipc";
+import {
+  isOrcaAnswerRequest,
+  isOrcaSendChatRequest,
+  isOrcaSendTodoRequest,
+  isOrcaWatchChatRequest,
+  isPostalLookupRequest,
+  isSpeechTrigger,
+  isStoreMutation,
+} from "../../shared/guards/ipc";
 import { isBoolean } from "../../shared/guards/primitives";
+import type { OrcaSend } from "../services/orca-send";
 import type { SpeechService } from "../services/speech";
 import type { StoreService } from "../services/store-service";
+import type { TtsInstall } from "../services/tts-install";
 
 export type IpcDeps = {
   readonly store: Pick<StoreService, "snapshot" | "mutate">;
   readonly speech: Pick<SpeechService, "request">;
   readonly weather: { get(refresh: boolean): Promise<Result<WeatherView, FeedFailure>> };
   readonly news: FeedProvider<readonly RawFeed[]>;
+  readonly orcaSend: OrcaSend;
+  readonly postalLookup: PostalLookupPort;
+  readonly ttsInstall: Pick<TtsInstall, "status" | "start" | "cancel" | "remove">;
   mcpInfo(): Promise<McpInfo>;
   mcpRegenerateToken(): Promise<McpInfo>;
   windowHide(): void;
   rendererReady(): RendererBoot;
   orcaOpen(): Promise<Result<true, OrcaFailure>>;
+  orcaWatchChat(chatId: string | null): void;
 };
 
 export type IpcSenderEvent = { readonly senderFrame: { readonly url: string } | null };
@@ -57,6 +72,23 @@ const routesOf = (deps: IpcDeps): Routes => ({
   },
   [IPC_INVOKE.rendererReady]: async () => deps.rendererReady(),
   [IPC_INVOKE.orcaOpen]: async () => deps.orcaOpen(),
+  [IPC_INVOKE.orcaSendChat]: async (payload) => (isOrcaSendChatRequest(payload) ? deps.orcaSend.sendChat(payload) : INVALID),
+  [IPC_INVOKE.orcaAnswer]: async (payload) => (isOrcaAnswerRequest(payload) ? deps.orcaSend.answer(payload) : INVALID),
+  [IPC_INVOKE.orcaSendTodo]: async (payload) => (isOrcaSendTodoRequest(payload) ? deps.orcaSend.sendTodo(payload) : INVALID),
+  [IPC_INVOKE.orcaWatchChat]: async (payload) => {
+    if (!isOrcaWatchChatRequest(payload)) return INVALID;
+    deps.orcaWatchChat(payload.chatId);
+    return null;
+  },
+  [IPC_INVOKE.placeLookupPostal]: async (payload) =>
+    isPostalLookupRequest(payload) ? deps.postalLookup.lookup(payload.postal) : INVALID,
+  [IPC_INVOKE.ttsInstallStatus]: async () => ({ ok: true, value: await deps.ttsInstall.status() }),
+  [IPC_INVOKE.ttsInstallStart]: async () => deps.ttsInstall.start(),
+  [IPC_INVOKE.ttsInstallCancel]: async () => {
+    deps.ttsInstall.cancel();
+    return { ok: true, value: true };
+  },
+  [IPC_INVOKE.ttsInstallRemove]: async () => deps.ttsInstall.remove(),
 });
 
 export const registerIpc = (ipc: IpcRegistrar, deps: IpcDeps): void => {
