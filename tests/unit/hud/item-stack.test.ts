@@ -1,0 +1,121 @@
+import { describe, expect, it } from "vitest";
+import { EMPTY_ORCA } from "../../../src/contract/types";
+import type { ItemStatus, OrcaData, OrcaItem, OrcaQuestion } from "../../../src/contract/types";
+import { createItemStack } from "../../../src/renderer/hud/item-stack";
+
+const AT = "2026-12-15T09:00:00.000Z";
+const LATER = "2026-12-15T09:05:00.000Z";
+
+const item = (number: number, title: string, status: ItemStatus, updatedAt = AT): OrcaItem => ({
+  number,
+  title,
+  description: "",
+  doneMeans: "",
+  status,
+  chatId: null,
+  updatedAt,
+});
+
+const question = (patch: Partial<OrcaQuestion> & Pick<OrcaQuestion, "id">): OrcaQuestion => ({
+  itemNumber: null,
+  text: "どれにしますか",
+  options: [
+    { label: "案A", detail: null },
+    { label: "案B", detail: null },
+  ],
+  recommended: null,
+  multi: false,
+  allowFreeText: true,
+  askedAt: AT,
+  answered: false,
+  ...patch,
+});
+
+const mount = () => {
+  const root = document.createElement("div");
+  document.body.replaceChildren(root);
+  const stack = createItemStack(root, { answer: () => undefined, openOrca: () => undefined });
+  const render = (next: Partial<OrcaData>): void => {
+    stack.render({ ...EMPTY_ORCA, ...next }, "connected");
+  };
+  return { root, render };
+};
+
+const freeText = (root: ParentNode, questionId: string): HTMLInputElement | null =>
+  root.querySelector<HTMLInputElement>(`[data-question-id="${questionId}"] [name="free-text"]`);
+
+const optionsOf = (root: ParentNode, questionId: string): readonly HTMLInputElement[] =>
+  Array.from(root.querySelectorAll<HTMLInputElement>(`[data-question-id="${questionId}"] [name="option"]`));
+
+const titlesOf = (root: ParentNode): readonly (string | null)[] =>
+  Array.from(root.querySelectorAll('[data-card="item"] .card-title'), (title) => title.textContent);
+
+const typeInto = (input: HTMLInputElement | null, value: string): void => {
+  if (input === null) return;
+  input.value = value;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+};
+
+describe("item スタックの再描画で、入力中の質問が保たれる", () => {
+  it("入力中の質問を持つ item の updatedAt だけが変わっても、選択と自由入力の書きかけが残る", () => {
+    const { root, render } = mount();
+    const questions = [question({ id: "q1", itemNumber: 1 })];
+    render({ items: [item(1, "確認", "needs-you")], questions });
+    optionsOf(root, "q1")[1]?.click();
+    typeInto(freeText(root, "q1"), "書きかけ");
+    render({ items: [item(1, "確認", "needs-you", LATER)], questions });
+    expect([optionsOf(root, "q1").map((option) => option.checked), freeText(root, "q1")?.value]).toEqual([
+      [false, true],
+      "書きかけ",
+    ]);
+  });
+
+  it("同じ item に 2 つ目の質問が足されても、1 つ目の質問の書きかけが残り、2 つ目の質問も出る", () => {
+    const { root, render } = mount();
+    const first = question({ id: "q1", itemNumber: 1 });
+    render({ items: [item(1, "確認", "needs-you")], questions: [first] });
+    typeInto(freeText(root, "q1"), "書きかけ");
+    render({ items: [item(1, "確認", "needs-you")], questions: [first, question({ id: "q2", itemNumber: 1 })] });
+    expect([freeText(root, "q1")?.value, freeText(root, "q2")?.value]).toEqual(["書きかけ", ""]);
+  });
+
+  it("item の題が変わると題は更新され、入力中の質問の書きかけは残る", () => {
+    const { root, render } = mount();
+    const questions = [question({ id: "q1", itemNumber: 1 })];
+    render({ items: [item(1, "確認", "needs-you")], questions });
+    typeInto(freeText(root, "q1"), "書きかけ");
+    render({ items: [item(1, "題が変わった", "needs-you")], questions });
+    expect([titlesOf(root), freeText(root, "q1")?.value]).toEqual([["題が変わった"], "書きかけ"]);
+  });
+
+  it("同じカードの別の質問が回答済みになっても、まだ答えていない質問の書きかけが残る", () => {
+    const { root, render } = mount();
+    const answeredLater = question({ id: "q1", itemNumber: 1 });
+    const typing = question({ id: "q2", itemNumber: 1 });
+    render({ items: [item(1, "確認", "needs-you")], questions: [answeredLater, typing] });
+    typeInto(freeText(root, "q2"), "書きかけ");
+    render({ items: [item(1, "確認", "needs-you")], questions: [{ ...answeredLater, answered: true }, typing] });
+    expect([
+      root.querySelectorAll('[data-question-id="q1"] .question-answered').length,
+      freeText(root, "q2")?.value,
+    ]).toEqual([1, "書きかけ"]);
+  });
+
+  it("item に付かない質問のカードでも、再描画で書きかけが残る", () => {
+    const { root, render } = mount();
+    const free = question({ id: "q-free" });
+    render({ questions: [free] });
+    typeInto(freeText(root, "q-free"), "書きかけ");
+    render({ questions: [free] });
+    expect(freeText(root, "q-free")?.value).toBe("書きかけ");
+  });
+
+  it("聞き直された質問（askedAt が変わった同じ ID）は、新しい質問として作り直される", () => {
+    const { root, render } = mount();
+    const items = [item(1, "確認", "needs-you")];
+    render({ items, questions: [question({ id: "q1", itemNumber: 1 })] });
+    typeInto(freeText(root, "q1"), "古い書きかけ");
+    render({ items, questions: [question({ id: "q1", itemNumber: 1, askedAt: LATER })] });
+    expect(freeText(root, "q1")?.value).toBe("");
+  });
+});
