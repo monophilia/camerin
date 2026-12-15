@@ -1,10 +1,4 @@
-import {
-  FIELD_CHAR_LIMITS,
-  REQUEST_KINDS,
-  REQUEST_PRIORITIES,
-  UI_ATTRIBUTE,
-  UI_MESSAGES,
-} from "../../contract/types";
+import { UI_ATTRIBUTE, UI_MESSAGES } from "../../contract/types";
 import type {
   ChatMessage,
   ChatState,
@@ -15,8 +9,6 @@ import type {
   OrcaTask,
   OutboxState,
   PanelId,
-  RequestItem,
-  RequestStatus,
   StoreData,
   StoreMutation,
   TaskState,
@@ -45,18 +37,6 @@ const LABELS = {
   noticesEmpty: "通知はありません。",
   chatsEmpty: "チャットはまだありません。",
   chats: "チャット",
-  requestForm: "依頼を作る",
-  requestList: "登録済みの依頼",
-  message: "メッセージ",
-  send: "送信",
-  title: "件名",
-  kind: "種別",
-  priority: "優先度",
-  detail: "内容",
-  destination: "送り先のチャット",
-  noDestination: "指定なし",
-  create: "依頼する",
-  claimedBy: "担当",
 } as const;
 
 const TASK_STATE_LABELS: Readonly<Record<TaskState, string>> = {
@@ -79,17 +59,13 @@ const CHAT_STATE_LABELS: Readonly<Record<ChatState, string>> = {
   closed: "終了",
 };
 
-const REQUEST_STATUS_LABELS: Readonly<Record<RequestStatus, string>> = {
-  open: "未着手",
-  claimed: "対応中",
-  done: "完了",
-};
-
 const OUTBOX_STATE_LABELS: Readonly<Record<OutboxState, string>> = {
   queued: UI_MESSAGES.outboxQueued,
   pulled: UI_MESSAGES.outboxPulled,
   acked: UI_MESSAGES.outboxAcked,
 };
+
+const pad2 = (value: number): string => String(value).padStart(2, "0");
 
 const make = <K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -101,12 +77,6 @@ const make = <K extends keyof HTMLElementTagNameMap>(
   element.append(...children.map((child) => (typeof child === "string" ? document.createTextNode(child) : child)));
   return element;
 };
-
-const labeled = (label: string, control: HTMLElement): HTMLLabelElement =>
-  make("label", { class: "field" }, [make("span", {}, [label]), control]);
-
-const submitButton = (name: string, label: string): HTMLButtonElement =>
-  make("button", { type: "submit", name }, [label]);
 
 const empty = (message: string): HTMLElement => make("p", { class: "panel-empty", role: "status" }, [message]);
 
@@ -144,37 +114,29 @@ const noticesPanel = (notices: readonly OrcaNotice[], actions: OrcaPanelActions)
   return [rows.length === 0 ? empty(LABELS.noticesEmpty) : make("ul", { class: "panel-list" }, rows), openButton(actions)];
 };
 
+const messageTime = (at: string): readonly HTMLElement[] => {
+  const date = new Date(at);
+  return Number.isNaN(date.getTime())
+    ? []
+    : [make("time", { class: "chat-message-time", datetime: at }, [`${pad2(date.getHours())}:${pad2(date.getMinutes())}`])];
+};
+
 const chatMessageRow = (entry: ChatMessage, states: ReadonlyMap<string, OutboxState>): HTMLElement =>
   make("li", { class: "chat-message", "data-role": entry.role }, [
     make("span", { class: "chat-message-text" }, [entry.text]),
+    ...messageTime(entry.at),
     ...(entry.role === "user" ? outboxState(states.get(entry.id)) : []),
   ]);
 
-const chatView = (chat: OrcaChat, store: StoreData, actions: OrcaPanelActions): HTMLElement => {
+const chatView = (chat: OrcaChat, store: StoreData): HTMLElement => {
   const states = new Map(store.orca.outbox.flatMap((entry) => (entry.kind === "message" ? [[entry.messageId, entry.state] as const] : [])));
   const rows = store.orca.messages.filter((entry) => entry.chatId === chat.id).map((entry) => chatMessageRow(entry, states));
-  const input = make("input", {
-    type: "text",
-    name: "chat-text",
-    maxlength: String(FIELD_CHAR_LIMITS.text),
-    autocomplete: "off",
-    "aria-label": LABELS.message,
-  });
-  const form = make("form", { class: "chat-form" }, [input, submitButton("chat-send", LABELS.send)]);
-  form.addEventListener("submit", (event) => {
-    event.preventDefault();
-    const text = input.value.trim();
-    if (text === "" || text.length > FIELD_CHAR_LIMITS.text) return;
-    actions.mutate({ op: "chat.send", chatId: chat.id, text });
-    form.reset();
-  });
   return make("section", { [UI_ATTRIBUTE]: CHAT_VIEW, class: "chat-view", "aria-label": chat.title }, [
-    make("ul", { class: "panel-list chat-messages" }, rows),
-    form,
+    rows.length === 0 ? empty(UI_MESSAGES.chatEmpty) : make("ul", { class: "panel-list chat-messages" }, rows),
   ]);
 };
 
-const chatList = (chats: readonly OrcaChat[], selected: OrcaChat | undefined, actions: OrcaPanelActions): HTMLElement => {
+const chatList = (chats: readonly OrcaChat[], selected: OrcaChat, actions: OrcaPanelActions): HTMLElement => {
   const rows = chats.map((chat) => {
     const select = make("button", {
       type: "button",
@@ -182,9 +144,10 @@ const chatList = (chats: readonly OrcaChat[], selected: OrcaChat | undefined, ac
       class: "chat-select",
       "data-chat-id": chat.id,
       "data-state": chat.state,
-      "aria-pressed": String(chat.id === selected?.id),
+      "aria-pressed": String(chat.id === selected.id),
     }, [
       make("span", { class: "chat-title" }, [chat.title]),
+      ...(chat.isHome ? [make("span", { class: "chat-home" }, [UI_MESSAGES.chatHome])] : []),
       make("span", { class: "chat-state" }, [CHAT_STATE_LABELS[chat.state]]),
       ...(chat.summary === null ? [] : [make("span", { class: "chat-summary" }, [chat.summary])]),
     ]);
@@ -194,72 +157,11 @@ const chatList = (chats: readonly OrcaChat[], selected: OrcaChat | undefined, ac
   return make("ul", { class: "panel-list chat-list" }, rows);
 };
 
-const requestForm = (chats: readonly OrcaChat[], selected: OrcaChat | undefined, actions: OrcaPanelActions): HTMLFormElement => {
-  const title = make("input", { type: "text", name: "request-title", maxlength: String(FIELD_CHAR_LIMITS.title), autocomplete: "off" });
-  const kind = make("select", { name: "request-kind" }, REQUEST_KINDS.map((value) => make("option", { value }, [value])));
-  const priority = make("select", { name: "request-priority" }, REQUEST_PRIORITIES.map((value) => make("option", { value }, [value])));
-  const detail = make("textarea", { name: "request-detail", rows: "3", maxlength: String(FIELD_CHAR_LIMITS.detail) });
-  const destination = make("select", { name: "request-chat" }, [
-    make("option", { value: "" }, [LABELS.noDestination]),
-    ...chats.map((chat) => make("option", chat.id === selected?.id ? { value: chat.id, selected: "" } : { value: chat.id }, [chat.title])),
-  ]);
-  const form = make("form", { class: "panel-form" }, [
-    labeled(LABELS.title, title),
-    labeled(LABELS.kind, kind),
-    labeled(LABELS.priority, priority),
-    labeled(LABELS.detail, detail),
-    labeled(LABELS.destination, destination),
-    submitButton("request-create", LABELS.create),
-  ]);
-  form.addEventListener("submit", (event) => {
-    event.preventDefault();
-    const requestTitle = title.value.trim();
-    const requestDetail = detail.value.trim();
-    const requestKind = REQUEST_KINDS.find((value) => value === kind.value);
-    const requestPriority = REQUEST_PRIORITIES.find((value) => value === priority.value);
-    const invalid =
-      requestTitle === "" ||
-      requestTitle.length > FIELD_CHAR_LIMITS.title ||
-      requestDetail.length > FIELD_CHAR_LIMITS.detail ||
-      requestKind === undefined ||
-      requestPriority === undefined;
-    if (invalid) return;
-    actions.mutate({
-      op: "request.create",
-      title: requestTitle,
-      kind: requestKind,
-      priority: requestPriority,
-      detail: requestDetail,
-      chatId: destination.value === "" ? null : destination.value,
-    });
-    form.reset();
-  });
-  return form;
-};
-
-const requestRow = (request: RequestItem, states: ReadonlyMap<string, OutboxState>): HTMLElement =>
-  make("li", { class: "request-row", "data-status": request.status }, [
-    make("span", { class: "request-title" }, [request.title]),
-    make("span", { class: "request-meta" }, [`${request.kind} · ${request.priority}`]),
-    make("span", { class: "request-status" }, [REQUEST_STATUS_LABELS[request.status]]),
-    ...(request.claimedBy === null ? [] : [make("span", { class: "request-claimed-by" }, [`${LABELS.claimedBy} ${request.claimedBy}`])]),
-    ...outboxState(states.get(request.id)),
-    make("ul", { class: "request-replies" }, request.replies.map((reply) => make("li", { class: "request-reply" }, [reply.text]))),
-  ]);
-
-const requestsPanel = (view: OrcaPanelView, actions: OrcaPanelActions): readonly HTMLElement[] => {
-  const { store } = view;
-  const chats = store.orca.chats.toSorted((a, b) => Number(b.isHome) - Number(a.isHome));
+const chatPanel = (view: OrcaPanelView, actions: OrcaPanelActions): readonly HTMLElement[] => {
+  const chats = view.store.orca.chats.toSorted((a, b) => Number(b.isHome) - Number(a.isHome));
   const selected = chats.find((chat) => chat.id === view.selectedChatId) ?? chats[0];
-  const states = new Map(store.orca.outbox.flatMap((entry) => (entry.kind === "request" ? [[entry.requestId, entry.state] as const] : [])));
-  const chatSection =
-    selected === undefined
-      ? [empty(LABELS.chatsEmpty)]
-      : [chatList(chats, selected, actions), chatView(selected, store, actions)];
   return [
-    section(LABELS.chats, chatSection),
-    section(LABELS.requestForm, [requestForm(chats, selected, actions)]),
-    section(LABELS.requestList, [make("ul", { class: "panel-list" }, store.requests.toReversed().map((request) => requestRow(request, states)))]),
+    section(LABELS.chats, selected === undefined ? [empty(LABELS.chatsEmpty)] : [chatList(chats, selected, actions), chatView(selected, view.store)]),
     openButton(actions),
   ];
 };
@@ -270,11 +172,12 @@ export const renderOrcaPanel = (panel: PanelId, view: OrcaPanelView, actions: Or
       return tasksPanel(view.store.orca.tasks, actions);
     case "notices":
       return noticesPanel(view.store.orca.notices, actions);
-    case "requests":
-      return requestsPanel(view, actions);
+    case "chat":
+      return chatPanel(view, actions);
     case "schedule":
     case "news":
     case "settings":
+    case "todo":
       return [];
   }
 };

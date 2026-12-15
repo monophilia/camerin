@@ -206,7 +206,17 @@ describe("hud launcher", () => {
 
   const handleOf = (root: ParentNode): HTMLElement | null => root.querySelector<HTMLElement>(selectorOf(UI_MARKS.launcherHandle));
 
-  it("th-launcher-items: 未接続では 予定・ニュース・設定 の 3 項目、接続中は タスク・通知・依頼チャット を足した 6 項目で、天気とログインと「閉じる」は無い", () => {
+  it("th-launcher-ids: メニューの項目は、接続中は 予定・ニュース・設定・タスク・通知・チャット、未接続は 予定・ニュース・設定 で、Todo は無い", () => {
+    const { root, launcher } = makeLauncher();
+    const labels = (): readonly (string | null)[] => Array.from(root.querySelectorAll(".launcher-item-label"), (label) => label.textContent);
+    const disconnected = labels();
+    launcher.setLink("connected");
+    const connected = labels();
+    expect([connected, disconnected]).toEqual([["予定", "ニュース", "設定", "タスク", "通知", "チャット"], ["予定", "ニュース", "設定"]]);
+    expect(root.querySelector(selectorOf(itemMark("todo")))).toBeNull();
+  });
+
+  it("th-launcher-items: 未接続では 予定・ニュース・設定 の 3 項目、接続中は タスク・通知・チャット を足した 6 項目で、天気とログインと「閉じる」は無い", () => {
     const { root, launcher } = makeLauncher();
     const disconnected = itemMarks(root);
     launcher.setLink("connected");

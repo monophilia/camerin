@@ -1,14 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  EMPTY_ORCA,
-  EMPTY_STORE,
-  FIELD_CHAR_LIMITS,
-  ORCA_ONLY_UI,
-  REQUEST_KINDS,
-  REQUEST_PRIORITIES,
-  UI_ATTRIBUTE,
-  UI_MESSAGES,
-} from "../../../src/contract/types";
+import { EMPTY_ORCA, EMPTY_STORE, FIELD_CHAR_LIMITS, ORCA_ONLY_UI, UI_ATTRIBUTE, UI_MESSAGES } from "../../../src/contract/types";
 import type {
   ChatMessage,
   ItemStatus,
@@ -23,14 +14,12 @@ import type {
   OutboxEntry,
   OutboxState,
   PanelId,
-  RequestItem,
   StoreMutation,
   TaskState,
 } from "../../../src/contract/types";
 import { createItemStack } from "../../../src/renderer/hud/item-stack";
 import { renderOrcaPanel } from "../../../src/renderer/hud/panels-orca";
 import type { OrcaPanelActions, OrcaPanelView } from "../../../src/renderer/hud/panels-orca";
-import { isStoreMutation } from "../../../src/shared/guards/ipc";
 
 const AT = "2026-12-15T09:00:00.000Z";
 
@@ -41,6 +30,8 @@ const ITEM_STACK = orcaMark("item-stack");
 const QUESTION_CARD = orcaMark("question-card");
 
 const selectorOf = (mark: string): string => `[${UI_ATTRIBUTE}="${mark}"]`;
+
+const settled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 const task = (id: string, title: string, state: TaskState): OrcaTask => ({
   id,
@@ -70,12 +61,12 @@ const chat = (id: string, title: string, isHome: boolean, summary: string | null
   lastActivityAt: AT,
 });
 
-const message = (id: string, chatId: string, role: ChatMessage["role"], text: string): ChatMessage => ({
+const message = (id: string, chatId: string, role: ChatMessage["role"], text: string, at = AT): ChatMessage => ({
   id,
   chatId,
   role,
   text,
-  at: AT,
+  at,
 });
 
 const messageEntry = (messageId: string, chatId: string, state: OutboxState): OutboxEntry => ({
@@ -86,32 +77,6 @@ const messageEntry = (messageId: string, chatId: string, state: OutboxState): Ou
   chatId,
   messageId,
   text: "",
-});
-
-const requestEntry = (requestId: string, state: OutboxState): OutboxEntry => ({
-  id: `outbox-${requestId}`,
-  kind: "request",
-  state,
-  createdAt: AT,
-  requestId,
-  chatId: null,
-  title: "",
-  requestKind: "調査",
-  priority: "中",
-  detail: "",
-});
-
-const requestItem = (patch: Partial<RequestItem>): RequestItem => ({
-  id: "r1",
-  title: "調査してください",
-  kind: "調査",
-  priority: "中",
-  detail: "",
-  createdAt: AT,
-  status: "open",
-  claimedBy: null,
-  replies: [],
-  ...patch,
 });
 
 const item = (number: number, title: string, status: ItemStatus): OrcaItem => ({
@@ -152,18 +117,14 @@ const control = <T extends HTMLElement = HTMLInputElement>(scope: ParentNode, na
 const textsOf = (scope: ParentNode, selector: string): readonly (string | null)[] =>
   Array.from(scope.querySelectorAll(selector), (element) => element.textContent);
 
-const mountPanel = (
-  panel: PanelId,
-  orca: Partial<OrcaData> = {},
-  options: { readonly requests?: readonly RequestItem[]; readonly selectedChatId?: string | null } = {},
-) => {
+const mountPanel = (panel: PanelId, orca: Partial<OrcaData> = {}, options: { readonly selectedChatId?: string | null } = {}) => {
   const mutations: StoreMutation[] = [];
   const openOrca = vi.fn<() => void>();
   const host = document.createElement("div");
   document.body.replaceChildren(host);
   const state: { view: OrcaPanelView } = {
     view: {
-      store: { ...EMPTY_STORE, requests: options.requests ?? [], orca: { ...EMPTY_ORCA, ...orca } },
+      store: { ...EMPTY_STORE, orca: { ...EMPTY_ORCA, ...orca } },
       selectedChatId: options.selectedChatId ?? null,
     },
   };
@@ -192,6 +153,7 @@ const mountStack = (orca: Partial<OrcaData> = {}, link: OrcaLinkState = "connect
   const stack = createItemStack(root, {
     answer: (questionId, selected, freeText) => {
       answers.push([questionId, selected, freeText]);
+      return Promise.resolve(true);
     },
     openOrca,
   });
@@ -247,33 +209,51 @@ describe("通知のパネル", () => {
   });
 });
 
-describe("依頼・チャットのパネル", () => {
+describe("チャットのパネル", () => {
   const chats = [chat("c2", "調査", false, "調べています"), chat("c1", "Home", true)];
   const messages = [
     message("m1", "c1", "bot", "おはよう"),
     message("m2", "c2", "bot", "こんにちは"),
     message("m3", "c2", "user", "よろしく"),
   ];
+  const listOf = (host: ParentNode): readonly string[] =>
+    Array.from(host.querySelectorAll('[name="chat-select"]'), (row) =>
+      [row.querySelector(".chat-title")?.textContent, row.querySelector(".chat-home")?.textContent].filter((text) => text !== undefined).join(" "),
+    );
 
-  it("チャットの一覧は Home が先頭で、選んだチャットのメッセージだけが出て、送信で chat.send が渡る", () => {
-    const { host, mutations } = mountPanel("requests", { chats, messages });
-    const titles = textsOf(host, '[name="chat-select"] .chat-title');
+  it("th-chat-panel: ホームを先頭にした一覧と選んだチャットの履歴を出し、入力欄と依頼のフォームを持たない。at が空のメッセージは時刻を出さない", () => {
+    const { host } = mountPanel("chat", {
+      chats: [chat("c2", "c2", false), chat("c1", "Home", true)],
+      messages: [message("m1", "c1", "bot", "おはよう", ""), message("m2", "c2", "user", "よろしく", "")],
+    });
+    expect({
+      list: listOf(host),
+      inputs: host.querySelectorAll("input, textarea, select, form").length,
+      times: host.querySelectorAll("time").length,
+    }).toEqual({ list: ["Home ホーム", "c2"], inputs: 0, times: 0 });
+    expect(textsOf(host, `${selectorOf(CHAT_VIEW)} .chat-message-text`)).toEqual(["おはよう"]);
+  });
+
+  it("th-chat-panel: ホームの印は UI_MESSAGES.chatHome で、ホーム以外には付かない", () => {
+    const { host } = mountPanel("chat", { chats, messages });
+    expect(textsOf(host, ".chat-home")).toEqual([UI_MESSAGES.chatHome]);
+  });
+
+  it("th-chat-panel: 一覧は Home が先頭で、選んだチャットのメッセージだけが履歴に出る。選ぶと selectChat が呼ばれて履歴が替わる", () => {
+    const { host, mutations } = mountPanel("chat", { chats, messages });
     const homeTexts = textsOf(host, `${selectorOf(CHAT_VIEW)} .chat-message-text`);
     host.querySelector<HTMLElement>('[name="chat-select"][data-chat-id="c2"]')?.click();
     const shownTexts = textsOf(host, `${selectorOf(CHAT_VIEW)} .chat-message-text`);
-    fill(control(host, "chat-text"), "進めて");
-    control<HTMLButtonElement>(host, "chat-send")?.click();
-    expect([titles[0], homeTexts, shownTexts.slice(0, 1), mutations]).toEqual([
-      "Home",
-      ["おはよう"],
-      ["こんにちは"],
-      [{ op: "chat.send", chatId: "c2", text: "進めて" }],
-    ]);
-    expect(mutations.every(isStoreMutation)).toBe(true);
+    expect([listOf(host)[0], homeTexts, shownTexts, mutations]).toEqual(["Home ホーム", ["おはよう"], ["こんにちは", "よろしく"], []]);
+  });
+
+  it("th-chat-panel: 選んだチャットが一覧に無い時は先頭（ホーム）の履歴を出す", () => {
+    const { host } = mountPanel("chat", { chats, messages }, { selectedChatId: "gone" });
+    expect(textsOf(host, `${selectorOf(CHAT_VIEW)} .chat-message-text`)).toEqual(["おはよう"]);
   });
 
   it("チャットの一覧に、題・状態・最新の要約が出る", () => {
-    const { host } = mountPanel("requests", { chats, messages });
+    const { host } = mountPanel("chat", { chats, messages });
     const rows = Array.from(host.querySelectorAll('[name="chat-select"]'), (row) => [
       row.querySelector(".chat-title")?.textContent,
       row.getAttribute("data-state"),
@@ -287,7 +267,7 @@ describe("依頼・チャットのパネル", () => {
 
   it("送ったメッセージに、回収キューの状態（送信待ち・回収済み・受領済み）が出る", () => {
     const sent = [message("u1", "c1", "user", "一つ目"), message("u2", "c1", "user", "二つ目"), message("u3", "c1", "user", "三つ目")];
-    const { host } = mountPanel("requests", {
+    const { host } = mountPanel("chat", {
       chats,
       messages: [...sent, message("b1", "c1", "bot", "返事")],
       outbox: [messageEntry("u1", "c1", "queued"), messageEntry("u2", "c1", "pulled"), messageEntry("u3", "c1", "acked")],
@@ -296,81 +276,34 @@ describe("依頼・チャットのパネル", () => {
     expect(stateLabels).toEqual([UI_MESSAGES.outboxQueued, UI_MESSAGES.outboxPulled, UI_MESSAGES.outboxAcked]);
   });
 
-  it("依頼を作ると、件名・種別・優先度・内容・送り先のチャットが request.create で渡る", () => {
-    const { host, mutations } = mountPanel("requests", { chats, messages });
-    fill(control(host, "request-title"), "調査");
-    fill(control<HTMLSelectElement>(host, "request-kind"), "調査");
-    fill(control<HTMLSelectElement>(host, "request-priority"), "高");
-    fill(control<HTMLTextAreaElement>(host, "request-detail"), "詳細");
-    fill(control<HTMLSelectElement>(host, "request-chat"), "c2");
-    control<HTMLButtonElement>(host, "request-create")?.click();
-    expect(mutations).toEqual([{ op: "request.create", title: "調査", kind: "調査", priority: "高", detail: "詳細", chatId: "c2" }]);
-    expect(mutations.every(isStoreMutation)).toBe(true);
+  it("th-chat-panel: at が在るメッセージは、その時刻を time 要素に出す", () => {
+    const { host } = mountPanel("chat", { chats, messages: [message("m1", "c1", "bot", "おはよう", AT), message("m2", "c1", "bot", "続き", "")] });
+    const times = Array.from(host.querySelectorAll("time"), (element) => element.getAttribute("datetime"));
+    expect(times).toEqual([AT]);
   });
 
-  it("件名が空の依頼は渡さない", () => {
-    const { host, mutations } = mountPanel("requests", { chats, messages });
-    fill(control<HTMLTextAreaElement>(host, "request-detail"), "詳細だけ");
-    const create = control<HTMLButtonElement>(host, "request-create");
-    create?.click();
-    expect([create !== null, mutations]).toEqual([true, []]);
-  });
-
-  it("空のメッセージと、上限を超える文字数のメッセージは送らず、上限ちょうどは送る", () => {
-    const { host, mutations } = mountPanel("requests", { chats, messages });
-    const send = control<HTMLButtonElement>(host, "chat-send");
-    send?.click();
-    fill(control(host, "chat-text"), "   ");
-    send?.click();
-    fill(control(host, "chat-text"), "あ".repeat(FIELD_CHAR_LIMITS.text + 1));
-    send?.click();
-    expect(mutations).toEqual([]);
-    fill(control(host, "chat-text"), "あ".repeat(FIELD_CHAR_LIMITS.text));
-    send?.click();
-    expect(mutations.length).toBe(1);
-  });
-
-  it("入力欄の文字数の上限は FIELD_CHAR_LIMITS の値", () => {
-    const { host } = mountPanel("requests", { chats, messages });
-    expect([
-      control(host, "chat-text")?.getAttribute("maxlength"),
-      control(host, "request-title")?.getAttribute("maxlength"),
-      control(host, "request-detail")?.getAttribute("maxlength"),
-    ]).toEqual([String(FIELD_CHAR_LIMITS.text), String(FIELD_CHAR_LIMITS.title), String(FIELD_CHAR_LIMITS.detail)]);
-  });
-
-  it("登録済みの依頼の状態・返信・回収キューの状態が出て、claimedBy が null でも崩れない", () => {
-    const { host } = mountPanel(
-      "requests",
-      { chats, messages, outbox: [requestEntry("r1", "pulled")] },
-      {
-        requests: [
-          requestItem({ id: "r1", title: "調査してください", status: "claimed", claimedBy: null, replies: [{ at: AT, text: "着手しました" }] }),
-        ],
-      },
-    );
-    const row = host.querySelector(".request-row");
-    expect([
-      row?.querySelector(".request-title")?.textContent,
-      row?.getAttribute("data-status"),
-      row?.querySelector(".request-reply")?.textContent,
-      row?.querySelector(".outbox-state")?.textContent,
-    ]).toEqual(["調査してください", "claimed", "着手しました", UI_MESSAGES.outboxPulled]);
-  });
-
-  it("チャットが無い時は、チャットの表示を出さず、依頼は送り先なしで作れる", () => {
-    const { host, mutations } = mountPanel("requests");
-    fill(control(host, "request-title"), "調査");
-    control<HTMLButtonElement>(host, "request-create")?.click();
-    expect([host.querySelector(selectorOf(CHAT_VIEW)), mutations]).toEqual([
+  it("th-chat-panel: 履歴が 0 件のチャットは UI_MESSAGES.chatEmpty を出し、チャットが 1 つも無い時はチャットの履歴の表示を出さない", () => {
+    const withChat = mountPanel("chat", { chats: [chat("c1", "Home", true)], messages: [] });
+    const emptyHistory = textsOf(withChat.host, `${selectorOf(CHAT_VIEW)} .panel-empty`);
+    const noChat = mountPanel("chat");
+    expect([emptyHistory, noChat.host.querySelector(selectorOf(CHAT_VIEW)), noChat.host.querySelectorAll('[name="chat-select"]').length]).toEqual([
+      [UI_MESSAGES.chatEmpty],
       null,
-      [{ op: "request.create", title: "調査", kind: REQUEST_KINDS[0], priority: REQUEST_PRIORITIES[0], detail: "", chatId: null }],
+      0,
     ]);
+  });
+
+  it("メッセージと題に含まれる HTML の文字列は、要素にならず文字として出る", () => {
+    const { host } = mountPanel("chat", {
+      chats: [chat("c1", "<b>題</b>", true)],
+      messages: [message("m1", "c1", "bot", "<img src=x onerror=1>")],
+    });
+    expect([host.querySelectorAll("img, b").length, textsOf(host, ".chat-message-text")]).toEqual([0, ["<img src=x onerror=1>"]]);
   });
 });
 
 describe("「Orca を開く」ボタン", () => {
-  it.each<PanelId>(["tasks", "requests", "notices"])("%s のパネルのボタンを押すと、開く操作が呼ばれる", (panel) => {
+  it.each<PanelId>(["tasks", "chat", "notices"])("%s のパネルのボタンを押すと、開く操作が呼ばれる", (panel) => {
     const { host, openOrca } = mountPanel(panel);
     const open = host.querySelector<HTMLElement>(selectorOf(OPEN_BUTTON));
     open?.click();
@@ -410,7 +343,7 @@ describe("item スタック", () => {
     expect([stack?.children.length, cardMarks]).toEqual([2, [QUESTION_CARD, null]]);
   });
 
-  it("item に付いた質問のカードで選択肢を選んで回答すると、質問の ID と選択が渡り、推奨の選択肢に印が付き、カードは回答済みの表示になる", () => {
+  it("item に付いた質問のカードで選択肢を選んで回答すると、質問の ID と選択が渡り、推奨の選択肢に印が付き、結果が返るとカードは回答済みの表示になる", async () => {
     const { root, answers } = mountStack({
       items: [item(1, "確認", "needs-you")],
       questions: [question({ id: "q1", itemNumber: 1, recommended: 0 })],
@@ -420,6 +353,7 @@ describe("item スタック", () => {
     );
     optionsOf(root, "q1")[1]?.click();
     answerButtonOf(root, "q1")?.click();
+    await settled();
     expect([answers, recommendedIndex]).toEqual([[["q1", [1], null]], 0]);
     expect([root.querySelectorAll(".question-answered").length, answerButtonOf(root, "q1")]).toEqual([1, null]);
   });

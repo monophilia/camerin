@@ -34,7 +34,7 @@ const question = (patch: Partial<OrcaQuestion> & Pick<OrcaQuestion, "id">): Orca
 const mount = () => {
   const root = document.createElement("div");
   document.body.replaceChildren(root);
-  const stack = createItemStack(root, { answer: () => undefined, openOrca: () => undefined });
+  const stack = createItemStack(root, { answer: () => Promise.resolve(true), openOrca: () => undefined });
   const render = (next: Partial<OrcaData>): void => {
     stack.render({ ...EMPTY_ORCA, ...next }, "connected");
   };
@@ -160,6 +160,87 @@ describe("item スタックの並びの更新で、残るカードの要素は�
   });
 });
 
+const settled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+const deferred = (): { readonly promise: Promise<boolean>; readonly resolve: (value: boolean) => void } => {
+  const holder: { resolve: (value: boolean) => void } = { resolve: () => undefined };
+  const promise = new Promise<boolean>((resolve) => {
+    holder.resolve = resolve;
+  });
+  return { promise, resolve: (value) => holder.resolve(value) };
+};
+
+const ASKED = "cli:7:e2:0";
+
+const mountAnswering = (answer: (questionId: string, selected: readonly number[], freeText: string | null) => Promise<boolean>) => {
+  const root = document.createElement("div");
+  document.body.replaceChildren(root);
+  const answered: (readonly [string, readonly number[], string | null])[] = [];
+  const stack = createItemStack(root, {
+    answer: (questionId, selected, text) => {
+      answered.push([questionId, selected, text]);
+      return answer(questionId, selected, text);
+    },
+    openOrca: () => undefined,
+  });
+  stack.render(
+    { ...EMPTY_ORCA, items: [item(7, "確認", "needs-you")], questions: [question({ id: ASKED, itemNumber: 7, allowFreeText: true })] },
+    "connected",
+  );
+  const block = (): Element | null => root.querySelector(`[data-question-id="${ASKED}"]`);
+  const submit = (): HTMLButtonElement | null => root.querySelector<HTMLButtonElement>(`[data-question-id="${ASKED}"] [name="answer"]`);
+  return { root, answered, block, submit };
+};
+
+describe("質問カードの回答は、結果を待ってから回答済みにする", () => {
+  it("th-question-answer-route: 回答は id・選んだ添字・自由入力を渡し、待っている間は送信を押せず、true が返ってから回答済みの表示になる", async () => {
+    const pending = deferred();
+    const { root, answered, block, submit } = mountAnswering(() => pending.promise);
+    optionsOf(root, ASKED)[0]?.click();
+    typeInto(freeText(root, ASKED), "急ぎ");
+    submit()?.click();
+    const disabledWhileSending = submit()?.disabled;
+    const answeredWhileSending = block()?.getAttribute("data-answered");
+    submit()?.click();
+    pending.resolve(true);
+    await settled();
+    expect({ answered, disabledWhileSending, afterOk: block()?.getAttribute("data-answered") }).toEqual({
+      answered: [[ASKED, [0], "急ぎ"]],
+      disabledWhileSending: true,
+      afterOk: "true",
+    });
+    expect([answeredWhileSending, root.querySelectorAll(".question-answered").length, submit()]).toEqual(["false", 1, null]);
+  });
+
+  it("th-question-answer-failed: actions.answer が false を返したら、質問カードはフォームのまま（選択と入力が残り、送信を押せる）で、答え直せる", async () => {
+    const results = [false, true];
+    const { root, answered, block, submit } = mountAnswering(() => Promise.resolve(results.shift() ?? false));
+    optionsOf(root, ASKED)[0]?.click();
+    typeInto(freeText(root, ASKED), "急ぎ");
+    const form = block();
+    submit()?.click();
+    await settled();
+    expect({
+      answered: block()?.getAttribute("data-answered"),
+      checked: optionsOf(root, ASKED)[0]?.checked,
+      text: freeText(root, ASKED)?.value,
+      disabled: submit()?.disabled,
+    }).toEqual({ answered: "false", checked: true, text: "急ぎ", disabled: false });
+    expect(block() === form).toBe(true);
+    submit()?.click();
+    await settled();
+    expect([answered.length, block()?.getAttribute("data-answered")]).toEqual([2, "true"]);
+  });
+
+  it("th-question-answer-failed: actions.answer が拒まれても（Promise が reject されても）フォームのまま答え直せる", async () => {
+    const { root, block, submit } = mountAnswering(() => Promise.reject(new Error("ipc")));
+    optionsOf(root, ASKED)[1]?.click();
+    submit()?.click();
+    await settled();
+    expect([block()?.getAttribute("data-answered"), optionsOf(root, ASKED)[1]?.checked, submit()?.disabled]).toEqual(["false", true, false]);
+  });
+});
+
 const STACK_MARK: (typeof ORCA_ONLY_UI)[number] = "item-stack";
 
 const stubLayout = (size: { height: number }): void => {
@@ -179,7 +260,7 @@ describe("item スタックの高さの通知", () => {
     document.body.replaceChildren(root);
     const heights: number[] = [];
     const stack = createItemStack(root, {
-      answer: () => undefined,
+      answer: () => Promise.resolve(true),
       openOrca: () => undefined,
       onHeight: (px) => {
         heights.push(px);

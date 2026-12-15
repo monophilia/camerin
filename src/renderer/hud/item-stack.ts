@@ -4,7 +4,7 @@ import type { ORCA_ONLY_UI, OrcaData, OrcaItem, OrcaLinkState, OrcaQuestion, Orc
 type Attributes = Readonly<Record<string, string>>;
 type Child = Node | string;
 type Actions = {
-  answer(questionId: string, selected: readonly number[], freeText: string | null): void;
+  answer(questionId: string, selected: readonly number[], freeText: string | null): Promise<boolean>;
   openOrca(): void;
   onHeight?: (px: number) => void;
 };
@@ -66,22 +66,31 @@ const questionBlock = (question: OrcaQuestion, actions: Actions, onAnswered: () 
   const freeInput = question.allowFreeText
     ? make("input", { type: "text", name: "free-text", maxlength: String(FIELD_CHAR_LIMITS.freeText), autocomplete: "off", "aria-label": LABELS.freeText })
     : null;
+  const submit = make("button", { type: "submit", name: "answer" }, [LABELS.answer]);
   const form = make("form", { class: "question", "data-question-id": question.id, "data-answered": "false" }, [
     make("fieldset", {}, [
       make("legend", { class: "question-text" }, [question.text]),
       ...choices.map(({ label }) => label),
       ...(freeInput === null ? [] : [freeInput]),
     ]),
-    make("button", { type: "submit", name: "answer" }, [LABELS.answer]),
+    submit,
   ]);
+  const answer = async (selected: readonly number[], text: string): Promise<void> => {
+    submit.toggleAttribute("disabled", true);
+    const accepted = await actions.answer(question.id, selected, text === "" ? null : text).catch(() => false);
+    if (!accepted) {
+      submit.toggleAttribute("disabled", false);
+      return;
+    }
+    form.replaceWith(answeredBlock(question));
+    onAnswered();
+  };
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     const selected = choices.flatMap(({ input }, index) => (input.checked ? [index] : []));
     const text = freeInput === null ? "" : freeInput.value.trim();
-    if ((selected.length === 0 && text === "") || text.length > FIELD_CHAR_LIMITS.freeText) return;
-    actions.answer(question.id, selected, text === "" ? null : text);
-    form.replaceWith(answeredBlock(question));
-    onAnswered();
+    if (submit.disabled || (selected.length === 0 && text === "") || text.length > FIELD_CHAR_LIMITS.freeText) return;
+    void answer(selected, text);
   });
   return form;
 };
