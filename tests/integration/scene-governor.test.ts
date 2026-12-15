@@ -1,4 +1,7 @@
+import "@babylonjs/core/Animations/animatable";
+import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { MorphTarget } from "@babylonjs/core/Morph/morphTarget";
 import { Scene } from "@babylonjs/core/scene";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -38,6 +41,11 @@ const moveToDisplay = (target: EventTarget, ratio: number): void => {
   target.dispatchEvent(new Event("resize"));
 };
 
+const RUNNING_MS = 200;
+const STOPPED_MS = 10_000;
+const FIRST_FRAME_WAIT_MS = 100;
+const MAX_RESUMED_DELTA_MS = 100;
+
 describe("scene-governor", () => {
   it("ts-morph-write: モーフの影響度は 0 以上 1 以下に収めて書かれる", () => {
     const target = makeTarget();
@@ -63,6 +71,36 @@ describe("scene-governor", () => {
     expect([onPower, onBattery]).toEqual([
       [1, cap, cap, 1],
       [1 / RENDER_POLICY.powerSavePixelRatio, 1 / RENDER_POLICY.powerSavePixelRatio],
+    ]);
+  });
+
+  it("止めて時間を進めて再開すると、最初のフレームの scene.deltaTime に止めていた時間が含まれない", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const { engine, scene } = makeEngineAndScene();
+    new FreeCamera("camera", Vector3.Zero(), scene);
+    const deltas: number[] = [];
+    scene.onAfterAnimationsObservable.add(() => {
+      deltas.push(scene.deltaTime);
+    });
+    const governor = createRenderGovernor(engine, scene);
+
+    governor.run(() => "active");
+    vi.advanceTimersByTime(RUNNING_MS);
+    governor.setVisible(false);
+    const framesBeforeStop = deltas.length;
+    vi.advanceTimersByTime(STOPPED_MS);
+    const framesWhileStopped = deltas.length - framesBeforeStop;
+    governor.setVisible(true);
+    vi.advanceTimersByTime(FIRST_FRAME_WAIT_MS);
+    const firstResumedDelta = deltas[framesBeforeStop];
+
+    expect([framesBeforeStop > 0, framesWhileStopped, firstResumedDelta !== undefined && firstResumedDelta < MAX_RESUMED_DELTA_MS]).toEqual([
+      true,
+      0,
+      true,
     ]);
   });
 });
