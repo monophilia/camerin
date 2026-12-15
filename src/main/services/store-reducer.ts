@@ -1,7 +1,10 @@
-import { FIELD_CHAR_LIMITS, LIST_OVERFLOW, STORE_LIMITS } from "../../contract/types";
+import { FIELD_CHAR_LIMITS, LIST_OVERFLOW, ORCA_CLI, STORE_LIMITS } from "../../contract/types";
 import type {
   ChatMessage,
   NewsItem,
+  OrcaChat,
+  OrcaData,
+  OrcaMirror,
   OrcaQuestion,
   OutboxEntry,
   Result,
@@ -216,6 +219,42 @@ const apply = (store: StoreData, mutation: StoreMutation, now: Date, newId: () =
   }
 };
 
+const mirrorQuestions = (
+  previous: readonly OrcaQuestion[],
+  mirrored: readonly OrcaQuestion[],
+  limit: number,
+): readonly OrcaQuestion[] => {
+  const kept = previous.filter((entry) => !entry.id.startsWith(ORCA_CLI.questionIdPrefix));
+  const answeredIds = new Set(previous.filter((entry) => entry.answered).map((entry) => entry.id));
+  const added = mirrored
+    .slice(0, Math.max(0, limit - kept.length))
+    .map((entry) => (answeredIds.has(entry.id) ? { ...entry, answered: true } : entry));
+  return [...kept, ...added];
+};
+
+const mirrorMessages = (
+  previous: readonly ChatMessage[],
+  chats: readonly OrcaChat[],
+  transcripts: OrcaMirror["transcripts"],
+): readonly ChatMessage[] =>
+  chats.flatMap((entry) => {
+    const transcript = transcripts.find((candidate) => candidate.chatId === entry.id);
+    return transcript === undefined ? previous.filter((message) => message.chatId === entry.id) : transcript.messages;
+  });
+
+export const applyMirror = (store: StoreData, mirror: OrcaMirror, questionLimit: number): StoreData => {
+  const chats = mirror.chats ?? store.orca.chats;
+  const orca: OrcaData = {
+    ...store.orca,
+    items: mirror.items,
+    tasks: mirror.tasks ?? store.orca.tasks,
+    chats,
+    questions: mirrorQuestions(store.orca.questions, mirror.questions, questionLimit),
+    messages: mirrorMessages(store.orca.messages, chats, mirror.transcripts),
+  };
+  return JSON.stringify(orca) === JSON.stringify(store.orca) ? store : { ...store, orca };
+};
+
 const applyInternal = (store: StoreData, op: StoreInternalOp, now: Date, newId: () => string): Applied => {
   switch (op.op) {
     case "outbox.chat":
@@ -227,7 +266,7 @@ const applyInternal = (store: StoreData, op: StoreInternalOp, now: Date, newId: 
     case "todo.mark-sent":
       return markTodoSent(store, op.id, now);
     case "orca.mirror":
-      return fail("store-invalid-input");
+      return ok(applyMirror(store, op.mirror, STORE_LIMITS.questions));
   }
 };
 
