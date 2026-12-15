@@ -1,6 +1,6 @@
 import { setImmediate as macrotask } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
-import { TTS } from "../../../src/contract/types";
+import { IRODORI, TTS } from "../../../src/contract/types";
 import type { Clock, EngineHandle, Result, Scheduler } from "../../../src/contract/types";
 import { createEngineLifecycle } from "../../../src/main/services/engine-lifecycle";
 
@@ -62,11 +62,19 @@ type Scenario = {
   readonly executable: boolean;
   readonly stopMs: number;
   readonly gateHealth: boolean;
+  readonly startTimeoutMs: number;
 };
 
 type FakeProcess = { readonly index: number; readonly bootedAt: number; alive: boolean };
 
-const BASE_SCENARIO: Scenario = { externalUp: false, bootMs: 1000, executable: true, stopMs: 0, gateHealth: false };
+const BASE_SCENARIO: Scenario = {
+  externalUp: false,
+  bootMs: 1000,
+  executable: true,
+  stopMs: 0,
+  gateHealth: false,
+  startTimeoutMs: TTS.engineStartTimeoutMs,
+};
 
 const CLOSED = { ok: false, code: "tts-engine-missing" } as const;
 
@@ -116,12 +124,23 @@ const setup = (overrides: Partial<Scenario>) => {
     };
   };
 
-  const life = createEngineLifecycle({ health, spawn, clock: time.clock, scheduler: time.scheduler });
+  const worker = { failed: false };
+  const life = createEngineLifecycle({
+    health,
+    failed: () => worker.failed,
+    spawn,
+    startTimeoutMs: scenario.startTimeoutMs,
+    clock: time.clock,
+    scheduler: time.scheduler,
+  });
   const crashAll = (): void => {
     for (const fake of processes) fake.alive = false;
   };
+  const markFailed = (): void => {
+    worker.failed = true;
+  };
 
-  return { life, time, processes, events, stopGraces, crashAll, releaseHealth };
+  return { life, time, processes, events, stopGraces, crashAll, releaseHealth, markFailed };
 };
 
 const stopCount = (events: readonly string[]): number => events.filter((event) => event.startsWith("stop:")).length;
@@ -263,5 +282,86 @@ describe("engine-lifecycle", () => {
     expect(signalled).toEqual(["spawn:0", "stop:0"]);
     expect([outcome, again]).toEqual([CLOSED, CLOSED]);
     expect([processes.length, life.ownership(), stopCount(events)]).toEqual([1, "stopped", 1]);
+  });
+
+  it("tm-lifecycle-timeout-arg: 起動待ちの時間は引数で決まり、その時間の間に使える状態になれば owned、過ぎれば止めて tts-start-timeout", async () => {
+    const timeoutMs = IRODORI.readyTimeoutMs;
+    const inTimeRun = setup({ startTimeoutMs: timeoutMs, bootMs: timeoutMs - 1 });
+    const inTimePending = inTimeRun.life.ensureRunning(ENGINE_PATH);
+    await inTimeRun.time.advance(timeoutMs);
+    const inTime = await settledOrPending(inTimePending);
+    const lateRun = setup({ startTimeoutMs: timeoutMs, bootMs: Number.POSITIVE_INFINITY });
+    const latePending = lateRun.life.ensureRunning(ENGINE_PATH);
+    await lateRun.time.advance(timeoutMs - 1);
+    const stopsBefore = stopCount(lateRun.events);
+    await lateRun.time.advance(1);
+    const late = await settledOrPending(latePending);
+    expect(stopsBefore).toBe(0);
+    expect([inTime, late]).toEqual([
+      { ok: true, value: "owned" },
+      { ok: false, code: "tts-start-timeout" },
+    ]);
+    expect([lateRun.life.ownership(), stopCount(lateRun.events)]).toEqual(["stopped", 1]);
+  });
+
+  it("tm-lifecycle-stop: stop は自分が起動したエンジンを止めて stopped に戻し、その後の起動の要求はもう一度起動する。shutdown の後は起動しない", async () => {
+    const { life, time, processes, events } = setup({ bootMs: 1000 });
+    const first = life.ensureRunning(ENGINE_PATH);
+    await time.advance(1000);
+    await first;
+    await life.stop();
+    const afterStop = life.ownership();
+    const stopsAfterStop = stopCount(events);
+    const second = life.ensureRunning(ENGINE_PATH);
+    await time.advance(1000);
+    const secondResult = await settledOrPending(second);
+    await life.shutdown();
+    const afterShutdown = await life.ensureRunning(ENGINE_PATH);
+    const spawns = processes.length;
+    expect({ afterStop, spawns, afterShutdown }).toEqual({ afterStop: "stopped", spawns: 2, afterShutdown: CLOSED });
+    expect([stopsAfterStop, secondResult]).toEqual([1, { ok: true, value: "owned" }]);
+  });
+
+  it("tm-lifecycle-failed-fast: 起動待ちの時間が長くても、failed が true になったら、期限を待たずにエンジンを止めて tts-worker-failed", async () => {
+    const { life, time, events, markFailed } = setup({
+      startTimeoutMs: IRODORI.readyTimeoutMs,
+      bootMs: Number.POSITIVE_INFINITY,
+    });
+    const startedAt = time.clock.now();
+    const pending = life.ensureRunning(ENGINE_PATH);
+    await time.advance(100);
+    markFailed();
+    await time.advance(TTS.healthPollMs - 100);
+    const result = await settledOrPending(pending);
+    const stops = stopCount(events);
+    expect({ result, waitedMs: time.clock.now() - startedAt, stops }).toEqual({
+      result: { ok: false, code: "tts-worker-failed" },
+      waitedMs: 500,
+      stops: 1,
+    });
+    expect(life.ownership()).toBe("stopped");
+  });
+
+  it("tm-lifecycle-stop-while-starting: 起動待ちの間に stop を呼ぶと、その起動は期限を待たずに終わり、新しい起動のプロセスには触れず、次の起動の要求はもう一度 spawn して owned になる", async () => {
+    const { life, time, events, processes } = setup({ bootMs: 1000 });
+    const first = life.ensureRunning(ENGINE_PATH);
+    await time.advance(TTS.healthPollMs + 1);
+    const stopping = life.stop();
+    const second = life.ensureRunning(ENGINE_PATH);
+    await time.advance(TTS.healthPollMs);
+    const firstResult = await settledOrPending(first);
+    const third = life.ensureRunning(ENGINE_PATH);
+    await time.advance(TTS.healthPollMs);
+    const secondResult = await settledOrPending(second);
+    const thirdResult = await settledOrPending(third);
+    await stopping;
+    const spawns = processes.length;
+    expect({ spawns, second: secondResult }).toEqual({ spawns: 2, second: { ok: true, value: "owned" } });
+    expect({
+      first: firstResult,
+      third: thirdResult,
+      stops: stopCount(events),
+      alive: processes.map((fake) => fake.alive),
+    }).toEqual({ first: CLOSED, third: { ok: true, value: "owned" }, stops: 1, alive: [false, true] });
   });
 });
