@@ -296,6 +296,17 @@ describe("voice", () => {
     expect([calls.listStyleIds, calls.ensure]).toEqual([1, 2]);
   });
 
+  it("解決済みの話者スタイルは、読み上げエンジンのパスが変わると使わず、listStyleIds をもう一度引く", async () => {
+    const { service, calls } = setup({ styleIds: { ok: true, value: [7, 8] } });
+    await service.obtain(FIXED, settingsWith({ speakerStyleId: null }));
+
+    const changed = await service.obtain(FIXED, settingsWith({ speakerStyleId: null, enginePath: "/other/engine/run" }));
+    const sameAgain = await service.obtain(FIXED, settingsWith({ speakerStyleId: null, enginePath: "/other/engine/run" }));
+
+    expect([changed.voiceStatus, sameAgain.voiceStatus]).toEqual(["audio", "audio"]);
+    expect([calls.listStyleIds, calls.ensure]).toEqual([2, 2]);
+  });
+
   it("話者スタイルが設定されている時は、解決済みの話者スタイルより設定を優先する", async () => {
     const { service, synthRequests } = setup({ styleIds: { ok: true, value: [7, 8] } });
     await service.obtain(TEMPLATE, settingsWith({ speakerStyleId: null }));
