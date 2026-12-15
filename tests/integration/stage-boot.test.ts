@@ -2,14 +2,14 @@ import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { ASSET_PATHS, PEEK_HAND_PARTS, RIG_LAYOUT, STAGE_STATE } from "../../src/contract/types";
+import { ASSET_PATHS, PEEK_HAND_PARTS, RIG_ASSET, RIG_LAYOUT, STAGE_STATE } from "../../src/contract/types";
 import type { Json, RigPose } from "../../src/contract/types";
 import { NO_CLIP_MAX_Y } from "../../src/renderer/rig/gl";
 import { bootStage } from "../../src/renderer/rig/stage";
 import type { StageDeps } from "../../src/renderer/rig/stage";
 import { createFakeCanvas, createFakeGl } from "../helpers/fake-gl";
 import type { FakeDraw } from "../helpers/fake-gl";
-import { loadFrontRig } from "../helpers/rig-assets";
+import { loadFrontRig, loadSideRig } from "../helpers/rig-assets";
 
 const assetRoot = fileURLToPath(new URL("../../assets", import.meta.url));
 const readAsset = (path: string): Json => JSON.parse(readFileSync(join(assetRoot, path), "utf8"));
@@ -49,15 +49,38 @@ type RigOptions = {
 
 const fakeImage = (): TexImageSource => ({ width: 8, height: 8 }) as unknown as TexImageSource;
 
+const asJson = (value: unknown): Json => JSON.parse(JSON.stringify(value));
+
+const MESH_LIMIT = RIG_ASSET.maxMeshCells;
+
+const withFrontPart = (id: string, change: Record<string, unknown>) => {
+  const front = loadFrontRig();
+  return asJson({ ...front, parts: front.parts.map((part) => (part.id === id ? { ...part, ...change } : part)) });
+};
+
+const withSidePart = (id: string, change: Record<string, unknown>) => {
+  const side = loadSideRig();
+  return asJson({ ...side, parts: side.parts.map((part) => (part.id === id ? { ...part, ...change } : part)) });
+};
+
+const rigViolations = [
+  { name: "clipBy が rig.json の parts に無い id を指す", path: ASSET_PATHS.rig, manifest: withFrontPart("eye_R_iris", { clipBy: "no_such_part" }) },
+  { name: "rig.json の meshCols が 0", path: ASSET_PATHS.rig, manifest: withFrontPart("nose", { meshCols: 0 }) },
+  { name: "rig.json の meshRows が小数", path: ASSET_PATHS.rig, manifest: withFrontPart("nose", { meshRows: 2.5 }) },
+  { name: "side_rig.json の meshRows が上限を超える", path: ASSET_PATHS.sideRig, manifest: withSidePart("side_torso", { meshRows: MESH_LIMIT + 1 }) },
+];
+
 const createRig = (options: RigOptions = {}) => {
   const canvas = createFakeCanvas(CSS_SIZE);
   const fake = createFakeGl();
   const imagePaths = new Map<TexImageSource, string>();
   const pending = new Map<number, (nowMs: number) => void>();
+  const pageVisible = { current: true };
   const nextHandle = { current: 1 };
   const clock = { current: 0 };
   const pose = { current: FRONT_POSE };
   const pixelRatio = { current: options.pixelRatio ?? 1 };
+  const resizeListeners: (() => void)[] = [];
   const deps: StageDeps = {
     canvas,
     getContext: () => (options.hasContext === false ? null : fake.gl),
@@ -80,11 +103,13 @@ const createRig = (options: RigOptions = {}) => {
       cancelFrame: (handle) => {
         pending.delete(handle);
       },
-      pageVisible: () => true,
+      pageVisible: () => pageVisible.current,
       onPageVisibility: () => undefined,
     },
     devicePixelRatio: () => pixelRatio.current,
-    onResize: () => undefined,
+    onResize: (listener) => {
+      resizeListeners.push(listener);
+    },
   };
   const tick = (): void => {
     const callbacks = [...pending.values()];
@@ -92,7 +117,11 @@ const createRig = (options: RigOptions = {}) => {
     for (const callback of callbacks) callback(clock.current);
     clock.current += FRAME_STEP_MS;
   };
-  return { canvas, fake, imagePaths, pose, deps, tick };
+  const resizeTo = (width: number, height: number): void => {
+    canvas.resizeTo(width, height);
+    for (const listener of resizeListeners) listener();
+  };
+  return { canvas, fake, imagePaths, pose, pageVisible, deps, tick, resizeTo };
 };
 
 const start = async (options: RigOptions = {}) => {
@@ -155,6 +184,12 @@ describe("stage-boot", () => {
       { ok: false, code: "asset-load-failed" },
       { ok: false, code: "asset-load-failed" },
     ]);
+  });
+
+  it.each(rigViolations)("ti-stage-asset-missing: ASSET_RULE の違反（$name）は、型ガードを通っても asset-load-failed", async ({ path, manifest }) => {
+    const result = await bootStage(createRig({ loadJson: async (requested) => (requested === path ? manifest : readAsset(requested)) }).deps);
+
+    expect(result).toEqual({ ok: false, code: "asset-load-failed" });
   });
 
   it("ti-stage-draw-order: 正面は zIndex の順に描き、同じ zIndex は rig.json の順（nose が hair_crown_cap より先）", async () => {
@@ -243,6 +278,54 @@ describe("stage-boot", () => {
     const batteryWidth = rig.canvas.width;
 
     expect([normalWidth, batteryWidth]).toEqual([1920, 1280]);
+  });
+
+  it("ti-stage-ratio: 見えている間に描画先の大きさが変わると、次の画面の更新を待たずに解像度を合わせて描き直し、見えていない間は描かない", async () => {
+    const rig = await start();
+    rig.tick();
+    const drawsBeforeResize = rig.fake.drawCalls;
+
+    rig.resizeTo(800, 600);
+    const whileVisible = { size: [rig.canvas.width, rig.canvas.height], redrawn: rig.fake.drawCalls > drawsBeforeResize };
+
+    rig.pageVisible.current = false;
+    const drawsBeforePageHidden = rig.fake.drawCalls;
+    rig.resizeTo(640, 480);
+    const drawsWhilePageHidden = rig.fake.drawCalls - drawsBeforePageHidden;
+    rig.pageVisible.current = true;
+
+    if (rig.result.ok) rig.result.value.setVisible(false);
+    const drawsBeforeHidden = rig.fake.drawCalls;
+    rig.resizeTo(1024, 512);
+    const drawsWhileHidden = rig.fake.drawCalls - drawsBeforeHidden;
+
+    if (rig.result.ok) rig.result.value.setVisible(true);
+    rig.tick();
+
+    expect({ whileVisible, drawsWhilePageHidden, drawsWhileHidden, sizeAfterShown: [rig.canvas.width, rig.canvas.height] }).toEqual({
+      whileVisible: { size: [800, 600], redrawn: true },
+      drawsWhilePageHidden: 0,
+      drawsWhileHidden: 0,
+      sizeAfterShown: [1024, 512],
+    });
+  });
+
+  it("ti-stage-context-lost: 戻った後の描画は、作り直したプログラムとテクスチャで行い、失う前の資源を使わない", async () => {
+    const rig = await start();
+    rig.tick();
+    const texturesBeforeLoss = rig.fake.texturesCreated;
+
+    rig.canvas.dispatch("webglcontextlost");
+    rig.canvas.dispatch("webglcontextrestored");
+    const drawsBeforeRestoredFrame = rig.fake.drawCalls;
+    rig.tick();
+    const restoredDraws = rig.fake.draws.slice(drawsBeforeRestoredFrame);
+
+    expect({
+      drawn: restoredDraws.length > 0,
+      programs: [...new Set(restoredDraws.map((draw) => draw.programSerial))],
+      reusedTexture: restoredDraws.some((draw) => draw.textureSerial === null || draw.textureSerial <= texturesBeforeLoss),
+    }).toEqual({ drawn: true, programs: [2], reusedTexture: false });
   });
 
   it("ti-stage-context-lost: コンテキストを失うと描画を止め、戻ると資源を作り直して描画を続ける", async () => {

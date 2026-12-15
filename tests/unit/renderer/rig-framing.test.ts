@@ -68,23 +68,23 @@ const contains = (rect: PartBounds | null, [x, y]: readonly [number, number]): b
   rect !== null && x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h;
 
 describe("画角の決定", () => {
-  it("自動の画角は、幅 767px で胸上、768px で腰上", () => {
+  it("tr-framing-auto: 自動の画角は、幅 767px で胸上、768px で腰上", () => {
     expect([resolveFraming("auto", 767), resolveFraming("auto", 768)]).toEqual(["chest", "waist"]);
   });
 
-  it("腰上か胸上を選ぶと、幅によらずその画角になる", () => {
+  it("tr-framing-override: 腰上か胸上を選ぶと、幅によらずその画角になる", () => {
     expect([resolveFraming("waist", 400), resolveFraming("chest", 1600)]).toEqual(["waist", "chest"]);
   });
 });
 
 describe("リグ座標から画面への変換", () => {
-  it("正面リグは、下端が画面の下端に合い、横の中央が画面の中央に合う", () => {
+  it("tr-framing-front: 正面リグは、下端が画面の下端に合い、横の中央が画面の中央に合う", () => {
     const transform = stageTransform(FRONT_POSE, "waist", VIEW, RIGS);
 
     expect(screenOf(transform, [576, 755])).toEqual([640, 800]);
   });
 
-  it("ステージの回転は、正面で体の傾き、横向きで 0、左右の覗き込みで ±90 度 + 傾き、下からの覗き込みで傾きだけ", () => {
+  it("tr-framing-rotation: ステージの回転は、正面で体の傾き、横向きで 0、左右の覗き込みで ±90 度 + 傾き、下からの覗き込みで傾きだけ", () => {
     const rotationOf = (pose: RigPose): number => stageTransform(pose, "waist", VIEW, RIGS).rotationRad;
     const front = rotationOf(FRONT_POSE);
     const side = rotationOf(SIDE_POSE);
@@ -101,7 +101,7 @@ describe("リグ座標から画面への変換", () => {
     ]);
   });
 
-  it("下端の空きを指定すると、横向きリグの床がその分だけ上がる", () => {
+  it("tr-framing-inset: 下端の空きを指定すると、横向きリグの床がその分だけ上がる", () => {
     const floorOf = (bottomInset: number): number =>
       screenOf(stageTransform(SIDE_POSE, "waist", { ...VIEW, bottomInset }, RIGS), [SIDE_RIG.canvasWidth / 2, SIDE_RIG.floorY])[1];
     const floorYWithout = floorOf(0);
@@ -112,7 +112,7 @@ describe("リグ座標から画面への変換", () => {
 });
 
 describe("当たり判定", () => {
-  it("正面の当たり判定は、顔の位置で当たり、画面の隅で外れ、見えない姿勢では常に外れる", () => {
+  it("tr-framing-hit: 正面の当たり判定は、顔の位置で当たり、画面の隅で外れ、見えない姿勢では常に外れる", () => {
     const transform = stageTransform(FRONT_POSE, "waist", VIEW, RIGS);
     const face = screenOf(transform, FRONT_RIG.mouthCenter);
     const hitAtFace = contains(hitRect(FRONT_POSE, "waist", transform), face);

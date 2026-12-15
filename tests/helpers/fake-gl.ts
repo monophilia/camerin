@@ -46,6 +46,8 @@ const TEXTURE_SOURCE_ARG_INDEX = 5;
 
 export type FakeDraw = {
   readonly texture: TexImageSource | null;
+  readonly textureSerial: number | null;
+  readonly programSerial: number | null;
   readonly colorWrite: boolean;
   readonly stencilTest: boolean;
   readonly stencilFunc: string | null;
@@ -57,6 +59,7 @@ export type FakeGl = {
   readonly draws: readonly FakeDraw[];
   readonly drawCalls: number;
   readonly programsCreated: number;
+  readonly texturesCreated: number;
   readonly clears: number;
 };
 
@@ -71,7 +74,11 @@ const programHandle = (): WebGLProgram => ({});
 export const createFakeGl = (): FakeGl => {
   const draws: FakeDraw[] = [];
   const programs = { current: 0 };
+  const textures = { current: 0 };
   const clears = { current: 0 };
+  const programSerials = new Map<WebGLProgram, number>();
+  const textureSerials = new Map<WebGLTexture, number>();
+  const usedProgram: { current: WebGLProgram | null } = { current: null };
   const sources = new Map<WebGLTexture, TexImageSource>();
   const uniformNames = new Map<WebGLUniformLocation, string>();
   const uniforms = new Map<string, readonly number[]>();
@@ -94,13 +101,17 @@ export const createFakeGl = (): FakeGl => {
     deleteShader: () => undefined,
     createProgram: () => {
       programs.current += 1;
-      return programHandle();
+      const program = programHandle();
+      programSerials.set(program, programs.current);
+      return program;
     },
     attachShader: () => undefined,
     linkProgram: () => undefined,
     getProgramParameter: () => true,
     deleteProgram: () => undefined,
-    useProgram: () => undefined,
+    useProgram: (program) => {
+      usedProgram.current = program;
+    },
     getAttribLocation: (_program, name) => (name === "a_pos" ? 0 : 1),
     getUniformLocation: (_program, name) => {
       const location = uniformLocation();
@@ -109,7 +120,12 @@ export const createFakeGl = (): FakeGl => {
     },
     uniform1f: (location, x) => setUniform(location, [x]),
     uniform2f: (location, x, y) => setUniform(location, [x, y]),
-    createTexture: () => handle("texture"),
+    createTexture: () => {
+      textures.current += 1;
+      const texture = handle("texture");
+      textureSerials.set(texture, textures.current);
+      return texture;
+    },
     deleteTexture: () => undefined,
     activeTexture: () => undefined,
     bindTexture: (_target, texture) => {
@@ -136,6 +152,8 @@ export const createFakeGl = (): FakeGl => {
     drawElements: () => {
       draws.push({
         texture: boundTexture.current === null ? null : (sources.get(boundTexture.current) ?? null),
+        textureSerial: boundTexture.current === null ? null : (textureSerials.get(boundTexture.current) ?? null),
+        programSerial: usedProgram.current === null ? null : (programSerials.get(usedProgram.current) ?? null),
         colorWrite: colorWrite.current,
         stencilTest: stencilTest.current,
         stencilFunc: stencilFunc.current,
@@ -173,24 +191,38 @@ export const createFakeGl = (): FakeGl => {
     get programsCreated() {
       return programs.current;
     },
+    get texturesCreated() {
+      return textures.current;
+    },
     get clears() {
       return clears.current;
     },
   };
 };
 
+type CssSize = { readonly width: number; readonly height: number };
+
 export type FakeCanvas = StageCanvas & {
   getAttribute(name: string): string | null;
   dispatch(type: string): { readonly defaultPrevented: boolean };
+  resizeTo(width: number, height: number): void;
 };
 
-export const createFakeCanvas = (cssSize: { readonly width: number; readonly height: number }): FakeCanvas => {
+export const createFakeCanvas = (initialCssSize: CssSize): FakeCanvas => {
   const attributes = new Map<string, string>();
   const listeners = new Map<string, readonly ((event: StageEvent) => void)[]>();
+  const cssSize: { current: CssSize } = { current: initialCssSize };
   const sizeOf = (name: string, fallback: number): number => Number(attributes.get(name) ?? fallback);
   return {
-    clientWidth: cssSize.width,
-    clientHeight: cssSize.height,
+    get clientWidth() {
+      return cssSize.current.width;
+    },
+    get clientHeight() {
+      return cssSize.current.height;
+    },
+    resizeTo: (width, height) => {
+      cssSize.current = { width, height };
+    },
     get width() {
       return sizeOf("width", 300);
     },

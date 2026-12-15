@@ -1,4 +1,4 @@
-import { ASSET_PATHS, FRONT_PART_IDS, PEEK_HAND_PARTS, SIDE_PART_IDS } from "../../contract/types";
+import { ASSET_PATHS, FRONT_PART_IDS, PEEK_HAND_PARTS, RIG_ASSET, SIDE_PART_IDS } from "../../contract/types";
 import type { Json, Result, RigManifest, SideRigManifest } from "../../contract/types";
 import { isRigManifest, isSideRigManifest } from "../../shared/guards/rig";
 
@@ -25,6 +25,16 @@ const containsAll = (present: readonly string[], required: readonly string[]): b
   return required.every((id) => presentIds.has(id));
 };
 
+const isMeshCount = (value: number): boolean => Number.isInteger(value) && value >= 1 && value <= RIG_ASSET.maxMeshCells;
+
+const hasMeshInRange = (parts: readonly { readonly meshCols: number; readonly meshRows: number }[]): boolean =>
+  parts.every(({ meshCols, meshRows }) => isMeshCount(meshCols) && isMeshCount(meshRows));
+
+const hasClipTargets = (parts: RigManifest["parts"]): boolean => {
+  const ids = new Set(parts.map(({ id }) => id));
+  return parts.every(({ clipBy }) => clipBy === undefined || ids.has(clipBy));
+};
+
 const loadImages = async (ports: AssetPorts, directory: string, keys: readonly string[]): Promise<Images | null> => {
   const loaded = await Promise.all(
     [...new Set(keys)].map(async (key) => [key, await settle(ports.loadImage(`${directory}${key}.png`))] as const),
@@ -45,6 +55,8 @@ export const loadRigAssets = async (ports: AssetPorts): Promise<Result<RigAssets
   if (!isRigManifest(front) || !isSideRigManifest(side)) return FAILED;
   if (!containsAll(front.parts.map(({ id }) => id), FRONT_PART_IDS)) return FAILED;
   if (!containsAll(side.parts.map(({ id }) => id), SIDE_PART_IDS)) return FAILED;
+  if (!hasClipTargets(front.parts)) return FAILED;
+  if (!hasMeshInRange(front.parts) || !hasMeshInRange(side.parts)) return FAILED;
   const [partImages, textureImages] = await Promise.all([
     loadImages(
       ports,

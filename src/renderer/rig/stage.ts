@@ -163,6 +163,8 @@ const assemble = (deps: StageDeps, gl: RigGl, assets: RigAssets, first: RigRende
   const inputs = { current: REST_INPUTS };
   const settings: { current: Settings } = { current: { framing: "auto", onBattery: false, bottomInset: 0 } };
   const lastHit: { current: PartBounds | null } = { current: null };
+  const lastPose: { current: RigPose | null } = { current: null };
+  const presenceVisible = { current: true };
 
   const fitCanvas = (): StageView => {
     const { canvas } = deps;
@@ -184,6 +186,7 @@ const assemble = (deps: StageDeps, gl: RigGl, assets: RigAssets, first: RigRende
 
   const draw = (pose: RigPose, dtMs: number): void => {
     if (lost.current) return;
+    lastPose.current = pose;
     const view = fitCanvas();
     const framing = resolveFraming(settings.current.framing, view.width);
     const transform = stageTransform(pose, framing, view, { front: assets.front, side: assets.side });
@@ -204,6 +207,12 @@ const assemble = (deps: StageDeps, gl: RigGl, assets: RigAssets, first: RigRende
     renderer.current = rebuilt.value;
     lost.current = false;
   });
+  deps.onResize(() => {
+    const pose = lastPose.current;
+    if (pose !== null && presenceVisible.current && deps.frames.pageVisible()) draw(pose, 0);
+  });
+
+  const governor = createFrameGovernor({ ...deps.frames, draw });
 
   return {
     rig: {
@@ -233,7 +242,11 @@ const assemble = (deps: StageDeps, gl: RigGl, assets: RigAssets, first: RigRende
     setBottomInset: (bottomInset) => {
       settings.current = { ...settings.current, bottomInset };
     },
-    ...createFrameGovernor({ ...deps.frames, draw }),
+    ...governor,
+    setVisible: (visible) => {
+      presenceVisible.current = visible;
+      governor.setVisible(visible);
+    },
   };
 };
 

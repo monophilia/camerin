@@ -40,14 +40,14 @@ const settle = (input: FaceInput, steps = 90): FaceState =>
 const withExpression = (expression: Expression): FaceState => settle({ ...INPUT, expression });
 
 describe("口の形", () => {
-  it("「あ」の重みが 1 なら口の開きは 0.92、「う」が 1 なら尖らせが 0.85", () => {
+  it("tr-face-mouth: 「あ」の重みが 1 なら口の開きは 0.92、「う」が 1 なら尖らせが 0.85", () => {
     const aa = { ...NO_WEIGHTS, viseme_aa: 1 };
     const ou = { ...NO_WEIGHTS, viseme_ou: 1 };
 
     expect([mouthShapeOf(aa).openY, mouthShapeOf(ou).pout]).toEqual([0.92, 0.85]);
   });
 
-  it("重みがすべて 0 なら閉じた口。重みの合計が 1 を超えても開きは 1 を超えない", () => {
+  it("tr-face-rest: 重みがすべて 0 なら閉じた口。重みの合計が 1 を超えても開きは 1 を超えない", () => {
     const over = { ...NO_WEIGHTS, viseme_aa: 1, viseme_oh: 1, viseme_ee: 1 };
 
     expect([mouthShapeOf(NO_WEIGHTS).openY, mouthShapeOf(over).openY <= 1]).toEqual([0, true]);
@@ -55,7 +55,7 @@ describe("口の形", () => {
 });
 
 describe("顔の動き", () => {
-  it("ポインタが右に在ると、頭の向きと瞳が右へ寄っていく", () => {
+  it("tr-face-pointer: ポインタが右に在ると、頭の向きと瞳が右へ寄っていく", () => {
     const face = settle({ ...INPUT, pointer: [1, 0] });
     const peekLeftFace = settle({ ...INPUT, pointer: [1, 0], pose: { ...FRONT_POSE, peekEdge: "left" } });
 
@@ -63,7 +63,7 @@ describe("顔の動き", () => {
     expect(Math.abs(peekLeftFace.yaw)).toBeLessThan(face.yaw / 2);
   });
 
-  it("wink は左目だけを閉じ、starry は瞳の星を出し、neutral はどちらも出さない", () => {
+  it("tr-face-expression: wink は左目だけを閉じ、starry は瞳の星を出し、neutral はどちらも出さない", () => {
     const wink = withExpression("wink");
     const starry = withExpression("starry");
     const neutral = withExpression("neutral");

@@ -65,7 +65,7 @@ const makeHarness = (load: RenderLoad = "active") => {
 };
 
 describe("描画の間引き", () => {
-  it("待機は 1000/30 ms、動作中は 1000/60 ms が過ぎた時だけ描く", () => {
+  it("tr-governor-fps: 待機は 1000/30 ms、動作中は 1000/60 ms が過ぎた時だけ描く", () => {
     expect([
       shouldRender(33, 0, "idle"),
       shouldRender(34, 0, "idle"),
@@ -74,13 +74,13 @@ describe("描画の間引き", () => {
     ]).toEqual([false, true, false, true]);
   });
 
-  it("画素比は 1.5 が上限で、バッテリー駆動では 1.0", () => {
+  it("tr-governor-ratio: 画素比は 1.5 が上限で、バッテリー駆動では 1.0", () => {
     expect([pixelRatio(2, false), pixelRatio(1.25, false), pixelRatio(2, true)]).toEqual([1.5, 1.25, 1]);
   });
 });
 
 describe("描画の停止と再開", () => {
-  it("見えなくすると、フレームの予約を取り消して frame も draw も呼ばず、戻すと再開する", () => {
+  it("tr-governor-hidden: 見えなくすると、フレームの予約を取り消して frame も draw も呼ばず、戻すと再開する", () => {
     const harness = makeHarness();
     harness.governor.run(harness.frame);
     harness.advance(0);
@@ -106,7 +106,7 @@ describe("描画の停止と再開", () => {
     });
   });
 
-  it("ページが見えなくなると止まり、見えるようになると、長い dt を渡さずに再開する", () => {
+  it("tr-governor-page-hidden: ページが見えなくなると止まり、見えるようになると、長い dt を渡さずに再開する", () => {
     const harness = makeHarness();
     harness.governor.run(harness.frame);
     harness.advance(0);
