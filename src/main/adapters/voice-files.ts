@@ -3,7 +3,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { ASSET_PATHS } from "../../contract/types";
 import type { Json, VoiceFiles, VoiceManifest } from "../../contract/types";
-import { isVoiceManifest } from "../../shared/guards/layout";
+import { parseVoiceManifest } from "../../shared/guards/voice";
 import { replaceFileDurably } from "./durable-file";
 
 const EMPTY_MANIFEST: VoiceManifest = { version: 1, engine: "aivis", entries: [] };
@@ -11,7 +11,7 @@ const EMPTY_MANIFEST: VoiceManifest = { version: 1, engine: "aivis", entries: []
 const readManifest = async (file: string): Promise<VoiceManifest> => {
   try {
     const parsed: Json = JSON.parse(await readFile(file, "utf8"));
-    return isVoiceManifest(parsed) ? parsed : EMPTY_MANIFEST;
+    return parseVoiceManifest(parsed) ?? EMPTY_MANIFEST;
   } catch {
     return EMPTY_MANIFEST;
   }

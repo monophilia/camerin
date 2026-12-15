@@ -1,4 +1,4 @@
-import { WEATHER, WMO_CONDITIONS, WMO_UNKNOWN_LABEL } from "../../contract/types";
+import { WEATHER, WMO_CONDITIONS, WMO_UNKNOWN_ICON, WMO_UNKNOWN_LABEL } from "../../contract/types";
 import type { FeedFailure, FeedProvider, Json, Result, Settings, WeatherHour, WeatherView } from "../../contract/types";
 import { isFiniteNumber, isText, listOf, shape } from "../../shared/guards/primitives";
 import { readBoundedText } from "./bounded-body";
@@ -43,7 +43,12 @@ const parseJson = (text: string): Json | null => {
   }
 };
 
-const conditionOf = (code: number): string => WMO_CONDITIONS.find(({ codes }) => codes.includes(code))?.label ?? WMO_UNKNOWN_LABEL;
+const conditionOf = (code: number): Pick<WeatherView, "condition" | "icon"> => {
+  const entry = WMO_CONDITIONS.find(({ codes }) => codes.includes(code));
+  return entry === undefined
+    ? { condition: WMO_UNKNOWN_LABEL, icon: WMO_UNKNOWN_ICON }
+    : { condition: entry.label, icon: entry.icon };
+};
 
 const hourOf = (time: string): number => Number(time.slice(11, 13));
 
@@ -55,12 +60,12 @@ const hourlyOf = (hourly: Hourly): readonly WeatherHour[] =>
     const precipPct = hourly.precipitation_probability[index];
     return tempC === undefined || code === undefined || precipPct === undefined
       ? []
-      : [{ hour, condition: conditionOf(code), tempC, precipPct }];
+      : [{ hour, ...conditionOf(code), tempC, precipPct }];
   });
 
 const toWeatherView = ({ current, hourly }: Forecast, city: string): WeatherView => ({
   city,
-  condition: conditionOf(current.weather_code),
+  ...conditionOf(current.weather_code),
   tempC: current.temperature_2m,
   humidityPct: current.relative_humidity_2m,
   hourly: hourlyOf(hourly),
