@@ -1,0 +1,64 @@
+{
+ "id": "00000000-0000-4000-8000-000000000012",
+ "ok": true,
+ "result": {
+  "items": [
+   {
+    "id": "00000000-0000-4000-8000-000000000013",
+    "title": "title 47",
+    "agent": "agent 48",
+    "state": "completed",
+    "dispatchId": "dispatchId 49",
+    "workspace": "workspace 50",
+    "server": null,
+    "pr": null,
+    "startedAt": 1797291388000,
+    "source": {
+     "source": "app",
+     "title": "title 51"
+    }
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000014",
+    "title": "title 52",
+    "agent": "agent 53",
+    "state": "completed",
+    "dispatchId": "dispatchId 54",
+    "workspace": null,
+    "server": null,
+    "pr": null,
+    "startedAt": 1797275407000,
+    "source": {
+     "source": "app",
+     "title": "title 55"
+    }
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000015",
+    "title": "title 56",
+    "agent": "agent 57",
+    "state": "completed",
+    "dispatchId": "dispatchId 58",
+    "workspace": null,
+    "server": null,
+    "pr": null,
+    "startedAt": 1797246116000,
+    "source": {
+     "source": "app",
+     "title": "title 59"
+    }
+   }
+  ],
+  "botName": "botName 60",
+  "workspaces": [
+   {
+    "id": "id 61",
+    "name": "name 62",
+    "agent": "agent 63"
+   }
+  ]
+ },
+ "_meta": {
+  "runtimeId": "00000000-0000-4000-8000-000000000003"
+ }
+}

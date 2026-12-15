@@ -1,0 +1,60 @@
+{
+ "id": "00000000-0000-4000-8000-000000000016",
+ "ok": true,
+ "result": {
+  "agents": [
+   {
+    "orcaSessionId": "00000000-0000-4000-8000-000000000017",
+    "kind": "terminal",
+    "agent": "agent 64",
+    "state": "done",
+    "worktreeId": "worktreeId 65",
+    "workspace": "workspace 66",
+    "repo": "repo 67",
+    "hostId": "hostId 68",
+    "paneKey": "paneKey 69",
+    "title": "title 70",
+    "lastAssistantMessage": null,
+    "updatedAt": 1796536655161
+   },
+   {
+    "orcaSessionId": "orcaSessionId 71",
+    "kind": "terminal",
+    "agent": "agent 72",
+    "state": "done",
+    "worktreeId": "worktreeId 73",
+    "workspace": "workspace 74",
+    "repo": "repo 75",
+    "hostId": "hostId 76",
+    "paneKey": "paneKey 77",
+    "title": "title 78",
+    "lastAssistantMessage": null,
+    "updatedAt": 1796536657162
+   },
+   {
+    "orcaSessionId": "00000000-0000-4000-8000-000000000018",
+    "kind": "terminal",
+    "agent": "agent 79",
+    "state": "done",
+    "worktreeId": "worktreeId 80",
+    "workspace": "workspace 81",
+    "repo": "repo 82",
+    "hostId": "hostId 83",
+    "paneKey": "paneKey 84",
+    "title": "title 85",
+    "lastAssistantMessage": "lastAssistantMessage 86",
+    "updatedAt": 1796930034055
+   }
+  ],
+  "truncated": false,
+  "hostScope": {
+   "hostIds": [
+    "hostIds 87"
+   ],
+   "omittedHostIds": []
+  }
+ },
+ "_meta": {
+  "runtimeId": "00000000-0000-4000-8000-000000000003"
+ }
+}

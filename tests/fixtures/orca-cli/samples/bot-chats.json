@@ -1,0 +1,43 @@
+{
+ "id": "00000000-0000-4000-8000-000000000004",
+ "ok": true,
+ "result": {
+  "bot": "bot 4",
+  "chats": [
+   {
+    "id": "00000000-0000-4000-8000-000000000005",
+    "title": "title 5",
+    "lastActivityAt": 1797327900576,
+    "lastAsked": "lastAsked 6",
+    "lastSaid": "lastSaid 7",
+    "home": false,
+    "self": false,
+    "closed": false
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000006",
+    "title": "title 8",
+    "lastActivityAt": 1797253804972,
+    "lastAsked": "lastAsked 9",
+    "lastSaid": "lastSaid 10",
+    "home": true,
+    "homeOf": "owner",
+    "self": false,
+    "closed": false
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000007",
+    "title": "title 11",
+    "lastActivityAt": 1797252786902,
+    "lastAsked": "lastAsked 12",
+    "lastSaid": "lastSaid 13",
+    "home": false,
+    "self": false,
+    "closed": false
+   }
+  ]
+ },
+ "_meta": {
+  "runtimeId": "00000000-0000-4000-8000-000000000003"
+ }
+}
