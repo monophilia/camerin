@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EMPTY_STORE, ORCA_LINK } from "../../../src/contract/types";
-import type { NoticeKind, OrcaNotice, OrcaQuestion, StoreData } from "../../../src/contract/types";
+import type { NoticeKind, OrcaLinkState, OrcaNotice, OrcaQuestion, StoreData } from "../../../src/contract/types";
 import { shouldSystemNotify, trayTitle, trayTitleFor, unreadCount } from "../../../src/main/services/attention";
 import { createLinkTracker } from "../../../src/main/services/orca-link";
 
@@ -76,6 +76,48 @@ describe("orca-link", () => {
     const afterStop = tracker.state();
     expect(whileListening).toBe("connected");
     expect([beforeTouch, afterStop]).toEqual(["disconnected", "disconnected"]);
+  });
+
+  it("tm-link-either: MCP の TTL の中なら接続中、TTL を過ぎても CLI の同期が成功していれば接続中のまま、CLI も失敗に変わると未接続", () => {
+    const { clock, tracker } = trackerAt();
+    const states: OrcaLinkState[] = [tracker.state()];
+    tracker.setListening(true);
+    tracker.touch();
+    states.push(tracker.state());
+    clock.now = START + ORCA_LINK.ttlMs + 1;
+    tracker.setCliOk(true);
+    states.push(tracker.state());
+    tracker.setCliOk(false);
+    states.push(tracker.state());
+
+    expect(states).toEqual(["disconnected", "connected", "connected", "disconnected"]);
+  });
+
+  it("tm-link-either: MCP が一度も呼ばれず、サーバーを止めていても、CLI の同期が成功している間は接続中", () => {
+    const { tracker } = trackerAt();
+    tracker.setCliOk(true);
+    const whileOk = tracker.state();
+    tracker.setCliOk(false);
+    const afterFail = tracker.state();
+
+    expect([whileOk, afterFail]).toEqual(["connected", "disconnected"]);
+  });
+
+  it("tm-link-either: 読む口は、MCP の判定と CLI の成否を別々に返す", () => {
+    const { clock, tracker } = trackerAt();
+    const readings: boolean[][] = [[tracker.mcpConnected(), tracker.cliOk()]];
+    tracker.setListening(true);
+    tracker.touch();
+    readings.push([tracker.mcpConnected(), tracker.cliOk()]);
+    clock.now = START + ORCA_LINK.ttlMs + 1;
+    tracker.setCliOk(true);
+    readings.push([tracker.mcpConnected(), tracker.cliOk()]);
+
+    expect(readings).toEqual([
+      [false, false],
+      [true, false],
+      [false, true],
+    ]);
   });
 });
 

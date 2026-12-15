@@ -4,8 +4,11 @@ import type {
   ChatMessage,
   NewsItem,
   OrcaChat,
+  OrcaItem,
+  OrcaMirror,
   OrcaNotice,
   OrcaQuestion,
+  OrcaTask,
   OutboxEntry,
   OutboxState,
   Result,
@@ -20,7 +23,7 @@ import type {
 } from "../../../src/contract/types";
 import { ackOutbox, pullOutbox } from "../../../src/main/services/outbox";
 import { TODO_BOUND, appendBounded } from "../../../src/main/services/store-lists";
-import { applyInternalOp, applyMutation } from "../../../src/main/services/store-reducer";
+import { applyInternalOp, applyMirror, applyMutation } from "../../../src/main/services/store-reducer";
 import { isStoreData } from "../../../src/shared/guards/store";
 
 const AT = "2026-12-15T09:00:00+09:00";
@@ -148,6 +151,44 @@ const rss = (n: number, publishedAt: string): RssNewsInput => ({
   publishedAt,
   tag: "tech",
 });
+
+const orcaItem = (number: number): OrcaItem => ({
+  number,
+  title: `item${number}`,
+  description: "",
+  doneMeans: "",
+  status: "in-progress",
+  chatId: null,
+  updatedAt: AT,
+});
+
+const orcaTask = (id: string): OrcaTask => ({ id, title: `task${id}`, state: "running", itemNumber: null, agent: null, updatedAt: AT });
+
+const orcaChat = (id: string): OrcaChat => ({
+  id,
+  title: id,
+  state: "idle",
+  isHome: id === "home",
+  summary: null,
+  lastActivityAt: AT,
+});
+
+const chatMessage = (chatId: string, text: string): ChatMessage => ({ id: `${chatId}:${text}`, chatId, role: "bot", text, at: AT });
+
+const cliQuestion = (id: string, patch: Partial<OrcaQuestion> = {}): OrcaQuestion => question({ id, itemNumber: 7, ...patch });
+
+const mirrorOf = (patch: Partial<OrcaMirror>): OrcaMirror => ({
+  items: [],
+  questions: [],
+  tasks: null,
+  chats: null,
+  transcripts: [],
+  ...patch,
+});
+
+const mirrorOp = (mirror: OrcaMirror): StoreInternalOp => ({ op: "orca.mirror", mirror });
+
+const messageLabels = (store: StoreData): readonly string[] => store.orca.messages.map((message) => `${message.chatId}:${message.text}`);
 
 describe("store-reducer", () => {
   it("予定を足し、完了にし、消す", () => {
@@ -509,5 +550,199 @@ describe("store-reducer", () => {
       update(withFeeds(STORE_LIMITS.feedUrls + 1)),
       update(broken),
     ]).toEqual([true, { ok: false, code: "store-limit-exceeded" }, { ok: false, code: "store-invalid-input" }]);
+  });
+});
+
+describe("store-reducer: orca.mirror", () => {
+  const sampleMirror = (): OrcaMirror =>
+    mirrorOf({
+      items: [orcaItem(7)],
+      questions: [cliQuestion("cli:7:e2:0")],
+      tasks: [orcaTask("t1")],
+      chats: [orcaChat("home"), orcaChat("c2")],
+      transcripts: [{ chatId: "home", messages: [chatMessage("home", "new")] }],
+    });
+
+  it("tm-mirror-replace: items は写しで置き換え、tasks と chats は写しが null なら前のまま、null でなければ置き換える", () => {
+    const before = withOrca({
+      items: [orcaItem(1), orcaItem(2)],
+      tasks: [orcaTask("t1")],
+      chats: [orcaChat("home"), orcaChat("c1")],
+    });
+
+    const next = unwrap(internal(before, mirrorOp(mirrorOf({ items: [orcaItem(7)], chats: [orcaChat("home"), orcaChat("c2")] }))));
+
+    expect({
+      items: next.orca.items.map((item) => item.number),
+      tasks: next.orca.tasks,
+      chats: next.orca.chats.map((chat) => chat.id),
+    }).toEqual({ items: [7], tasks: before.orca.tasks, chats: ["home", "c2"] });
+  });
+
+  it("tm-mirror-replace: tasks が null でなければ置き換え、chats が null なら前のまま。items が空なら items は空になる", () => {
+    const before = withOrca({
+      items: [orcaItem(1)],
+      tasks: [orcaTask("t1")],
+      chats: [orcaChat("home"), orcaChat("c1")],
+    });
+
+    const next = unwrap(internal(before, mirrorOp(mirrorOf({ tasks: [orcaTask("t9")] }))));
+
+    expect({
+      items: next.orca.items,
+      tasks: next.orca.tasks.map((task) => task.id),
+      chats: next.orca.chats.map((chat) => chat.id),
+    }).toEqual({ items: [], tasks: ["t9"], chats: ["home", "c1"] });
+  });
+
+  it("tm-mirror-replace: notices・outbox と orca の外の欄には触れず、結果は保存データの型ガードを通る", () => {
+    const before = withOrca({ chats: [chat], notices: [notice(1, false)], outbox: [messageEntry(1, "queued")] });
+
+    const next = unwrap(internal(before, mirrorOp(mirrorOf({ items: [orcaItem(7)] }))));
+
+    expect(next.orca.notices).toBe(before.orca.notices);
+    expect(next.orca.outbox).toBe(before.orca.outbox);
+    expect([next.schedule, next.news, next.todos, next.settings]).toEqual([
+      before.schedule,
+      before.news,
+      before.todos,
+      before.settings,
+    ]);
+    expect(isStoreData(next)).toBe(true);
+  });
+
+  it("tm-mirror-keeps-mcp-questions: MCP の質問（itemNumber が null のものを含む）を残し、写しに無くなった CLI の質問を取り除く", () => {
+    const before = withOrca({
+      questions: [
+        question({ id: "q-mcp-null", itemNumber: null }),
+        cliQuestion("cli:3:e1:0", { itemNumber: 3 }),
+        question({ id: "q-mcp-item", itemNumber: 5 }),
+      ],
+    });
+
+    const next = unwrap(internal(before, mirrorOp(mirrorOf({ questions: [cliQuestion("cli:7:e2:0")] }))));
+
+    expect(next.orca.questions.map((question) => question.id)).toEqual(["q-mcp-null", "q-mcp-item", "cli:7:e2:0"]);
+    expect(next.orca.questions.slice(0, 2)).toEqual([before.orca.questions[0], before.orca.questions[2]]);
+  });
+
+  it("tm-mirror-keeps-answered: 回答済みにした CLI の質問は、同じ id が写しに未回答で返っても回答済みのままで、写しに無い質問は取り除く", () => {
+    const before = withOrca({
+      questions: [
+        cliQuestion("cli:7:e2:0", { answered: true }),
+        cliQuestion("cli:7:e2:1"),
+        cliQuestion("cli:8:e3:0", { itemNumber: 8, answered: true }),
+      ],
+    });
+
+    const next = unwrap(internal(before, mirrorOp(mirrorOf({ questions: [cliQuestion("cli:7:e2:0"), cliQuestion("cli:7:e2:1")] }))));
+
+    expect(next.orca.questions.find((question) => question.id === "cli:7:e2:0")?.answered).toBe(true);
+    expect(next.orca.questions.map((question) => [question.id, question.answered])).toEqual([
+      ["cli:7:e2:0", true],
+      ["cli:7:e2:1", false],
+    ]);
+  });
+
+  it("tm-mirror-same-ref: 同じ内容の写しをもう一度反映すると、同じ参照の保存データを返す", () => {
+    const seed = withOrca({ questions: [question({ id: "q-mcp", itemNumber: null })], notices: [notice(1, false)] });
+    const before = unwrap(internal(seed, mirrorOp(sampleMirror())));
+
+    const next = unwrap(internal(before, mirrorOp(sampleMirror())));
+
+    expect(before).not.toBe(seed);
+    expect(next).toBe(before);
+  });
+
+  it("tm-mirror-same-ref: 回答済みを引き継いだ結果が前と同じ内容なら、同じ参照を返す", () => {
+    const before = withOrca({
+      items: [orcaItem(7)],
+      questions: [cliQuestion("cli:7:e2:0", { answered: true })],
+      tasks: [orcaTask("t1")],
+      chats: [orcaChat("home"), orcaChat("c2")],
+      messages: [chatMessage("home", "new")],
+    });
+
+    const next = unwrap(internal(before, mirrorOp(sampleMirror())));
+
+    expect(next).toBe(before);
+  });
+
+  it("tm-mirror-same-ref: tasks と chats が null で、items・質問・会話も前と同じ内容なら、同じ参照を返す", () => {
+    const before = withOrca({
+      items: [orcaItem(7)],
+      tasks: [orcaTask("t1")],
+      chats: [chat],
+      questions: [question({ id: "q-mcp", itemNumber: null })],
+      messages: [botMessage(1), botMessage(2)],
+    });
+
+    const next = unwrap(internal(before, mirrorOp(mirrorOf({ items: [orcaItem(7)] }))));
+
+    expect(next).toBe(before);
+  });
+
+  it("tm-mirror-store-messages: 写しの transcripts に在るチャットの会話を置き換え、無いチャットの会話は前のまま、chats から消えたチャットの会話は取り除く", () => {
+    const before = withOrca({
+      chats: [orcaChat("home"), orcaChat("c2"), orcaChat("c3")],
+      messages: [chatMessage("home", "old"), chatMessage("c2", "old"), chatMessage("c3", "bye")],
+    });
+    const mirror = mirrorOf({
+      chats: [orcaChat("home"), orcaChat("c2")],
+      transcripts: [
+        { chatId: "home", messages: [chatMessage("home", "new")] },
+        { chatId: "gone", messages: [chatMessage("gone", "ghost")] },
+      ],
+    });
+
+    const next = unwrap(internal(before, mirrorOp(mirror)));
+
+    expect(messageLabels(next)).toEqual(["home:new", "c2:old"]);
+    expect(isStoreData(next)).toBe(true);
+  });
+
+  it("tm-mirror-store-messages: chats が null の時は、前の chats に在るチャットの分だけ会話を置き換え、前の chats に無いチャットの会話は足さない", () => {
+    const before = withOrca({
+      chats: [orcaChat("home"), orcaChat("c2")],
+      messages: [chatMessage("c2", "old"), chatMessage("home", "old")],
+    });
+    const mirror = mirrorOf({
+      transcripts: [
+        { chatId: "home", messages: [chatMessage("home", "new")] },
+        { chatId: "gone", messages: [chatMessage("gone", "ghost")] },
+      ],
+    });
+
+    const next = unwrap(internal(before, mirrorOp(mirror)));
+
+    expect(messageLabels(next)).toEqual(["home:new", "c2:old"]);
+    expect(isStoreData(next)).toBe(true);
+  });
+
+  it("tm-questions-limit: MCP の質問をすべて残し、写しの質問を先頭から上限に収まるだけ足す", () => {
+    const before = withOrca({
+      questions: [question({ id: "q-mcp-1", itemNumber: null }), question({ id: "q-mcp-2", itemNumber: 5 }), cliQuestion("cli:0:e0:0")],
+    });
+    const mirror = mirrorOf({
+      questions: [cliQuestion("cli:1:e1:0"), cliQuestion("cli:1:e1:1"), cliQuestion("cli:2:e2:0")],
+    });
+
+    const next = applyMirror(before, mirror, 3);
+
+    expect(next.orca.questions.map((question) => question.id)).toEqual(["q-mcp-1", "q-mcp-2", "cli:1:e1:0"]);
+  });
+
+  it("tm-questions-limit: orca.mirror は STORE_LIMITS.questions を上限にし、MCP の質問を先頭に残したまま収める", () => {
+    const before = withOrca({ questions: [question({ id: "q-mcp", itemNumber: null })] });
+    const mirrored = range(STORE_LIMITS.questions).map((n) => cliQuestion(`cli:${n}:e1:0`));
+
+    const next = unwrap(internal(before, mirrorOp(mirrorOf({ questions: mirrored }))));
+
+    expect([next.orca.questions.length, next.orca.questions[0]?.id, next.orca.questions.at(-1)?.id, isStoreData(next)]).toEqual([
+      STORE_LIMITS.questions,
+      "q-mcp",
+      `cli:${STORE_LIMITS.questions - 1}:e1:0`,
+      true,
+    ]);
   });
 });
