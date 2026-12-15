@@ -1,6 +1,8 @@
 import {
+  DEFAULT_MODEL,
   FIELD_CHAR_LIMITS,
   FRAMING_PREFERENCES,
+  MODEL_PROBLEM_MESSAGES,
   POSTAL,
   PREFECTURES,
   STORE_LIMITS,
@@ -16,10 +18,14 @@ import { type Bounds, isWithinBounds, PORT_BOUNDS, STYLE_BOUNDS, VOLUME_BOUNDS }
 import { prefectureOf } from "../../shared/weather-place";
 import { todoPanel } from "./panel-todo";
 import type {
+  ActiveModel,
   FramingPreference,
   IpcFailure,
   McpInfo,
   McpServerState,
+  ModelCatalog,
+  ModelEntry,
+  ModelRef,
   NewsItem,
   OrcaLinkState,
   OrcaSendTodoRequest,
@@ -51,6 +57,7 @@ export type LocalPanelView = {
   readonly ttsInstall: TtsInstallStatus;
   readonly ttsConsent: boolean;
   readonly postal: PostalSearch;
+  readonly models: { readonly catalog: ModelCatalog | null; readonly active: ActiveModel | null; readonly reloading: boolean };
 };
 
 export type LocalPanelActions = {
@@ -66,6 +73,9 @@ export type LocalPanelActions = {
   ttsInstallCancel(): void;
   ttsInstallRemove(): void;
   setTtsConsent(consent: boolean): void;
+  selectModel(ref: ModelRef): void;
+  reloadModels(): void;
+  openModelFolder(): void;
 };
 
 export type TtsInstallActions = Pick<LocalPanelActions, "ttsInstallStart" | "ttsInstallCancel" | "ttsInstallRemove" | "setTtsConsent">;
@@ -481,6 +491,60 @@ export const refreshTtsInstall = (frame: HTMLElement, status: TtsInstallStatus, 
   frame.querySelector(`[${UI_ATTRIBUTE}="${TTS_INSTALL_MARK}"]`)?.replaceChildren(...installContent(status, consent, actions));
 };
 
+type ModelChoice = { readonly ref: ModelRef; readonly text: string; readonly disabled: boolean };
+
+const modelKey = (ref: ModelRef): string => `${ref.source}:${ref.id}`;
+
+const entryChoice = (entry: ModelEntry): ModelChoice => {
+  const origin = entry.ref.source === "user" ? UI_MESSAGES.modelUserSuffix : "";
+  const problem = entry.problem === null ? "" : `（${MODEL_PROBLEM_MESSAGES[entry.problem]}）`;
+  return { ref: entry.ref, text: `${entry.displayName}${origin}${problem}`, disabled: entry.state === "invalid" };
+};
+
+const modelChoices = (catalog: ModelCatalog | null, selected: ModelRef): readonly ModelChoice[] => {
+  if (catalog === null) return [{ ref: DEFAULT_MODEL, text: DEFAULT_MODEL.id, disabled: false }];
+  const listed = catalog.entries.map(entryChoice);
+  const present = catalog.entries.some((entry) => modelKey(entry.ref) === modelKey(selected));
+  return present ? listed : [{ ref: selected, text: `${UI_MESSAGES.modelMissing}${selected.id}`, disabled: true }, ...listed];
+};
+
+const modelStatusText = (active: ActiveModel | null): string => {
+  if (active === null) return "";
+  return active.problem === null
+    ? `${UI_MESSAGES.modelShowing}${active.entry.displayName}`
+    : `${UI_MESSAGES.modelFallbackStatus}${MODEL_PROBLEM_MESSAGES[active.problem]}`;
+};
+
+const modelSection = (models: LocalPanelView["models"], saved: ModelRef, actions: LocalPanelActions): readonly HTMLElement[] => {
+  const selectedKey = modelKey(models.catalog === null ? DEFAULT_MODEL : saved);
+  const choices = modelChoices(models.catalog, saved);
+  const options = choices.map((choice) => {
+    const option = make("option", { value: modelKey(choice.ref) }, [choice.text]);
+    option.toggleAttribute("disabled", choice.disabled);
+    option.toggleAttribute("selected", modelKey(choice.ref) === selectedKey);
+    return option;
+  });
+  const select = make("select", { [UI_ATTRIBUTE]: UI_MARKS.modelSelect }, options);
+  select.addEventListener("change", () => {
+    const picked = choices.find((choice) => modelKey(choice.ref) === select.value);
+    if (picked === undefined) return;
+    actions.selectModel(picked.ref);
+  });
+
+  const status = make("p", { class: "field-hint model-status", role: "status", [UI_ATTRIBUTE]: UI_MARKS.modelStatus }, [modelStatusText(models.active)]);
+  const folder = make("p", { class: "field-hint model-folder", [UI_ATTRIBUTE]: UI_MARKS.modelFolder }, [
+    UI_MESSAGES.modelFolderGuide,
+    ...(models.catalog === null ? [] : [make("code", {}, [models.catalog.userDir])]),
+  ]);
+  const reload = make("button", { type: "button", [UI_ATTRIBUTE]: UI_MARKS.modelReload }, [UI_MESSAGES.modelReload]);
+  reload.toggleAttribute("disabled", models.reloading);
+  reload.addEventListener("click", () => actions.reloadModels());
+  const openFolder = make("button", { type: "button", [UI_ATTRIBUTE]: UI_MARKS.modelFolderOpen }, [UI_MESSAGES.modelFolderOpen]);
+  openFolder.addEventListener("click", () => actions.openModelFolder());
+
+  return [labeled(UI_MESSAGES.modelLabel, select), status, folder, make("div", { class: "model-actions" }, [reload, openFolder])];
+};
+
 const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): readonly HTMLElement[] => {
   const current = view.store.settings;
   const voiceEnabled = checkbox("voice-enabled", current.voice.enabled);
@@ -544,7 +608,10 @@ const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): readon
     news: { feedUrls: feeds.map((input) => input.value.trim()).filter((url) => url !== "") },
     mcp: { enabled: mcpEnabled.checked, port: numberIn(mcpPort.value, PORT_BOUNDS) ?? current.mcp.port },
     orca: { appPath: orcaPath.value.trim(), botName: botName.value.trim() },
-    display: { framing: FRAMING_PREFERENCES.find((preference) => preference === framing.value) ?? current.display.framing },
+    display: {
+      framing: FRAMING_PREFERENCES.find((preference) => preference === framing.value) ?? current.display.framing,
+      model: current.display.model,
+    },
   });
 
   const form = make("form", { class: "panel-form settings-form" }, [
@@ -558,7 +625,7 @@ const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): readon
       labeled(LABELS.irodoriBinaryPath, irodoriBinary),
       labeled(LABELS.irodoriModelPath, irodoriModel),
     ]),
-    fieldset(SECTIONS.display, [labeled(LABELS.framing, framing)]),
+    fieldset(SECTIONS.display, [labeled(LABELS.framing, framing), ...modelSection(view.models, current.display.model, actions)]),
     fieldset(SECTIONS.news, feeds),
     mcpSection(view.mcp, actions, mcpEnabled, mcpPort),
     fieldset(SECTIONS.orca, [
