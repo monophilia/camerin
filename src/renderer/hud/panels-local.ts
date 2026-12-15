@@ -1,4 +1,4 @@
-import { FIELD_CHAR_LIMITS, STORE_LIMITS, UI_MESSAGES } from "../../contract/types";
+import { FIELD_CHAR_LIMITS, FRAMING_PREFERENCES, STORE_LIMITS, UI_ATTRIBUTE, UI_MARKS, UI_MESSAGES } from "../../contract/types";
 import { isHttpsUrl } from "../../shared/https-url";
 import {
   type Bounds,
@@ -10,6 +10,7 @@ import {
   VOLUME_BOUNDS,
 } from "../../shared/settings-bounds";
 import type {
+  FramingPreference,
   McpInfo,
   McpServerState,
   NewsItem,
@@ -19,13 +20,11 @@ import type {
   SpeechTrigger,
   StoreData,
   StoreMutation,
-  WeatherView,
 } from "../../contract/types";
 
 export type LocalPanelView = {
   readonly store: StoreData;
   readonly now: Date;
-  readonly weather: WeatherView | null;
   readonly mcp: McpInfo;
 };
 
@@ -34,6 +33,7 @@ export type LocalPanelActions = {
   requestSpeech(trigger: SpeechTrigger): void;
   regenerateToken(): Promise<McpInfo>;
   copyText(text: string): void;
+  hideWindow(): void;
 };
 
 type Attributes = Readonly<Record<string, string>>;
@@ -46,13 +46,7 @@ const LABELS = {
   category: "カテゴリ",
   add: "追加",
   remove: "削除",
-  claim: "ログインボーナスを受け取る",
-  claimed: "受け取り済み",
-  streak: "連続ログイン",
-  days: "日",
-  humidity: "湿度",
-  precipitation: "降水",
-  hourSuffix: "時",
+  framing: "画角",
   voiceEnabled: "読み上げを使う",
   volume: "音量",
   speakerStyle: "話者スタイル",
@@ -75,7 +69,9 @@ const LABELS = {
 
 const MESSAGES = { feedNotHttps: "https の URL を入れてください。" } as const;
 
-const SECTIONS = { voice: "読み上げ", weather: "天気", news: "ニュース", mcp: "MCP", orca: "Orca" } as const;
+const SECTIONS = { voice: "読み上げ", display: "表示", weather: "天気", news: "ニュース", mcp: "MCP", orca: "Orca" } as const;
+
+const FRAMING_LABELS: Readonly<Record<FramingPreference, string>> = { auto: "自動", waist: "腰上", chest: "胸上" };
 
 const MCP_STATE_LABELS: Readonly<Record<McpServerState, string>> = {
   disabled: "無効",
@@ -192,52 +188,6 @@ const newsPanel = (view: LocalPanelView, actions: LocalPanelActions): readonly H
     ? [empty(UI_MESSAGES.newsEmpty)]
     : [make("ul", { class: "panel-list" }, view.store.news.toReversed().map((item) => newsRow(item, actions)))];
 
-const weatherPanel = (view: LocalPanelView): readonly HTMLElement[] => {
-  const weather = view.weather;
-  if (weather === null) return [empty(UI_MESSAGES.weatherFailed)];
-  const hours = weather.hourly.map((hour) =>
-    make("li", { class: "weather-hour", "data-hour": String(hour.hour) }, [
-      make("span", {}, [`${hour.hour}${LABELS.hourSuffix}`]),
-      make("span", {}, [hour.condition]),
-      make("span", {}, [`${hour.tempC}°C`]),
-      make("span", {}, [`${LABELS.precipitation} ${hour.precipPct}%`]),
-    ]),
-  );
-  return [
-    make("section", { class: "weather-now" }, [
-      make("p", { class: "weather-city" }, [weather.city]),
-      make("p", { class: "weather-condition" }, [`${weather.condition} ${weather.tempC}°C`]),
-      make("p", { class: "weather-humidity" }, [`${LABELS.humidity} ${weather.humidityPct}%`]),
-    ]),
-    make("ul", { class: "panel-list" }, hours),
-  ];
-};
-
-const loginPanel = (view: LocalPanelView, actions: LocalPanelActions): readonly HTMLElement[] => {
-  const { lastClaimDate } = view.store.login;
-  const { now } = view;
-  const yesterday = localDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
-  const continued = lastClaimDate === localDate(now) || lastClaimDate === yesterday;
-  const streakDays = continued ? view.store.login.streakDays : 0;
-  const stampCount = Math.max(0, Math.min(streakDays, STORE_LIMITS.loginStampCells));
-  const stamps = Array.from({ length: STORE_LIMITS.loginStampCells }, (_, index) => {
-    const stamped = index < stampCount;
-    return make("li", { class: "stamp", "data-stamped": String(stamped) }, [stamped ? "★" : String(index + 1)]);
-  });
-  const claimedToday = lastClaimDate === localDate(now);
-  const claim = button("claim", claimedToday ? LABELS.claimed : LABELS.claim);
-  claim.toggleAttribute("disabled", claimedToday);
-  claim.addEventListener("click", () => {
-    actions.mutate({ op: "login.claim" });
-    actions.requestSpeech({ kind: "login-claimed" });
-  });
-  return [
-    make("p", { class: "login-streak" }, [`${LABELS.streak} ${streakDays}${LABELS.days}`]),
-    make("ol", { class: "stamp-grid" }, stamps),
-    claim,
-  ];
-};
-
 const mcpSection = (info: McpInfo, actions: LocalPanelActions, enabled: HTMLInputElement, port: HTMLInputElement): HTMLFieldSetElement => {
   const latest = { current: info };
   const state = make("span", { class: "mcp-state" });
@@ -306,6 +256,13 @@ const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): readon
     value: current.voice.speakerStyleId === null ? "" : String(current.voice.speakerStyleId),
   });
   const enginePath = make("input", { type: "text", name: "voice-engine-path", maxlength: String(FIELD_CHAR_LIMITS.enginePath), value: current.voice.enginePath });
+  const framing = make(
+    "select",
+    { name: "framing" },
+    FRAMING_PREFERENCES.map((preference) =>
+      make("option", preference === current.display.framing ? { value: preference, selected: "" } : { value: preference }, [FRAMING_LABELS[preference]]),
+    ),
+  );
   const city = make("input", { type: "text", name: "weather-city", maxlength: String(FIELD_CHAR_LIMITS.cityLabel), value: current.weather.cityLabel });
   const latitude = make("input", {
     type: "number",
@@ -354,6 +311,7 @@ const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): readon
     news: { feedUrls: feeds.map((input) => input.value.trim()).filter((url) => url !== "") },
     mcp: { enabled: mcpEnabled.checked, port: numberIn(mcpPort.value, PORT_BOUNDS) ?? current.mcp.port },
     orca: { appPath: orcaPath.value.trim() },
+    display: { framing: FRAMING_PREFERENCES.find((preference) => preference === framing.value) ?? current.display.framing },
   });
 
   const form = make("form", { class: "panel-form settings-form" }, [
@@ -363,6 +321,7 @@ const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): readon
       labeled(LABELS.speakerStyle, style),
       labeled(LABELS.enginePath, enginePath),
     ]),
+    fieldset(SECTIONS.display, [labeled(LABELS.framing, framing)]),
     fieldset(SECTIONS.weather, [
       labeled(LABELS.city, city),
       labeled(LABELS.latitude, latitude),
@@ -383,7 +342,9 @@ const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): readon
     }
     actions.mutate({ op: "settings.update", settings: collect() });
   });
-  return [form];
+  const hideWindow = make("button", { type: "button", [UI_ATTRIBUTE]: UI_MARKS.windowHide }, [UI_MESSAGES.windowHide]);
+  hideWindow.addEventListener("click", () => actions.hideWindow());
+  return [form, hideWindow];
 };
 
 export const renderLocalPanel = (panel: PanelId, view: LocalPanelView, actions: LocalPanelActions): readonly HTMLElement[] => {
@@ -392,10 +353,6 @@ export const renderLocalPanel = (panel: PanelId, view: LocalPanelView, actions: 
       return schedulePanel(view, actions);
     case "news":
       return newsPanel(view, actions);
-    case "weather":
-      return weatherPanel(view);
-    case "login":
-      return loginPanel(view, actions);
     case "settings":
       return settingsPanel(view, actions);
     case "tasks":

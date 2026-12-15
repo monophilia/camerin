@@ -274,8 +274,6 @@ export const renderOrcaPanel = (panel: PanelId, view: OrcaPanelView, actions: Or
       return requestsPanel(view, actions);
     case "schedule":
     case "news":
-    case "weather":
-    case "login":
     case "settings":
       return [];
   }

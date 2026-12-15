@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { EMPTY_ORCA } from "../../../src/contract/types";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { EMPTY_ORCA, ORCA_ONLY_UI, UI_ATTRIBUTE } from "../../../src/contract/types";
 import type { ItemStatus, OrcaData, OrcaItem, OrcaQuestion } from "../../../src/contract/types";
 import { createItemStack } from "../../../src/renderer/hud/item-stack";
 
@@ -157,5 +157,67 @@ describe("item スタックの並びの更新で、残るカードの要素は�
       Array.from(root.querySelectorAll("[data-card]"), (card) => card.getAttribute("data-card")),
       freeText(root, "q1") !== null,
     ]).toEqual([["question"], true]);
+  });
+});
+
+const STACK_MARK: (typeof ORCA_ONLY_UI)[number] = "item-stack";
+
+const stubLayout = (size: { height: number }): void => {
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    return DOMRect.fromRect({ height: this.getAttribute(UI_ATTRIBUTE) === STACK_MARK ? size.height : 0 });
+  });
+};
+
+describe("item スタックの高さの通知", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const mountMeasured = () => {
+    const root = document.createElement("div");
+    document.body.replaceChildren(root);
+    const heights: number[] = [];
+    const stack = createItemStack(root, {
+      answer: () => undefined,
+      openOrca: () => undefined,
+      onHeight: (px) => {
+        heights.push(px);
+      },
+    });
+    return { stack, heights };
+  };
+
+  it("出ている時に実際の高さを、未接続で外れた時に 0 を知らせる", () => {
+    stubLayout({ height: 180 });
+    const { stack, heights } = mountMeasured();
+    stack.render(EMPTY_ORCA, "disconnected");
+    stack.render(EMPTY_ORCA, "connected");
+    stack.render(EMPTY_ORCA, "connected");
+    stack.render(EMPTY_ORCA, "disconnected");
+    expect(heights).toEqual([180, 0]);
+  });
+
+  it("大きさの変化の通知でも、前と違う高さの時だけ知らせる", () => {
+    const size = { height: 180 };
+    stubLayout(size);
+    const notify: (() => void)[] = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: () => void) {
+          notify.push(callback);
+        }
+        observe(): void {}
+        unobserve(): void {}
+        disconnect(): void {}
+      },
+    );
+    const { stack, heights } = mountMeasured();
+    stack.render(EMPTY_ORCA, "connected");
+    size.height = 240;
+    for (const callback of notify) callback();
+    for (const callback of notify) callback();
+    expect(heights).toEqual([180, 240]);
   });
 });
