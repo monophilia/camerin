@@ -1,0 +1,29 @@
+{
+ "id": "00000000-0000-4000-8000-000000000020",
+ "ok": true,
+ "result": {
+  "status": "accepted",
+  "receipt": {
+   "v": 1,
+   "kind": "chat",
+   "orcaSessionId": "00000000-0000-4000-8000-000000000005",
+   "requestId": "00000000-0000-4000-8000-000000000021",
+   "delivery": "admitted_submitted",
+   "chat": {
+    "sessionId": "00000000-0000-4000-8000-000000000005",
+    "operationId": "operationId 92",
+    "fingerprint": "fingerprint 93",
+    "epoch": "00000000-0000-4000-8000-000000000022",
+    "fence": 12,
+    "commandFingerprint": "commandFingerprint 94"
+   }
+  },
+  "mutation": {
+   "requestId": "00000000-0000-4000-8000-000000000021",
+   "replayed": false
+  }
+ },
+ "_meta": {
+  "runtimeId": "00000000-0000-4000-8000-000000000003"
+ }
+}

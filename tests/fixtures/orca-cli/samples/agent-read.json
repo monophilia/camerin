@@ -1,0 +1,32 @@
+{
+ "id": "00000000-0000-4000-8000-000000000019",
+ "ok": true,
+ "result": {
+  "orcaSessionId": "00000000-0000-4000-8000-000000000006",
+  "kind": "chat",
+  "agent": "agent 88",
+  "source": "chat",
+  "entries": [
+   {
+    "kind": "message",
+    "role": "assistant",
+    "text": "text 89"
+   },
+   {
+    "kind": "message",
+    "role": "user",
+    "text": "text 90"
+   },
+   {
+    "kind": "message",
+    "role": "assistant",
+    "text": "text 91"
+   }
+  ],
+  "limited": true,
+  "state": "done"
+ },
+ "_meta": {
+  "runtimeId": "00000000-0000-4000-8000-000000000003"
+ }
+}
