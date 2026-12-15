@@ -1,0 +1,571 @@
+import { describe, expect, it } from "vitest";
+import {
+  DEFAULT_ROOM_LAYOUT,
+  EMPTY_ORCA,
+  EMPTY_STORE,
+  FIXED_LINES,
+  ORCA_ONLY_UI,
+  UI_ATTRIBUTE,
+  UI_MARKS,
+  UI_MESSAGES,
+} from "../../../src/contract/types";
+import type {
+  AudioPort,
+  Expression,
+  McpInfo,
+  OrcaChat,
+  OrcaData,
+  OrcaItem,
+  OrcaLinkState,
+  OrcaNotice,
+  OrcaQuestion,
+  PreloadApi,
+  PresenceNotice,
+  RenderLoad,
+  Result,
+  SceneBootFailure,
+  SceneHandles,
+  SpeechPayload,
+  SpeechTrigger,
+  StoreData,
+  StoreMutation,
+  WeatherView,
+} from "../../../src/contract/types";
+import { bootRenderer } from "../../../src/renderer/app/main";
+import { createRng } from "../../../src/shared/rng";
+
+const AT = "2026-12-15T09:00:00.000Z";
+const NOW = new Date(2026, 11, 15, 9, 0);
+const LINE_MS = 1000;
+const STEP_MS = 100;
+
+const AUTO: PresenceNotice = { mode: "auto", intent: "autonomous", onBattery: false };
+const MANUAL: PresenceNotice = { mode: "manual", intent: "attentive", onBattery: false };
+const HIDDEN: PresenceNotice = { mode: "hidden", intent: "attentive", onBattery: false };
+
+const WEATHER: WeatherView = { city: "東京", condition: "晴れ", tempC: 12, humidityPct: 40, hourly: [], fetchedAt: AT };
+
+const RSS = `<?xml version="1.0"?><rss version="2.0"><channel><title>テスト新聞</title><item><title>見出し</title><link>https://example.com/a</link><pubDate>Tue, 15 Dec 2026 09:00:00 GMT</pubDate></item></channel></rss>`;
+
+const orcaMarks: readonly string[] = ORCA_ONLY_UI;
+
+const selectorOf = (mark: string): string => `[${UI_ATTRIBUTE}="${mark}"]`;
+
+const marks = (): readonly string[] =>
+  Array.from(document.querySelectorAll(`[${UI_ATTRIBUTE}]`), (element) => element.getAttribute(UI_ATTRIBUTE) ?? "");
+
+const text = (mark: string): string | null => document.querySelector(selectorOf(mark))?.textContent ?? null;
+
+const click = (mark: string): void => {
+  document.querySelector<HTMLElement>(selectorOf(mark))?.click();
+};
+
+const badgeText = (): string | null =>
+  document.querySelector(`${selectorOf("launcher:notices")} ${selectorOf(UI_MARKS.badge)}`)?.textContent ?? null;
+
+const field = (name: string): HTMLInputElement | null => document.querySelector<HTMLInputElement>(`[name="${name}"]`);
+
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
+const flush = (): Promise<void> => sleep(0);
+
+const item = (number: number, title: string): OrcaItem => ({
+  number,
+  title,
+  description: "",
+  doneMeans: "",
+  status: "needs-you",
+  chatId: null,
+  updatedAt: AT,
+});
+
+const question = (id: string, itemNumber: number | null): OrcaQuestion => ({
+  id,
+  itemNumber,
+  text: "どれにしますか",
+  options: [
+    { label: "案A", detail: null },
+    { label: "案B", detail: null },
+  ],
+  recommended: null,
+  multi: false,
+  allowFreeText: false,
+  askedAt: AT,
+  answered: false,
+});
+
+const notice = (id: string, read: boolean): OrcaNotice => ({ id, kind: "info", title: id, body: null, itemNumber: null, createdAt: AT, read });
+
+const chat = (id: string, isHome: boolean): OrcaChat => ({ id, title: `チャット${id}`, state: "active", isHome, summary: null, lastActivityAt: AT });
+
+const storeWith = (orca: Partial<OrcaData>, patch: Partial<StoreData> = {}): StoreData => ({
+  ...EMPTY_STORE,
+  ...patch,
+  orca: { ...EMPTY_ORCA, ...orca },
+});
+
+const ORCA_STORE = storeWith({
+  items: [item(1, "実装")],
+  questions: [question("q1", 1)],
+  tasks: [{ id: "t1", title: "ビルド", state: "running", itemNumber: null, agent: null, updatedAt: AT }],
+  chats: [chat("c1", true)],
+});
+
+const createStudio = () => {
+  type Playback = { readonly text: string; readonly startedMs: number; stoppedMs: number | null };
+  const texts: string[] = [];
+  const playbacks: Playback[] = [];
+  const clock = { nowMs: 0 };
+  const payloadOf = (line: string, expression: Expression = "neutral"): SpeechPayload => {
+    texts.push(line);
+    return {
+      utteranceId: `u-${texts.length}`,
+      text: line,
+      expression,
+      origin: "injected",
+      wav: new Uint8Array([texts.length - 1]),
+      timeline: null,
+      voiceStatus: "audio",
+    };
+  };
+  const audio: AudioPort = {
+    start: async (wav) => {
+      const playback: Playback = { text: texts[wav[0] ?? -1] ?? "", startedMs: clock.nowMs, stoppedMs: null };
+      playbacks.push(playback);
+      return {
+        durationSec: LINE_MS / 1000,
+        read: () => ({ rms: 0.1, lowEnergy: 0, highEnergy: 0 }),
+        stop: () => {
+          playback.stoppedMs = clock.nowMs;
+        },
+      };
+    },
+  };
+  return {
+    audio,
+    payloadOf,
+    clock,
+    audioStops: (): number => playbacks.filter((playback) => playback.stoppedMs !== null).length,
+    finishedTexts: (): readonly string[] =>
+      playbacks
+        .filter((playback) => playback.stoppedMs !== null && playback.stoppedMs - playback.startedMs >= LINE_MS)
+        .map((playback) => playback.text),
+  };
+};
+
+const createScene = () => {
+  const visibleCalls: boolean[] = [];
+  const hit = { current: true };
+  const frameRef: { current: ((dtMs: number) => RenderLoad) | null } = { current: null };
+  const handles: SceneHandles = {
+    layout: DEFAULT_ROOM_LAYOUT,
+    rig: {
+      setPose: () => undefined,
+      playLoop: () => undefined,
+      playOnce: () => undefined,
+      clipFinished: () => true,
+      setVisemes: () => undefined,
+      setExpression: () => undefined,
+      setBlink: () => undefined,
+    },
+    playNodeClip: () => undefined,
+    isCharacterHit: () => hit.current,
+    aspect: () => 1.6,
+    setVisible: (visible) => {
+      visibleCalls.push(visible);
+    },
+    setOnBattery: () => undefined,
+    run: (frame) => {
+      frameRef.current = frame;
+    },
+  };
+  return { handles, visibleCalls, hit, frameRef };
+};
+
+const createApi = (studio: ReturnType<typeof createStudio>, initial: { store: StoreData; presence: PresenceNotice; link: OrcaLinkState }) => {
+  const requests: SpeechTrigger[] = [];
+  const mutations: StoreMutation[] = [];
+  const order: string[] = [];
+  const calls = { mcpInfo: 0 };
+  const gates = new Map<string, Promise<void>>();
+  const mcp: { current: McpInfo } = { current: { state: "disabled", url: "http://127.0.0.1:47821/mcp", token: "token-0" } };
+  const listeners = {
+    link: [] as ((state: OrcaLinkState) => void)[],
+    presence: [] as ((notice: PresenceNotice) => void)[],
+    store: [] as ((store: StoreData) => void)[],
+    push: [] as ((payload: SpeechPayload) => void)[],
+  };
+  const lineOf = (trigger: SpeechTrigger): { readonly text: string; readonly expression: Expression } => {
+    switch (trigger.kind) {
+      case "greeting":
+        return FIXED_LINES["greet-morning"];
+      case "tap":
+        return FIXED_LINES["tap-1"];
+      default:
+        return { text: trigger.kind, expression: "neutral" };
+    }
+  };
+  const api: PreloadApi = {
+    storeSnapshot: async () => initial.store,
+    storeMutate: async (mutation) => {
+      mutations.push(mutation);
+      return { ok: true, value: initial.store };
+    },
+    speechRequest: async (trigger) => {
+      requests.push(trigger);
+      if (trigger.kind === "panel-open" && trigger.panel === "weather") order.push("speechRequest:weather");
+      await gates.get(trigger.kind);
+      const line = lineOf(trigger);
+      return { ok: true, value: studio.payloadOf(line.text, line.expression) };
+    },
+    weatherGet: async () => {
+      await sleep(10);
+      order.push("weatherGet");
+      return { ok: true, value: WEATHER };
+    },
+    newsRaw: async () => ({ ok: true, value: [{ url: "https://example.com/feed", xml: RSS }] }),
+    mcpInfo: async () => {
+      calls.mcpInfo += 1;
+      return mcp.current;
+    },
+    mcpRegenerateToken: async () => mcp.current,
+    windowHide: async () => undefined,
+    rendererReady: async () => ({ presence: initial.presence, link: initial.link }),
+    orcaOpen: async () => ({ ok: true, value: true }),
+    onLinkChanged: (listener) => {
+      listeners.link.push(listener);
+    },
+    onPresenceChanged: (listener) => {
+      listeners.presence.push(listener);
+    },
+    onStoreChanged: (listener) => {
+      listeners.store.push(listener);
+    },
+    onSpeechPush: (listener) => {
+      listeners.push.push(listener);
+    },
+  };
+  const emit = {
+    link: (state: OrcaLinkState): void => {
+      for (const listener of listeners.link) listener(state);
+    },
+    presence: (notice: PresenceNotice): void => {
+      for (const listener of listeners.presence) listener(notice);
+    },
+    store: (store: StoreData): void => {
+      for (const listener of listeners.store) listener(store);
+    },
+    push: (payload: SpeechPayload): void => {
+      for (const listener of listeners.push) listener(payload);
+    },
+  };
+  return { api, requests, mutations, order, calls, gates, mcp, emit };
+};
+
+type BootOptions = {
+  readonly store?: StoreData;
+  readonly presence?: PresenceNotice;
+  readonly link?: OrcaLinkState;
+  readonly scene?: Result<SceneHandles, SceneBootFailure>;
+};
+
+const boot = async (options: BootOptions = {}) => {
+  const studio = createStudio();
+  const scene = createScene();
+  const api = createApi(studio, {
+    store: options.store ?? EMPTY_STORE,
+    presence: options.presence ?? AUTO,
+    link: options.link ?? "disconnected",
+  });
+  const canvas = document.createElement("canvas");
+  canvas.setAttribute(UI_ATTRIBUTE, UI_MARKS.canvas);
+  const hudRoot = document.createElement("div");
+  document.body.replaceChildren(canvas, hudRoot);
+  await bootRenderer({
+    api: api.api,
+    canvas,
+    hudRoot,
+    audio: studio.audio,
+    rng: createRng(7),
+    clock: () => NOW,
+    bootScene: async () => options.scene ?? { ok: true, value: scene.handles },
+  });
+  await flush();
+  const loads: RenderLoad[] = [];
+  const advance = async (ms: number): Promise<void> => {
+    for (const _ of Array.from({ length: Math.ceil(ms / STEP_MS) })) {
+      studio.clock.nowMs += STEP_MS;
+      const load = scene.frameRef.current?.(STEP_MS);
+      if (load !== undefined) loads.push(load);
+      await flush();
+    }
+  };
+  const clickCanvas = (): void => {
+    canvas.dispatchEvent(new MouseEvent("click", { clientX: 40, clientY: 40, bubbles: true }));
+  };
+  return { studio, scene, api, advance, clickCanvas, loads };
+};
+
+const gate = (): { readonly promise: Promise<void>; readonly open: () => void } => {
+  const opener: { current: () => void } = { current: () => undefined };
+  const promise = new Promise<void>((resolve) => {
+    opener.current = resolve;
+  });
+  return { promise, open: () => opener.current() };
+};
+
+describe("renderer の組み立て: HUD", () => {
+  it("ts-boot-scene-failed: シーンの起動に失敗しても HUD は出て、吹き出しに読み込めなかった旨が出る", async () => {
+    await boot({ scene: { ok: false, code: "asset-load-failed" } });
+    expect([text("bubble"), marks().includes("launcher-handle")]).toEqual([UI_MESSAGES.sceneFailed, true]);
+  });
+
+  it("ts-boot-orca-hidden: 未接続の間は、item や質問が保存データに在っても、Orca の UI の目印を持つ要素が 1 つも無い", async () => {
+    await boot({ store: ORCA_STORE, link: "disconnected" });
+    expect(marks()).toContain("launcher-handle");
+    expect(marks().filter((mark) => orcaMarks.includes(mark))).toEqual([]);
+  });
+
+  it("ts-boot-orca-shown: 接続中になると、ランチャーの Orca の 3 項目・item スタック・質問のカードが出る", async () => {
+    const { api } = await boot({ store: ORCA_STORE, link: "disconnected" });
+    api.emit.link("connected");
+    expect(
+      ["launcher:tasks", "launcher:requests", "launcher:notices", "item-stack", "question-card"].filter(
+        (mark) => !marks().includes(mark),
+      ),
+    ).toEqual([]);
+  });
+
+  it("ts-boot-link-drop: タスクのパネルを開いたまま未接続になると、パネルが閉じ、Orca の UI が消える", async () => {
+    const { api } = await boot({ store: ORCA_STORE, link: "connected" });
+    click("launcher:tasks");
+    await flush();
+    expect(marks()).toContain("panel");
+    api.emit.link("disconnected");
+    expect([marks().includes("panel"), marks().filter((mark) => orcaMarks.includes(mark))]).toEqual([false, []]);
+  });
+
+  it("ts-boot-badge: 未読の通知が 2 件になると、通知の項目のバッジが 2 になる", async () => {
+    const { api } = await boot({ link: "connected" });
+    api.emit.store(storeWith({ notices: [notice("n1", false), notice("n2", false), notice("n3", true)] }));
+    expect(badgeText()).toBe("2");
+  });
+
+  it("ts-boot-answer: 質問のカードで回答すると question.answer が main へ渡る", async () => {
+    const { api } = await boot({ store: ORCA_STORE, link: "connected" });
+    document.querySelector<HTMLElement>(`${selectorOf("question-card")} [name="option"]`)?.click();
+    document.querySelector<HTMLElement>(`${selectorOf("question-card")} [name="answer"]`)?.click();
+    expect(api.mutations).toEqual([{ op: "question.answer", questionId: "q1", selected: [0], freeText: null }]);
+  });
+
+  it("ts-boot-initial-manual: rendererReady が返した在席が既に manual の時も、挨拶のセリフを要求し、起動時の保存データが HUD に出る", async () => {
+    const store: StoreData = {
+      ...EMPTY_STORE,
+      schedule: [
+        { id: "s1", date: "2026-12-15", time: "10:00", title: "会議", category: "", done: false },
+        { id: "s2", date: "2026-12-15", time: "11:00", title: "昼食", category: "", done: false },
+      ],
+    };
+    const { api } = await boot({ store, presence: MANUAL });
+    click("launcher:schedule");
+    await flush();
+    const scheduleCount = String(document.querySelectorAll(".schedule-row").length);
+    expect([api.requests[0], scheduleCount]).toEqual([{ kind: "greeting" }, "2"]);
+  });
+
+  it("ts-boot-panel: 天気のパネルは天気の取得が終わってから panel-open のセリフを要求し、ニュースのパネルは取得した RSS を保存する", async () => {
+    const { api } = await boot();
+    click("launcher:weather");
+    await sleep(60);
+    click("launcher:news");
+    await sleep(60);
+    expect([api.order, api.mutations.map((mutation) => mutation.op)]).toEqual([
+      ["weatherGet", "speechRequest:weather"],
+      ["news.ingest-rss"],
+    ]);
+  });
+});
+
+describe("renderer の組み立て: 行動とクリック", () => {
+  it("ts-boot-click: キャラクターに当たるクリックの後、行動が進むと tap のセリフを要求する。当たらないクリックでは要求しない", async () => {
+    const { scene, api, advance, clickCanvas } = await boot({ presence: MANUAL });
+    scene.hit.current = false;
+    clickCanvas();
+    await advance(2000);
+    const requestsAfterMiss = [...api.requests];
+    scene.hit.current = true;
+    clickCanvas();
+    await advance(2000);
+    const requestsAfterHit = [...api.requests];
+    expect([
+      requestsAfterHit.some((trigger) => trigger.kind === "tap"),
+      requestsAfterMiss.some((trigger) => trigger.kind === "tap"),
+    ]).toEqual([true, false]);
+  });
+
+  it("ts-boot-click-auto: 自動表示の間のキャンバスのクリックは、行動に渡さない。手動表示の間は渡す", async () => {
+    const { api, advance, clickCanvas } = await boot({ presence: AUTO });
+    const taps = (): number => api.requests.filter((trigger) => trigger.kind === "tap").length;
+    clickCanvas();
+    await advance(2000);
+    const clicksWhileAuto = taps();
+    api.emit.presence(MANUAL);
+    await advance(500);
+    clickCanvas();
+    await advance(2000);
+    const clicksWhileManual = taps();
+    expect([clicksWhileAuto, clicksWhileManual]).toEqual([0, 1]);
+  });
+});
+
+describe("renderer の組み立て: セリフの再生", () => {
+  it("ts-boot-presence: 在席が manual になると挨拶のセリフを要求し、hidden になるとシーンを止めて再生中の音声も止める", async () => {
+    const { studio, scene, api, advance } = await boot({ presence: AUTO });
+    api.emit.presence(MANUAL);
+    await advance(300);
+    api.emit.presence(HIDDEN);
+    expect([api.requests[0], scene.visibleCalls.at(-1), studio.audioStops()]).toEqual([{ kind: "greeting" }, false, 1]);
+  });
+
+  it("ts-boot-push: main から続けて届いた 2 つのセリフは、1 つ目が終わってから 2 つ目が出る。どちらも最後まで出る", async () => {
+    const { studio, api, advance } = await boot({ presence: AUTO });
+    api.emit.push(studio.payloadOf("一つ目"));
+    api.emit.push(studio.payloadOf("二つ目"));
+    await advance(4000);
+    expect(studio.finishedTexts()).toEqual(["一つ目", "二つ目"]);
+  });
+
+  it("ts-boot-greeting-order: manual になった時の挨拶と、同時に届いた知らせは、挨拶が終わってから知らせが出る", async () => {
+    const { studio, api, advance } = await boot({ presence: AUTO });
+    api.emit.presence(MANUAL);
+    api.emit.push(studio.payloadOf("お知らせです"));
+    await advance(4000);
+    expect(studio.finishedTexts()).toEqual([FIXED_LINES["greet-morning"].text, "お知らせです"]);
+  });
+
+  it("ts-boot-tap-interrupt: 知らせの再生中にキャラクターをクリックすると、知らせを止めて呼びかけのセリフが出る", async () => {
+    const { studio, api, advance, clickCanvas } = await boot({ presence: MANUAL });
+    await advance(3000);
+    api.emit.push(studio.payloadOf("お知らせです"));
+    await advance(300);
+    clickCanvas();
+    await advance(4000);
+    expect([studio.audioStops() > 0, text("bubble"), studio.finishedTexts().includes("お知らせです")]).toEqual([
+      true,
+      FIXED_LINES["tap-1"].text,
+      false,
+    ]);
+  });
+
+  it("ts-boot-queue-resume: 知らせが 2 件待っている時にクリックで割り込むと、呼びかけのセリフが終わってから、残りの知らせが続く", async () => {
+    const { studio, api, advance, clickCanvas } = await boot({ presence: MANUAL });
+    await advance(3000);
+    api.emit.push(studio.payloadOf("一つ目"));
+    api.emit.push(studio.payloadOf("二つ目"));
+    await advance(300);
+    clickCanvas();
+    await advance(5000);
+    expect(studio.finishedTexts().slice(-2)).toEqual([FIXED_LINES["tap-1"].text, "二つ目"]);
+  });
+});
+
+describe("renderer の組み立て: セリフの順序と状態", () => {
+  it("挨拶の応答が返る前にクリックで割り込んでも、挨拶は失われず、呼びかけのセリフの後に出る", async () => {
+    const { studio, api, advance, clickCanvas } = await boot({ presence: AUTO });
+    const pending = gate();
+    api.gates.set("greeting", pending.promise);
+    api.emit.presence(MANUAL);
+    clickCanvas();
+    await advance(500);
+    pending.open();
+    await advance(4000);
+    expect(studio.finishedTexts()).toEqual([FIXED_LINES["tap-1"].text, FIXED_LINES["greet-morning"].text]);
+  });
+
+  it("セリフを要求した時点から再生が終わるまで描画の負荷は active で、終わると idle に戻る", async () => {
+    const { api, advance, clickCanvas, loads } = await boot({ presence: MANUAL });
+    await advance(3000);
+    const pending = gate();
+    api.gates.set("tap", pending.promise);
+    clickCanvas();
+    await advance(300);
+    const tapRequested = api.requests.some((trigger) => trigger.kind === "tap");
+    const loadWhilePending = loads.at(-1);
+    pending.open();
+    await advance(3000);
+    expect([tapRequested, loadWhilePending, loads.at(-1)]).toEqual([true, "active", "idle"]);
+  });
+
+  it("bootScene が失敗で終わらず例外で落ちても、HUD だけで続ける", async () => {
+    const studio = createStudio();
+    const api = createApi(studio, { store: EMPTY_STORE, presence: AUTO, link: "disconnected" });
+    const canvas = document.createElement("canvas");
+    const hudRoot = document.createElement("div");
+    document.body.replaceChildren(canvas, hudRoot);
+    await bootRenderer({
+      api: api.api,
+      canvas,
+      hudRoot,
+      audio: studio.audio,
+      rng: createRng(7),
+      clock: () => NOW,
+      bootScene: () => Promise.reject(new Error("WebGL2 を作れない")),
+    });
+    expect([text("bubble"), marks().includes("launcher-handle")]).toEqual([UI_MESSAGES.sceneFailed, true]);
+  });
+});
+
+describe("renderer の組み立て: 開いているパネルの描き直し", () => {
+  const CHAT_STORE = storeWith({ chats: [chat("c1", true), chat("c2", false)], messages: [] });
+
+  it("入力欄の書きかけは、保存データの変化でパネルを描き直しても、値・選択・フォーカスが残る", async () => {
+    const { api } = await boot({ store: CHAT_STORE, link: "connected" });
+    click("launcher:requests");
+    await flush();
+    const before = field("chat-text");
+    before?.focus();
+    if (before !== null) before.value = "書きかけ";
+    before?.setSelectionRange(1, 2);
+    api.emit.store(storeWith({ chats: CHAT_STORE.orca.chats, messages: [{ id: "m1", chatId: "c1", role: "bot", text: "返信", at: AT }] }));
+    const after = field("chat-text");
+    expect([after === before, after?.value, document.activeElement === after, [after?.selectionStart, after?.selectionEnd]]).toEqual([
+      false,
+      "書きかけ",
+      true,
+      [1, 2],
+    ]);
+  });
+
+  it("チャットを選ぶと、選んだチャットの会話でパネルが描き直される", async () => {
+    const store = storeWith({
+      chats: [chat("c1", true), chat("c2", false)],
+      messages: [
+        { id: "m1", chatId: "c1", role: "bot", text: "一番目の会話", at: AT },
+        { id: "m2", chatId: "c2", role: "bot", text: "二番目の会話", at: AT },
+      ],
+    });
+    await boot({ store, link: "connected" });
+    click("launcher:requests");
+    await flush();
+    document.querySelector<HTMLElement>('[name="chat-select"][data-chat-id="c2"]')?.click();
+    expect(Array.from(document.querySelectorAll(".chat-message-text"), (element) => element.textContent)).toEqual(["二番目の会話"]);
+  });
+
+  it("設定の保存で MCP の設定が変わったら、描き直す前に MCP の情報を取り直す", async () => {
+    const { api } = await boot();
+    click("launcher:settings");
+    await sleep(20);
+    const urlBefore = document.querySelector(".mcp-url")?.textContent ?? null;
+    api.mcp.current = { state: "listening", url: "http://127.0.0.1:47822/mcp", token: "token-1" };
+    api.emit.store({ ...EMPTY_STORE, settings: { ...EMPTY_STORE.settings, mcp: { enabled: true, port: 47822 } } });
+    await sleep(20);
+    expect([urlBefore, document.querySelector(".mcp-url")?.textContent ?? null, api.calls.mcpInfo]).toEqual([
+      "http://127.0.0.1:47821/mcp",
+      "http://127.0.0.1:47822/mcp",
+      2,
+    ]);
+  });
+});
