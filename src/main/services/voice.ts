@@ -65,6 +65,11 @@ export const createVoiceService = (ports: VoicePorts): VoiceService => {
     if (!ensured.ok) return UNAVAILABLE;
     const speakerStyleId = resolvedStyleId ?? (await firstListedStyle());
     if (speakerStyleId === null) return UNAVAILABLE;
+    const cached =
+      resolvedStyleId === null && line.origin === "fixed"
+        ? await ports.files.readCache(cacheKey(line.text, speakerStyleId))
+        : null;
+    if (cached !== null) return audio(cached, null);
     const synthesized = await ports.engine.synthesize({ text: line.text, speakerStyleId });
     ports.lifecycle.noteUse();
     if (!synthesized.ok) return UNAVAILABLE;

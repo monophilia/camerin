@@ -261,4 +261,30 @@ describe("voice", () => {
     expect(synthRequests).toEqual([{ text: FIXED.text, speakerStyleId: 7 }]);
     expect([second.voiceStatus, calls.synth, calls.cacheWrites]).toEqual(["audio", 1, 1]);
   });
+
+  it("話者スタイルが未設定で manifest が 0 件の時、listStyleIds の先頭のスタイルのキャッシュがあれば、合成せずにそれを返す", async () => {
+    const { service, calls } = setup({ styleIds: { ok: true, value: [7, 8] } });
+    await service.obtain(FIXED, settingsWith({ speakerStyleId: 7 }));
+
+    const result = await service.obtain(FIXED, settingsWith({ speakerStyleId: null }));
+
+    expect([result.voiceStatus, result.wav, result.timeline]).toEqual(["audio", SYNTH_WAV, null]);
+    expect([calls.synth, calls.cacheWrites, calls.ensure, calls.noteUse]).toEqual([1, 1, 2, 1]);
+  });
+
+  it.each([
+    { name: "template", origin: "template" as const },
+    { name: "injected", origin: "injected" as const },
+  ])(
+    "話者スタイルが未設定で manifest が 0 件の時、$name のセリフは同じテキストのキャッシュがあっても読まずに合成する",
+    async ({ origin }) => {
+      const { service, calls } = setup({ styleIds: { ok: true, value: [7, 8] } });
+      await service.obtain(FIXED, settingsWith({ speakerStyleId: 7 }));
+
+      const result = await service.obtain({ ...FIXED, origin, fixedLineId: null }, settingsWith({ speakerStyleId: null }));
+
+      expect([result.voiceStatus, result.timeline]).toEqual(["audio", TIMELINE]);
+      expect([calls.synth, calls.cacheWrites]).toEqual([2, 1]);
+    },
+  );
 });
