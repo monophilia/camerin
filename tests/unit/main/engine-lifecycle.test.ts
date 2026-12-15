@@ -61,11 +61,14 @@ type Scenario = {
   readonly bootMs: number;
   readonly executable: boolean;
   readonly stopMs: number;
+  readonly gateHealth: boolean;
 };
 
 type FakeProcess = { readonly index: number; readonly bootedAt: number; alive: boolean };
 
-const BASE_SCENARIO: Scenario = { externalUp: false, bootMs: 1000, executable: true, stopMs: 0 };
+const BASE_SCENARIO: Scenario = { externalUp: false, bootMs: 1000, executable: true, stopMs: 0, gateHealth: false };
+
+const CLOSED = { ok: false, code: "tts-engine-missing" } as const;
 
 const setup = (overrides: Partial<Scenario>) => {
   const scenario: Scenario = { ...BASE_SCENARIO, ...overrides };
@@ -73,9 +76,22 @@ const setup = (overrides: Partial<Scenario>) => {
   const processes: FakeProcess[] = [];
   const events: string[] = [];
   const stopGraces: number[] = [];
+  const gate: { open: boolean; waiting: (() => void)[] } = { open: !scenario.gateHealth, waiting: [] };
 
-  const health = async (): Promise<boolean> =>
+  const probe = (): boolean =>
     scenario.externalUp || processes.some((fake) => fake.alive && time.clock.now() >= fake.bootedAt);
+
+  const health = (): Promise<boolean> =>
+    gate.open
+      ? Promise.resolve(probe())
+      : new Promise<boolean>((resolve) => {
+          gate.waiting.push(() => resolve(probe()));
+        });
+
+  const releaseHealth = (): void => {
+    gate.open = true;
+    for (const answer of gate.waiting.splice(0)) answer();
+  };
 
   const spawn = (): Result<EngineHandle, "tts-engine-missing"> => {
     if (!scenario.executable) return { ok: false, code: "tts-engine-missing" };
@@ -105,10 +121,13 @@ const setup = (overrides: Partial<Scenario>) => {
     for (const fake of processes) fake.alive = false;
   };
 
-  return { life, time, processes, events, stopGraces, crashAll };
+  return { life, time, processes, events, stopGraces, crashAll, releaseHealth };
 };
 
 const stopCount = (events: readonly string[]): number => events.filter((event) => event.startsWith("stop:")).length;
+
+const settledOrPending = <T>(promise: Promise<T>): Promise<T | "pending"> =>
+  Promise.race([promise, macrotask().then(() => "pending" as const)]);
 
 describe("engine-lifecycle", () => {
   it("すでに動いているエンジンは external で、起動も停止もしない", async () => {
@@ -207,5 +226,42 @@ describe("engine-lifecycle", () => {
     await time.advance(100 + 1000);
     expect(await again).toEqual({ ok: true, value: "owned" });
     expect(events).toEqual(["spawn:0", "stop:0", "stopped:0", "spawn:1"]);
+  });
+
+  it.each([
+    { name: "応答が false", overrides: { bootMs: 0 } },
+    { name: "応答が true（ほかのエンジンが動いている）", overrides: { externalUp: true } },
+  ])("最初の health の応答を待っている間に終了すると、$name でもエンジンを起動せず、external とも判定せず、起動の要求は失敗で返る", async ({ overrides }) => {
+    const { life, processes, releaseHealth } = setup({ ...overrides, gateHealth: true });
+    const pending = life.ensureRunning(ENGINE_PATH);
+    await macrotask();
+    const down = life.shutdown();
+    releaseHealth();
+    const result = await pending;
+    await down;
+    expect([result, processes.length, life.ownership()]).toEqual([CLOSED, 0, "stopped"]);
+  });
+
+  it("終了した後の起動の要求は、health が false でもエンジンを起動せず、失敗で返る", async () => {
+    const { life, processes } = setup({ bootMs: 0 });
+    expect(await life.ensureRunning(ENGINE_PATH)).toEqual({ ok: true, value: "owned" });
+    await life.shutdown();
+    const again = await life.ensureRunning(ENGINE_PATH);
+    expect([again, processes.length, life.ownership()]).toEqual([CLOSED, 1, "stopped"]);
+  });
+
+  it("起動の途中（spawn 済みで health 待ち）で shutdown を呼ぶと、待たずに停止の合図が出て、起動の要求は失敗で返り、その後も起動しない", async () => {
+    const { life, time, events, processes } = setup({ bootMs: TTS.engineStartTimeoutMs });
+    const pending = life.ensureRunning(ENGINE_PATH);
+    await time.advance(TTS.healthPollMs + 1);
+    const down = life.shutdown();
+    const signalled = [...events];
+    await time.advance(TTS.healthPollMs);
+    const outcome = await settledOrPending(pending);
+    await down;
+    const again = await settledOrPending(life.ensureRunning(ENGINE_PATH));
+    expect(signalled).toEqual(["spawn:0", "stop:0"]);
+    expect([outcome, again]).toEqual([CLOSED, CLOSED]);
+    expect([processes.length, life.ownership(), stopCount(events)]).toEqual([1, "stopped", 1]);
   });
 });

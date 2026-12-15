@@ -393,7 +393,8 @@ export const bootstrap = async (): Promise<void> => {
   ];
   const shutdown = async (): Promise<void> => {
     for (const timer of timers) clearInterval(timer);
-    await Promise.allSettled([lifecycle.shutdown(), mcp.shutdown()]);
+    await mcp.shutdown().catch(() => undefined);
+    await lifecycle.shutdown();
   };
 
   window.on("close", (event) => {
