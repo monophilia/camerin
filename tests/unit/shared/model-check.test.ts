@@ -314,7 +314,13 @@ const validFiles = (): FakeFiles =>
 const filesWith = (base: FakeFiles, put: readonly (readonly [string, Uint8Array])[], omit: readonly string[] = []): FakeFiles =>
   new Map([...base, ...put].filter(([path]) => !omit.includes(path)));
 
-const createPort = (files: FakeFiles, options: { readonly insideRoot?: boolean; readonly enforceLimit?: boolean } = {}) => {
+type FakePortOptions = {
+  readonly insideRoot?: boolean;
+  readonly enforceLimit?: boolean;
+  readonly reportedSizes?: ReadonlyMap<string, number>;
+};
+
+const createPort = (files: FakeFiles, options: FakePortOptions = {}) => {
   const reads: string[] = [];
   const port: ModelFolderPort & { readonly reads: readonly string[]; readonly readCount: number } = {
     reads,
@@ -324,6 +330,8 @@ const createPort = (files: FakeFiles, options: { readonly insideRoot?: boolean; 
     insideRoot: async () => options.insideRoot ?? true,
     read: async (path, maxBytes) => {
       reads.push(path);
+      const reportedSize = options.reportedSizes?.get(path);
+      if (reportedSize !== undefined) return { kind: "too-large", size: reportedSize };
       const bytes = files.get(path);
       if (bytes === undefined) return { kind: "missing" };
       return bytes.byteLength > maxBytes && options.enforceLimit !== false ? { kind: "too-large", size: bytes.byteLength } : { kind: "ok", bytes };
@@ -455,18 +463,31 @@ describe("checkModelFolder の画像", () => {
     expect([await totalOf(room), await totalOf(room + 1)]).toEqual([[], ["images-too-large"]]);
   });
 
-  it("tsh-folder-images: 画像の数が maxImageFiles を超えると images-too-large で、画像を 1 つも読まない", async () => {
-    const frontCount = 200;
-    const sideCount = MODEL_LIMITS.maxImageFiles - frontCount + 1;
-    const frontNames = Array.from({ length: frontCount }, (_, index) => `f${index}`);
-    const sideNames = Array.from({ length: sideCount }, (_, index) => `s${index}`);
+  it("tsh-folder-images: 画像の数が maxImageFiles を超えても画像を 1 つずつ調べ続け、数の違反が先頭に並ぶ", async () => {
+    const names = Array.from({ length: MODEL_LIMITS.maxImageFiles }, (_, index) => `f${index}`);
+    const small = pngBytes(8, 8);
     const files = filesWith(validFiles(), [
-      [MODEL_FILES.front, encodeJson(frontPartsNamed(frontNames))],
-      [MODEL_FILES.side, encodeJson(sideRig(sideNames.map((name) => sidePart(name))))],
-    ]);
+      [MODEL_FILES.front, encodeJson(frontPartsNamed(names))],
+      ...names.map((name): readonly [string, Uint8Array] => [imagePath(name), small]),
+    ], [`${MODEL_FILES.sidePartsDir}torso.png`]);
     const { result, port } = await checkFiles(files);
-    expect(kindsOf(result.violations)).toEqual(["images-too-large"]);
-    expect(port.reads.filter((path) => path.endsWith(".png"))).toEqual([]);
+    expect(result.violations.map((violation) => [violation.file, violation.kind])).toEqual([
+      [".", "images-too-large"],
+      [`${MODEL_FILES.sidePartsDir}torso.png`, "file-missing"],
+    ]);
+    expect(port.reads.filter((path) => path.endsWith(".png"))).toHaveLength(MODEL_LIMITS.maxImageFiles + 1);
+  });
+
+  it("tsh-folder-images: 前の画像の大きさだけで合計を超え、後ろの画像が無い時は、画像ごとの違反の後に合計の images-too-large が並ぶ", async () => {
+    const port = createPort(filesWith(validFiles(), [], [`${MODEL_FILES.sidePartsDir}torso.png`]), {
+      reportedSizes: new Map([[imagePath("body"), MODEL_LIMITS.maxTotalImageBytes + 1]]),
+    });
+    const result = await checkModelFolder("m", port);
+    expect(result.violations.map((violation) => [violation.file, violation.kind])).toEqual([
+      [imagePath("body"), "file-too-large"],
+      [`${MODEL_FILES.sidePartsDir}torso.png`, "file-missing"],
+      [".", "images-too-large"],
+    ]);
   });
 
   it("tsh-folder-images: 画像の頭を読み切れない細かい区切りだらけの中身は、例外にならず image-not-png-rgba", async () => {
@@ -501,6 +522,15 @@ describe("checkModelFolder の背景", () => {
   it("tsh-folder-background: 3840×2160 の JPEG は通り、hasBackground は true", async () => {
     const { result } = await checkFiles(backgroundOf(jpegBytes(limits.maxWidthPx, limits.maxHeightPx)));
     expect([kindsOf(result.violations), result.hasBackground]).toEqual([[], true]);
+  });
+
+  it("tsh-folder-background: (3) に違反が有っても背景を調べ、パーツの違反の後に background-invalid が並ぶ", async () => {
+    const files = filesWith(validFiles(), [
+      [MODEL_FILES.front, encodeJson(frontPartsNamed(["../x"]))],
+      [MODEL_FILES.background, jpegBytes(limits.maxWidthPx + 1, 8)],
+    ]);
+    const { result } = await checkFiles(files);
+    expect(kindsOf(result.violations)).toEqual(["part-name-invalid", "background-invalid"]);
   });
 
   it("tsh-folder-background: 画像の頭を読み切れない細かい区切りだらけの JPEG は、例外にならず background-invalid", async () => {
