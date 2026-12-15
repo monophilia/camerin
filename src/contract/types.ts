@@ -11,7 +11,7 @@ export const APP_PROTOCOL = {
 } as const;
 
 export const CONTENT_SECURITY_POLICY =
-  "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src blob:; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" as const;
+  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" as const;
 
 export const PRESENCE_MODES = ["hidden", "auto", "manual"] as const;
 export type PresenceMode = (typeof PRESENCE_MODES)[number];
@@ -60,9 +60,6 @@ export const PRESENCE_TRANSITIONS: Readonly<Record<PresenceMode, Readonly<Record
 
 export type PresenceNotice = { readonly mode: PresenceMode; readonly intent: BehaviorIntent; readonly onBattery: boolean };
 
-export const RENDER_BACKENDS = ["webgl2", "webgpu"] as const;
-export type RenderBackend = (typeof RENDER_BACKENDS)[number];
-export const DEFAULT_RENDER_BACKEND: RenderBackend = "webgl2";
 
 export const RENDER_POLICY = { idleFps: 30, activeFps: 60, normalMaxPixelRatio: 1.5, powerSavePixelRatio: 1.0 } as const;
 
@@ -76,249 +73,259 @@ export type VisemeWeights = Readonly<Record<Viseme, number>>;
 export const EXPRESSIONS = ["neutral", "happy", "wink", "pout", "starry"] as const;
 export type Expression = (typeof EXPRESSIONS)[number];
 
-export const CHARACTER_CLIPS = {
-  idle: { loop: true, minSec: 2, maxSec: 8 },
-  walk: { loop: true, minSec: 0.6, maxSec: 2 },
-  run: { loop: true, minSec: 0.4, maxSec: 1.5 },
-  talk_idle: { loop: true, minSec: 2, maxSec: 8 },
-  sit_idle: { loop: true, minSec: 2, maxSec: 8 },
-  greet: { loop: false, minSec: 1, maxSec: 3 },
-  peek_left: { loop: false, minSec: 3, maxSec: 6 },
-  peek_right: { loop: false, minSec: 3, maxSec: 6 },
-  sit_down: { loop: false, minSec: 1, maxSec: 3 },
-  stand_up: { loop: false, minSec: 1, maxSec: 3 },
-  sit_lean_fall: { loop: false, minSec: 2, maxSec: 5 },
-  get_up: { loop: false, minSec: 2, maxSec: 6 },
-} as const;
-export type CharacterClip = keyof typeof CHARACTER_CLIPS;
-
-export const ASSET_COORDINATES = {
-  unit: "meter",
-  upAxis: "+Y",
-  gltfForwardAxis: "+Z",
-  origin: "足元の中央が (0, 0, 0)。床は y = 0",
-  animationSampleFps: 30,
-} as const;
-
-export const CHARACTER_ASSET = {
-  rootNode: "CharacterRoot",
-  heightM: { min: 1.5, max: 1.7 },
-  maxTriangles: 30000,
-  maxJoints: 90,
-  maxMaterials: 4,
-  maxTextures: 4,
-  maxTextureSizePx: 2048,
-  maxFileBytes: 8388608,
-  requiredBones: [
-    "Hips", "Spine", "Chest", "Neck", "Head",
-    "LeftUpperArm", "LeftLowerArm", "LeftHand", "RightUpperArm", "RightLowerArm", "RightHand",
-    "LeftUpperLeg", "LeftLowerLeg", "LeftFoot", "RightUpperLeg", "RightLowerLeg", "RightFoot",
-  ],
-  blinkMorph: "blink",
-  expressionMorphs: { happy: "expr_happy", wink: "expr_wink", pout: "expr_pout", starry: "expr_starry" },
-  rootHasNoAnimation: true,
-} as const;
-
-export const CHAIR_ASSET = {
-  rootNode: "ChairRoot",
-  maxTriangles: 5000,
-  maxTextureSizePx: 1024,
-  maxFileBytes: 2097152,
-  clips: { lean_fall: "sit_lean_fall", restore: "get_up" },
-  pairedClipToleranceSec: 0.034,
-} as const;
-
-export const DESK_ASSET = { rootNode: "DeskRoot", maxTriangles: 5000, maxTextureSizePx: 1024, maxFileBytes: 2097152 } as const;
-
-export const ROOM_ASSET = { rootNode: "RoomRoot", maxTriangles: 20000, maxTextures: 2, maxTextureSizePx: 2048, maxFileBytes: 8388608 } as const;
-
-export const ASSET_EXTENSIONS = {
-  requiredOnEveryMaterial: "KHR_materials_unlit",
-  allowed: ["KHR_materials_unlit", "EXT_meshopt_compression", "KHR_mesh_quantization", "KHR_texture_transform", "EXT_texture_webp"],
-} as const;
-
 export const ASSET_PATHS = {
-  character: "models/character/character.glb",
-  room: "models/room/room.glb",
-  chair: "models/furniture/chair.glb",
-  desk: "models/furniture/desk.glb",
-  layout: "layout/room-layout.json",
+  rig: "rig/rig.json",
+  sideRig: "rig/side_rig.json",
+  roomBackground: "rig/room_bg.jpg",
+  partsDir: "rig/parts/",
+  sidePartsDir: "rig/side_parts/",
   voiceManifest: "voice/manifest.json",
   voiceDir: "voice/",
 } as const;
 
-export const MESHOPT_DECODER_URL = "app://room/renderer/vendor/meshopt_decoder.js" as const;
+export const ASSET_FILE_RULE = "正面リグのパーツの画像は partsDir + パーツの id + .png。横向きリグの画像は sidePartsDir + textureId + .png。rig.json の src の欄は読まない。部屋の背景は roomBackground の 1 枚で、ポインタの位置で拡大も移動もしない" as const;
 
-export type FloorPoint = { readonly x: number; readonly z: number };
-export type Pose = { readonly x: number; readonly z: number; readonly facingDeg: number };
-export type FloorRect = { readonly x: number; readonly z: number; readonly width: number; readonly depth: number };
+export type PartBounds = { readonly x: number; readonly y: number; readonly w: number; readonly h: number };
 
-export const INTERACTION_TYPES = ["sit"] as const;
-export type InteractionType = (typeof INTERACTION_TYPES)[number];
+export const RIG_PART_GROUPS = ["hair", "head", "face", "accessory", "body"] as const;
+export type RigPartGroup = (typeof RIG_PART_GROUPS)[number];
 
-export type SitInteraction = {
+export type RigPartSpec = {
   readonly id: string;
-  readonly type: "sit";
-  readonly approach: Pose;
-  readonly characterClips: { readonly enter: CharacterClip; readonly loop: CharacterClip; readonly exit: CharacterClip; readonly accident: CharacterClip; readonly recover: CharacterClip };
-  readonly nodeClips: { readonly accident: string; readonly recover: string } | null;
+  readonly group: RigPartGroup;
+  readonly zIndex: number;
+  readonly pivot: readonly [number, number];
+  readonly meshCols: number;
+  readonly meshRows: number;
+  readonly bounds: PartBounds;
+  readonly visible: boolean;
+  readonly opacity: number;
+  readonly clipBy?: string;
+  readonly physicsScale?: number;
 };
-export type Interaction = SitInteraction;
 
-export const LAYOUT_NODE_KINDS = ["room", "furniture"] as const;
-export type LayoutNodeKind = (typeof LAYOUT_NODE_KINDS)[number];
+export type RigManifest = {
+  readonly schema: 2;
+  readonly headPivot: readonly [number, number];
+  readonly neckPivot: readonly [number, number];
+  readonly eyeLCenter: readonly [number, number];
+  readonly eyeRCenter: readonly [number, number];
+  readonly mouthCenter: readonly [number, number];
+  readonly canvasWidth: number;
+  readonly canvasHeight: number;
+  readonly parts: readonly RigPartSpec[];
+};
 
-export type LayoutNode = {
+export const SIDE_PART_ROLES = [
+  "arm_far", "arm_near", "thigh_far", "thigh_near", "shin_far", "shin_near", "skirt", "torso", "head_face",
+  "eye_open", "eye_closed", "mouth_open", "hair_back", "hair_side", "hair_bangs", "hip_chain", "garter",
+] as const;
+export type SidePartRole = (typeof SIDE_PART_ROLES)[number];
+
+export type SidePartSpec = {
   readonly id: string;
-  readonly kind: LayoutNodeKind;
-  readonly model: string;
-  readonly rootNode: string;
-  readonly position: readonly [number, number, number];
-  readonly rotationYDeg: number;
-  readonly footprint: FloorRect | null;
-  readonly interactions: readonly Interaction[];
+  readonly textureId: string;
+  readonly role: SidePartRole;
+  readonly zIndex: number;
+  readonly bounds: PartBounds;
+  readonly pivot: readonly [number, number];
+  readonly meshCols: number;
+  readonly meshRows: number;
+  readonly shade: number;
+  readonly leftOnly?: boolean;
 };
 
-export const PEEK_SIDES = ["left", "right"] as const;
-export type PeekSide = (typeof PEEK_SIDES)[number];
-
-export type RoomLayout = {
-  readonly version: 1;
-  readonly grid: { readonly originX: number; readonly originZ: number; readonly cols: number; readonly rows: number };
-  readonly camera: { readonly position: readonly [number, number, number]; readonly target: readonly [number, number, number]; readonly verticalFovDeg: number };
-  readonly frontSpot: Pose;
-  readonly waypoints: readonly { readonly id: string; readonly x: number; readonly z: number }[];
-  readonly peekSpots: readonly { readonly id: string; readonly side: PeekSide; readonly z: number; readonly clip: CharacterClip }[];
-  readonly nodes: readonly LayoutNode[];
+export type SideRigManifest = {
+  readonly schema: 1;
+  readonly canvasWidth: number;
+  readonly canvasHeight: number;
+  readonly floorY: number;
+  readonly bodyHeight: number;
+  readonly hipsPivot: readonly [number, number];
+  readonly kneePivot: readonly [number, number];
+  readonly shoulderPivot: readonly [number, number];
+  readonly neckPivot: readonly [number, number];
+  readonly headPivot: readonly [number, number];
+  readonly parts: readonly SidePartSpec[];
 };
 
-export const NAVIGATION = { cellSizeM: 0.25, maxCols: 64, maxRows: 64, characterRadiusM: 0.25, peekMarginM: 0.05, wallClearanceM: 0.4 } as const;
+export const FRONT_PART_IDS = [
+  "back_hair", "body_inner", "neck_shadow", "skirt_pleated", "arm_R", "arm_L", "jacket_torso", "ribbon_chest", "hip_pouch_ribbon_L",
+  "ear_R", "ear_L", "face_base", "nose",
+  "eye_R_sclera", "eye_R_iris", "eye_R_highlight_sub", "eye_R_highlight_main", "eye_R_starry", "eye_R_lashes_lower", "eye_R_lashes_upper", "eye_R_crease", "eye_R_closed",
+  "eye_L_sclera", "eye_L_iris", "eye_L_highlight_sub", "eye_L_highlight_main", "eye_L_starry", "eye_L_lashes_lower", "eye_L_lashes_upper", "eye_L_crease", "eye_L_closed",
+  "mouth_cavity", "mouth_tongue", "mouth_teeth", "mouth_lip_open", "mouth_pout", "mouth_closed", "brow_R", "brow_L",
+  "hair_crown_cap", "hair_side_outer_R", "hair_side_outer_L", "hair_side_inner_R", "hair_side_inner_L", "hair_bangs_R", "hair_bangs_L", "hair_bangs_C",
+] as const;
 
-export const FACING_CONVENTION = "facingDeg と rotationYDeg は、正面（glTF の +Z）が向く方位。0 はカメラ側（-Z）、90 は画面右（+X）。向きのベクトルは (sin θ, 0, -cos θ)" as const;
+export const PEEK_HAND_PARTS: readonly RigPartSpec[] = [
+  { id: "peek_hand_R", group: "accessory", zIndex: 46, pivot: [440, 331], meshCols: 6, meshRows: 6, bounds: { x: 398, y: 304, w: 84, h: 42 }, visible: true, opacity: 1 },
+  { id: "peek_hand_L", group: "accessory", zIndex: 47, pivot: [712, 331], meshCols: 6, meshRows: 6, bounds: { x: 670, y: 304, w: 84, h: 42 }, visible: true, opacity: 1 },
+] as const;
 
-export const PLACEMENT_RULE = "Babylon の glTF ローダーは、左手系のシーンに読み込んだ GLB のノードを __root__（回転 (0, 1, 0, 0)、拡大 (1, 1, -1)）の子にし、読み込んだノードに rotationQuaternion を持たせる。配置は、GLB ごとに rotationQuaternion を持たない親の TransformNode を原点に作り、その GLB の読み込みの結果（rootNodes）から取った __root__ を setParent でその子にしてから、親に position.set(x, y, z) と rotation.set(0, π − θ, 0) を当てる（θ は facingDeg・rotationYDeg のラジアン）。GLB の中のノード（CharacterRoot・ChairRoot など）の position と rotation は書かない。位置と向きは、ワールド座標（getAbsolutePosition）で確かめる。θ が 180 の時、glTF の +Z はワールドの +Z、glTF の +X はワールドの -X" as const;
+export const SIDE_PART_IDS = [
+  "side_arm_far", "side_shin_far", "side_thigh_far", "side_shin_near", "side_thigh_near", "side_garter", "side_skirt", "side_hip_chain", "side_head_face",
+  "side_eye_open", "side_eye_closed", "side_mouth_open", "side_torso", "side_arm_near", "side_hair_back", "side_hair_side", "side_hair_bangs",
+] as const;
 
-export const SKINNED_MESH_RULE = "Babylon は、スキンメッシュを描くかどうかと当たり判定を、読み込み時の姿勢の境界と頂点で決め、骨の動きを反映しない。キャラクターのスキンメッシュ（skeleton を持つメッシュ）の全部には、読み込みの直後に alwaysSelectAsActiveMesh を true にする（setAlwaysActive を通す）。当たり判定は、スキンメッシュの全部に refreshBoundingInfo({ applySkeleton: true }) を呼んでから、キャラクターの全メッシュを対象に pick する" as const;
+export const SIDE_TEXTURE_IDS = [
+  "side_arm", "side_shin_boot", "side_thigh", "side_garter", "side_skirt", "side_hip_chain", "side_head_face",
+  "side_eye_open", "side_eye_closed", "side_mouth_open", "side_torso", "side_hair_back", "side_hair_side", "side_hair_bangs",
+] as const;
 
-export const SIT_GEOMETRY = { seatBackOffsetM: 0.525, seatHeightM: 0.45, toleranceM: 0.01 } as const;
+export const SIDE_LEFT_ONLY_PART_IDS = ["side_garter", "side_hip_chain"] as const;
 
-export const PEEK_GEOMETRY = { headLeanM: 0.7, leanToward: { peek_left: "+X", peek_right: "-X" } } as const;
-
-export const DEFAULT_ROOM_LAYOUT: RoomLayout = {
-  version: 1,
-  grid: { originX: -4.5, originZ: -0.5, cols: 36, rows: 20 },
-  camera: { position: [0, 1.2, -4.2], target: [0, 1.2, 2], verticalFovDeg: 40 },
-  frontSpot: { x: 0.125, z: 0.625, facingDeg: 0 },
-  waypoints: [
-    { id: "w1", x: -1.625, z: 1.125 },
-    { id: "w2", x: -0.625, z: 2.375 },
-    { id: "w3", x: 0.875, z: 1.375 },
-    { id: "w4", x: -2.125, z: 2.875 },
-    { id: "w5", x: 0.125, z: 3.125 },
-    { id: "w6", x: 1.125, z: 0.625 },
-  ],
-  peekSpots: [
-    { id: "peek-left", side: "left", z: 0.375, clip: "peek_left" },
-    { id: "peek-right", side: "right", z: 0.375, clip: "peek_right" },
-  ],
-  nodes: [
-    { id: "room", kind: "room", model: "models/room/room.glb", rootNode: "RoomRoot", position: [0, 0, 0], rotationYDeg: 180, footprint: null, interactions: [] },
-    { id: "desk", kind: "furniture", model: "models/furniture/desk.glb", rootNode: "DeskRoot", position: [3.3, 0, 2.65], rotationYDeg: 270, footprint: { x: 2.95, z: 1.9, width: 0.7, depth: 1.5 }, interactions: [] },
-    {
-      id: "chair",
-      kind: "furniture",
-      model: "models/furniture/chair.glb",
-      rootNode: "ChairRoot",
-      position: [2.1, 0, 2.625],
-      rotationYDeg: 90,
-      footprint: { x: 1.85, z: 2.375, width: 0.5, depth: 0.5 },
-      interactions: [
-        {
-          id: "chair-sit",
-          type: "sit",
-          approach: { x: 2.625, z: 2.625, facingDeg: 90 },
-          characterClips: { enter: "sit_down", loop: "sit_idle", exit: "stand_up", accident: "sit_lean_fall", recover: "get_up" },
-          nodeClips: { accident: "lean_fall", recover: "restore" },
-        },
-      ],
-    },
-  ],
+export const RIG_PART_SETS = {
+  head: ["back_hair", "ear_R", "ear_L", "face_base", "hair_crown_cap", "nose", "brow_R", "brow_L", "hair_side_outer_R", "hair_side_outer_L", "hair_side_inner_R", "hair_side_inner_L", "hair_bangs_R", "hair_bangs_L", "hair_bangs_C"],
+  frontHair: ["back_hair", "hair_crown_cap", "hair_side_outer_R", "hair_side_outer_L", "hair_side_inner_R", "hair_side_inner_L", "hair_bangs_R", "hair_bangs_L", "hair_bangs_C"],
+  eyeR: ["eye_R_sclera", "eye_R_iris", "eye_R_highlight_sub", "eye_R_highlight_main", "eye_R_starry", "eye_R_lashes_lower", "eye_R_lashes_upper", "eye_R_crease", "eye_R_closed"],
+  eyeL: ["eye_L_sclera", "eye_L_iris", "eye_L_highlight_sub", "eye_L_highlight_main", "eye_L_starry", "eye_L_lashes_lower", "eye_L_lashes_upper", "eye_L_crease", "eye_L_closed"],
+  iris: ["eye_R_iris", "eye_L_iris", "eye_R_highlight_sub", "eye_L_highlight_sub", "eye_R_highlight_main", "eye_L_highlight_main", "eye_R_starry", "eye_L_starry"],
+  mouth: ["mouth_cavity", "mouth_tongue", "mouth_teeth", "mouth_lip_open", "mouth_pout", "mouth_closed"],
 } as const;
 
-export const LOCOMOTION = { walkSpeedMps: 0.9, runSpeedMps: 2.2, turnRateDegPerSec: 540, arriveRadiusM: 0.05, crossfadeSec: 0.2 } as const;
-
-export const GAITS = ["walk", "run"] as const;
-export type Gait = (typeof GAITS)[number];
-
-export const POSTURES = ["standing", "seated", "floored"] as const;
-export type Posture = (typeof POSTURES)[number];
-
-export const CLIP_POSTURE_AFTER: Readonly<Partial<Record<CharacterClip, Posture>>> = {
-  sit_down: "seated",
-  stand_up: "standing",
-  sit_lean_fall: "floored",
-  get_up: "standing",
+export const RIG_ASSET = {
+  frontSchema: 2,
+  sideSchema: 1,
+  pngColorType: 6,
+  maxTextureSizePx: 2048,
+  maxPartFileBytes: 1048576,
+  maxMeshCells: 64,
+  background: { maxBytes: 2097152, maxWidthPx: 3840, maxHeightPx: 2160 },
 } as const;
 
-export const UNINTERRUPTIBLE_CLIPS: readonly CharacterClip[] = ["greet", "peek_left", "peek_right", "sit_down", "stand_up", "sit_lean_fall", "get_up"] as const;
+export const RIG_DRAW_RULE = "正面リグは、rig.json の parts に PEEK_HAND_PARTS を足し、zIndex の小さい順に描く。zIndex が同じパーツは rig.json に書かれた順で描く。clipBy を持つパーツは、clipBy のパーツのアルファが 0.08 以上の画素だけに描く。覗き込みの間は RIG_PART_SETS の head・eyeR・eyeL・mouth と PEEK_HAND_PARTS だけを描き、PEEK_HAND_PARTS を除くパーツはリグ座標の y が RIG_LAYOUT.peek.clipY を超える画素を描かない。覗き込み以外では PEEK_HAND_PARTS を描かない。横向きリグは side_rig.json の parts を zIndex の小さい順に描き、leftOnly のパーツは左向きの時だけ描く。左向きは x を反転して描く" as const;
 
-export const BEHAVIOR_KINDS = ["idle", "wander", "peek", "sit", "return-greet", "attend"] as const;
-export type BehaviorKind = (typeof BEHAVIOR_KINDS)[number];
+export const FRAMING_PREFERENCES = ["auto", "waist", "chest"] as const;
+export type FramingPreference = (typeof FRAMING_PREFERENCES)[number];
+export const FRAMINGS = ["waist", "chest"] as const;
+export type Framing = (typeof FRAMINGS)[number];
 
-export const AUTONOMOUS_BEHAVIORS = ["idle", "wander", "peek", "sit"] as const;
-export type AutonomousBehavior = (typeof AUTONOMOUS_BEHAVIORS)[number];
-
-export const PLANNER = {
-  weights: { idle: 2, wander: 4, peek: 1.5, sit: 2 },
-  noImmediateRepeat: ["peek", "sit"],
-  idleHoldMs: { min: 4000, max: 10000 },
-  wanderPauseMs: { min: 2000, max: 6000 },
-  seatedHoldMs: { min: 12000, max: 30000 },
-  fallProbability: 0.35,
-  attentiveHoldAfterSpeechMs: 5000,
-  replanCooldownMs: 3000,
-  replanRule: "wander・peek・sit の計画の末尾に、idle の hold（replanCooldownMs）を付ける",
+export const RIG_LAYOUT = {
+  narrowBelowPx: 768,
+  front: {
+    waist: { bottomY: 755, heightRatio: 0.78, refHeight: 655, widthRatio: 0.72, refWidth: 580 },
+    chest: { bottomY: 568, heightRatio: 0.72, refHeight: 465, widthRatio: 0.92, refWidth: 300 },
+    minScale: 0.05,
+  },
+  side: { heightRatio: { waist: 0.66, chest: 0.54 }, minScale: 0.25, maxScale: 0.96, floorMarginPx: 22, minFloorInsetPx: 18 },
+  peek: {
+    clipY: 331,
+    headRefSpan: 290,
+    bottom: { widthRatio: 0.34, minPx: 185, maxPx: 290 },
+    side: { heightRatio: 0.31, minPx: 170, maxPx: 265, anchorYRatio: 0.54 },
+    edgeOverlapPx: 2,
+  },
+  hit: {
+    front: { minX: 390, maxX: 762, minY: 106, maxY: { waist: 755, chest: 565 } },
+    peek: { minX: 400, maxX: 752, minY: 106, maxY: 350 },
+    sideHalfWidthRatio: 0.32,
+    padXPx: 24,
+    padYPx: 20,
+  },
 } as const;
 
-export type HoldUntil =
-  | { readonly kind: "duration"; readonly ms: number }
-  | { readonly kind: "speech-end"; readonly extraMs: number }
-  | { readonly kind: "forever" };
+export const FRAMING_RULE = "画角は、設定の display.framing が waist か chest ならその値。auto なら、描画先の CSS の幅が RIG_LAYOUT.narrowBelowPx 未満で chest、以上で waist。正面リグの拡大率は min(高さ × heightRatio ÷ refHeight, 幅 × widthRatio ÷ refWidth) に姿勢の scaleMul を掛けた値で、リグ座標の (canvasWidth ÷ 2, bottomY) を画面の (幅 × anchorXRatio, 高さ + offsetYPx) に合わせる。横向きリグの拡大率は、高さ × side.heightRatio ÷ bodyHeight を minScale と maxScale の間に収めて scaleMul を掛けた値で、リグ座標の (canvasWidth ÷ 2, floorY) を画面の (幅 × anchorXRatio, 高さ − 床の余白 + offsetYPx) に合わせる。床の余白は、下端の空き（setBottomInset の値）が 0 なら floorMarginPx、正なら max(minFloorInsetPx, 下端の空き)" as const;
+
+export const BEHAVIOR_STATES = ["front", "roam_walk", "peek_left", "peek_right", "peek_bottom", "offscreen", "return_run"] as const;
+export type BehaviorState = (typeof BEHAVIOR_STATES)[number];
+
+export const RIG_VIEWS = ["front", "side_right", "side_left"] as const;
+export type RigView = (typeof RIG_VIEWS)[number];
+
+export const PEEK_EDGES = ["none", "left", "right", "bottom"] as const;
+export type PeekEdge = (typeof PEEK_EDGES)[number];
+
+export type RigPose = {
+  readonly state: BehaviorState;
+  readonly view: RigView;
+  readonly visible: boolean;
+  readonly anchorXRatio: number;
+  readonly offsetYPx: number;
+  readonly scaleMul: number;
+  readonly walkPhase: number;
+  readonly walkAmp: number;
+  readonly bodyLeanDeg: number;
+  readonly headYawBias: number;
+  readonly velX: number;
+  readonly peekEdge: PeekEdge;
+  readonly peekSlidePx: number;
+  readonly peekTiltRad: number;
+  readonly handsAlpha: number;
+  readonly tapBounce: number;
+};
+
+export const BEHAVIOR = {
+  maxStepSec: 0.05,
+  frontAnchorX: 0.5,
+  autoFirstDelaySec: 5.5,
+  frontHoldSec: 8.5,
+  roam: { firstTargets: { fromLeft: 0.74, fromRight: 0.26 }, nextTargets: { fromLeft: 0.76, fromRight: 0.24 }, speedPerSec: 0.14, pauseSec: 2.2, durationSec: 10.5, scaleMul: 0.94 },
+  offscreen: { leftEdgeX: -0.34, rightEdgeX: 1.34, speedPerSec: 0.24, durationSec: 5.2 },
+  peek: { slideInSec: 0.38, slideFromPx: 240, durationSec: 6.5 },
+  returnRun: { speedPerSec: 0.62, minSec: 0.85, arriveWithin: 0.03 },
+  tapHop: { durationSec: 0.38, liftPx: 14 },
+  offscreenEvery: 3,
+} as const;
+
+export const BEHAVIOR_RULE = "行動の状態は BEHAVIOR_STATES の 1 つで、初めは front。自律（intent が autonomous）の間だけ、時間で次へ進む: front は autoFirstDelaySec（自律になった直後）か frontHoldSec（それ以降）で roam_walk へ。roam_walk は roam.durationSec で、進んだ回数が offscreenEvery の倍数なら offscreen へ、それ以外は peek_bottom へ。offscreen は左右を交互に選んで画面の外まで歩き、offscreen.durationSec で、進んだ回数が offscreenEvery の倍数なら peek_bottom へ、それ以外は出ていった側の peek_left か peek_right へ。peek_* は peek.durationSec で roam_walk へ。進んだ回数は roam_walk と offscreen を抜けるたびに 1 増える。return_run は正面（frontAnchorX）へ走り、着いたら front になる。intent が attentive になった時、front と return_run 以外の状態なら return_run にする（offscreen からも戻る）。attentive の間は front から動かない。view は、front と peek_* で front、roam_walk・offscreen・return_run で進む向きの side_right か side_left。visible は、offscreen で画面の外に着いた後だけ false" as const;
+
+export const CLICK_OUTCOMES = ["tap", "return", "ignored"] as const;
+export type ClickOutcome = (typeof CLICK_OUTCOMES)[number];
+
+export const CLICK_RULE = "描画先のクリックは、在席が manual の時だけ受ける。front で、クリックがキャラクターの当たり判定の中なら tap（タップの跳ねを始め、tap のセリフを要求する）。front で当たり判定の外なら ignored。peek_left・peek_right・peek_bottom・roam_walk なら、クリックの位置によらず return（return_run にする）。offscreen と return_run なら ignored。return で始めた return_run が front に着いた時に、tap のセリフを要求する。intent の変化で始めた return_run が着いた時はセリフを要求しない" as const;
+
+export const RENDER_LOAD_RULE = "描画の負荷は、行動が front で、タップの跳ねが終わっていて、発話中でない時だけ idle。それ以外は active" as const;
+
+export const HAIR_PHYSICS = {
+  springs: {
+    cloth: { k: 30, damp: 6.8 },
+    ribbon: { k: 50, damp: 9.5 },
+    bangsC: { k: 56, damp: 10.5 },
+    bangsSide: { k: 48, damp: 9.4 },
+    sideInner: { k: 40, damp: 8.4 },
+    sideOuter: { k: 34, damp: 7.6 },
+    backMid: { k: 34, damp: 7.4 },
+    backTip: { k: 28, damp: 6.8 },
+    sideHair: { k: 44, damp: 8.2 },
+    sideSkirt: { k: 34, damp: 7.2 },
+  },
+  dampingRatio: { min: 0.61, max: 0.72 },
+  sideHairGuard: { inwardGain: 0.08, maxInward: 0.06, maxOutward: { inner: 1.35, outer: 1.45 } },
+  outerDepth: { root: 0.2, tip: 0.54 },
+  rest: { epsilon: 0.005, withinSec: 3 },
+} as const;
+
+export const HAIR_RULE = "髪・服・リボンのバネ（HAIR_PHYSICS.springs）の目標値は、頭の角速度（yaw・roll・pitch）、キャラクターの横の速度、歩行の位相と振幅、タップの跳ね、頭の傾き（roll）による重力だけから作る。経過時間だけで決まる項（風のサイン波）を目標値に入れない。backTip の目標値は backMid の変位から作る。横向きリグの sideHair と sideSkirt の目標値は歩行の振幅に比例し、振幅が 0 なら 0。入力がすべて 0 になってから rest.withinSec 以内に、どのバネも変位と速度の絶対値が rest.epsilon 未満になる。バネの減衰比 damp ÷ (2 × √k) は dampingRatio の範囲。左右の横髪（hair_side_inner_R/L・hair_side_outer_R/L）の駆動は、顔の外へ向かう側は maxOutward まで通し、顔の内へ向かう側は inwardGain を掛けて maxInward までに抑える。外へ向かう側は R が x の負、L が x の正。hair_side_outer_R/L の頭の向きへの追従の深さは、根元 outerDepth.root から毛先 outerDepth.tip へ直線で変える" as const;
+
+export type MouthShape = { readonly openY: number; readonly form: number; readonly pout: number };
+
+export const VISEME_MOUTH_POSES: Readonly<Record<Viseme | "rest", MouthShape>> = {
+  viseme_aa: { openY: 0.92, form: 0.25, pout: 0 },
+  viseme_ih: { openY: 0.34, form: 0.85, pout: 0 },
+  viseme_ou: { openY: 0.3, form: -0.35, pout: 0.85 },
+  viseme_ee: { openY: 0.62, form: 0.48, pout: 0 },
+  viseme_oh: { openY: 0.78, form: -0.3, pout: 0.52 },
+  rest: { openY: 0, form: 0.18, pout: 0 },
+} as const;
+
+export const MOUTH_RULE = "口の形は、口形の重み（VisemeWeights）から作る。重みの合計を 1 までに収めた残りを rest の重みとし、VISEME_MOUTH_POSES の openY・form・pout を重みで足し合わせる。重みがすべて 0 なら rest と同じ。openY が 0.04 以下の間は閉じた口を描く" as const;
+
+export const EXPRESSION_RULE = "表情は EXPRESSIONS の 5 つ。happy は目を細めて口角を上げる。wink は左目を閉じる。pout は口を尖らせる。starry は瞳に星を重ねる。neutral はどれも掛けない。まばたきの閉じ具合（0 から 1）は setBlink で受け、表情の目の開きに重ねる" as const;
 
 export type SpeechTrigger =
   | { readonly kind: "greeting" }
   | { readonly kind: "tap" }
-  | { readonly kind: "fall" }
   | { readonly kind: "panel-open"; readonly panel: PanelId }
+  | { readonly kind: "weather-open" }
   | { readonly kind: "news-reaction"; readonly newsId: string }
   | { readonly kind: "request-created"; readonly requestId: string }
   | { readonly kind: "request-replied"; readonly requestId: string }
-  | { readonly kind: "login-claimed" }
   | { readonly kind: "notice"; readonly noticeId: string }
   | { readonly kind: "question-asked"; readonly questionId: string }
   | { readonly kind: "chat-replied"; readonly chatId: string };
 
-export type ActionStep =
-  | { readonly kind: "move"; readonly to: FloorPoint; readonly gait: Gait }
-  | { readonly kind: "face"; readonly facingDeg: number }
-  | { readonly kind: "clip"; readonly clip: CharacterClip; readonly nodeClip: { readonly nodeId: string; readonly clip: string } | null }
-  | { readonly kind: "hold"; readonly clip: CharacterClip; readonly until: HoldUntil }
-  | { readonly kind: "speak"; readonly trigger: SpeechTrigger };
-
-export type Plan = { readonly behavior: BehaviorKind; readonly steps: readonly ActionStep[] };
-
-export const CLICK_OUTCOMES = ["return-now", "stand-then-return", "queued", "retalk", "ignored"] as const;
-export type ClickOutcome = (typeof CLICK_OUTCOMES)[number];
-
-export const RENDER_LOAD_BY_STEP: Readonly<Record<ActionStep["kind"], RenderLoad>> = {
-  move: "active",
-  face: "active",
-  clip: "active",
-  speak: "active",
-  hold: "idle",
-} as const;
-
-export const PANEL_IDS = ["schedule", "tasks", "news", "requests", "weather", "notices", "login", "settings"] as const;
+export const PANEL_IDS = ["schedule", "news", "settings", "tasks", "notices", "requests"] as const;
 export type PanelId = (typeof PANEL_IDS)[number];
 
 export const PANEL_GROUPS = ["local", "orca"] as const;
@@ -326,16 +333,24 @@ export type PanelGroup = (typeof PANEL_GROUPS)[number];
 
 export const LAUNCHER_ITEMS: Readonly<Record<PanelId, { readonly group: PanelGroup; readonly label: string; readonly title: string }>> = {
   schedule: { group: "local", label: "予定", title: "今日の予定" },
-  tasks: { group: "orca", label: "タスク", title: "タスク" },
   news: { group: "local", label: "ニュース", title: "最新ニュース" },
-  requests: { group: "orca", label: "依頼・チャット", title: "依頼・チャット" },
-  weather: { group: "local", label: "天気", title: "天気予報" },
-  notices: { group: "orca", label: "通知", title: "通知" },
-  login: { group: "local", label: "ログイン", title: "ログイン" },
   settings: { group: "local", label: "設定", title: "設定" },
+  tasks: { group: "orca", label: "タスク", title: "タスク" },
+  notices: { group: "orca", label: "通知", title: "通知" },
+  requests: { group: "orca", label: "依頼・チャット", title: "依頼・チャット" },
 } as const;
 
-export const LAUNCHER = { slideMs: 220, staggerMs: 30, animatedProperties: ["transform", "opacity"] } as const;
+export const LAUNCHER_SECTIONS: Readonly<Record<PanelGroup, string>> = { local: "お部屋メニュー", orca: "Orca 連携" } as const;
+
+export const LAUNCHER = { slideMs: 260, staggerMs: 20, animatedProperties: ["transform", "opacity"] } as const;
+
+export const HUD_LAYOUT = {
+  narrowBelowPx: 768,
+  fab: { desktopSizePx: 56, narrowSizePx: 52, stackGapPx: 12 },
+  badge: { fab: { topPx: -3, rightPx: -3 }, item: { topPx: -2, rightPx: -2 }, maxCount: 9, overflowText: "9+" },
+} as const;
+
+export const LAUNCHER_RULE = "右下の円形のボタン（目印 launcher-handle）を押すと、ボタンの真上に、項目の行（左にピル型のラベル、右に円形のアイコン）が並んだメニュー（目印 launcher-menu）が開く。行は上から、LAUNCHER_SECTIONS.local の見出し、PANEL_IDS の順の local の項目、LAUNCHER_SECTIONS.orca の見出し、PANEL_IDS の順の orca の項目。開く時は、ボタンに近い行から順に staggerMs ずつ遅らせて、transform と opacity だけを slideMs で変える。メニューの背景は透明で、メニューの外の全面に薄い幕（目印 launcher-backdrop）を置く。幕のクリック、Esc、項目の選択、ボタンの再クリックで閉じる。閉じている間、メニューの中の要素は操作とフォーカスの対象にならない。開いた時は先頭の項目へ、閉じた時はボタンへフォーカスを移す。項目を選ぶとそのパネルを開く。パネルは、幅が narrowBelowPx 以上ならボタンのすぐ上にボタンと重ならずに幕なしで開き、未満なら画面の下端から出るシートとして幕（目印 panel-backdrop）つきで開く。未接続の間は、orca の見出しと項目を DOM に置かない。バッジは、ボタンにも項目のアイコンにも右上に置く。ボタンのバッジは未読の通知の件数（maxCount を超えたら overflowText）、通知の項目のバッジは点。件数が 0 の時と未接続の時は、どちらのバッジも DOM に置かない。幅が narrowBelowPx 未満で画面下の item スタックが出ている間、ボタンとメニューは、スタックの実際の高さ + stackGapPx だけ上へ逃がす" as const;
 
 export const ORCA_ONLY_UI = ["launcher:tasks", "launcher:requests", "launcher:notices", "item-stack", "question-card", "chat-view", "orca-open-button"] as const;
 
@@ -352,12 +367,8 @@ export const FIXED_LINES = {
   "open-notices": { text: "届いている通知の一覧です。", expression: "neutral" },
   "chat-replied": { text: "チャットに返事が届きました。", expression: "starry" },
   "question-asked": { text: "確認したいことがあります。下のカードを見てください。", expression: "neutral" },
-  "open-login": { text: "連続ログインスタンプカードです。今日のボーナスをどうぞ！", expression: "starry" },
   "open-settings": { text: "音声や連携の設定をいつでも切り替えられます。", expression: "neutral" },
-  "login-claimed": { text: "ログインありがとうございます！また明日もお待ちしていますね。", expression: "starry" },
   "weather-unavailable": { text: "天気の情報を取得できませんでした。", expression: "pout" },
-  "fall-1": { text: "いたた……もたれすぎちゃいました。", expression: "pout" },
-  "fall-2": { text: "わっ！……見なかったことにしてください。", expression: "wink" },
 } as const;
 export type FixedLineId = keyof typeof FIXED_LINES;
 
@@ -378,7 +389,6 @@ export type TemplateLineId = keyof typeof TEMPLATE_LINES;
 export const GREETING_HOURS = { morningFrom: 5, dayFrom: 11, nightFrom: 18 } as const;
 
 export const TAP_ROTATION: readonly (FixedLineId | TemplateLineId)[] = ["tap-1", "status-summary", "tap-2", "tap-3"] as const;
-export const FALL_ROTATION: readonly FixedLineId[] = ["fall-1", "fall-2"] as const;
 
 export const SPEECH_ORIGINS = ["fixed", "template", "injected"] as const;
 export type SpeechOrigin = (typeof SPEECH_ORIGINS)[number];
@@ -493,14 +503,13 @@ export type RequestItem = {
   readonly replies: readonly RequestReply[];
 };
 
-export type LoginState = { readonly streakDays: number; readonly lastClaimDate: string | null };
-
 export type Settings = {
   readonly voice: { readonly enabled: boolean; readonly volume: number; readonly engine: TtsEngineId; readonly enginePath: string; readonly speakerStyleId: number | null };
   readonly weather: { readonly latitude: number; readonly longitude: number; readonly cityLabel: string };
   readonly news: { readonly feedUrls: readonly string[] };
   readonly mcp: { readonly enabled: boolean; readonly port: number };
   readonly orca: { readonly appPath: string };
+  readonly display: { readonly framing: FramingPreference };
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -509,7 +518,9 @@ export const DEFAULT_SETTINGS: Settings = {
   news: { feedUrls: [] },
   mcp: { enabled: false, port: 47821 },
   orca: { appPath: "/Applications/Orca.app" },
+  display: { framing: "auto" },
 } as const;
+
 
 export const ITEM_STATUSES = ["needs-you", "in-progress", "waiting", "planned", "done", "canceled"] as const;
 export type ItemStatus = (typeof ITEM_STATUSES)[number];
@@ -596,7 +607,6 @@ export type StoreData = {
   readonly schedule: readonly ScheduleItem[];
   readonly news: readonly NewsItem[];
   readonly requests: readonly RequestItem[];
-  readonly login: LoginState;
   readonly settings: Settings;
   readonly orca: OrcaData;
 };
@@ -606,10 +616,14 @@ export const EMPTY_STORE: StoreData = {
   schedule: [],
   news: [],
   requests: [],
-  login: { streakDays: 0, lastClaimDate: null },
   settings: DEFAULT_SETTINGS,
   orca: EMPTY_ORCA,
 } as const;
+
+export const LEGACY_STORE_KEYS = ["login"] as const;
+
+export const STORE_COMPAT_RULE = "store.json を読む時は、型ガードの前に次の 2 つを当てる。(1) 最上位の LEGACY_STORE_KEYS の鍵を取り除く。(2) settings がオブジェクトで display の鍵を持たなければ、DEFAULT_SETTINGS.display を足す。当てた後の値が型ガードを通れば採用し、次の保存からはその形で書く。通らなければ、これまでどおり破損として退避する。version は 1 のまま" as const;
+
 
 export const STORE_LIMITS = {
   schedule: 200,
@@ -625,7 +639,6 @@ export const STORE_LIMITS = {
   requests: 200,
   repliesPerRequest: 50,
   feedUrls: 5,
-  loginStampCells: 7,
 } as const;
 
 export const STORE_FAILURES = ["store-invalid-input", "store-not-found", "store-limit-exceeded", "store-conflict", "store-io"] as const;
@@ -642,36 +655,58 @@ export type StoreMutation =
   | { readonly op: "chat.send"; readonly chatId: string; readonly text: string }
   | { readonly op: "notice.read"; readonly id: string }
   | { readonly op: "notice.read-all" }
-  | { readonly op: "login.claim" }
   | { readonly op: "news.ingest-rss"; readonly items: readonly RssNewsInput[] }
   | { readonly op: "settings.update"; readonly settings: Settings };
 
-export const WMO_CONDITIONS: readonly { readonly codes: readonly number[]; readonly label: string }[] = [
-  { codes: [0], label: "快晴" },
-  { codes: [1], label: "晴れ" },
-  { codes: [2], label: "晴れ時々くもり" },
-  { codes: [3], label: "くもり" },
-  { codes: [45, 48], label: "霧" },
-  { codes: [51, 53, 55, 56, 57], label: "霧雨" },
-  { codes: [61, 63, 65, 66, 67], label: "雨" },
-  { codes: [71, 73, 75, 77], label: "雪" },
-  { codes: [80, 81, 82], label: "にわか雨" },
-  { codes: [85, 86], label: "にわか雪" },
-  { codes: [95, 96, 99], label: "雷雨" },
+export const WEATHER_ICONS = ["clear", "mostly-clear", "partly-cloudy", "cloudy", "fog", "drizzle", "rain", "snow", "showers", "snow-showers", "thunder", "unknown"] as const;
+export type WeatherIcon = (typeof WEATHER_ICONS)[number];
+
+export const WMO_CONDITIONS: readonly { readonly codes: readonly number[]; readonly label: string; readonly icon: WeatherIcon }[] = [
+  { codes: [0], label: "快晴", icon: "clear" },
+  { codes: [1], label: "晴れ", icon: "mostly-clear" },
+  { codes: [2], label: "晴れ時々くもり", icon: "partly-cloudy" },
+  { codes: [3], label: "くもり", icon: "cloudy" },
+  { codes: [45, 48], label: "霧", icon: "fog" },
+  { codes: [51, 53, 55, 56, 57], label: "霧雨", icon: "drizzle" },
+  { codes: [61, 63, 65, 66, 67], label: "雨", icon: "rain" },
+  { codes: [71, 73, 75, 77], label: "雪", icon: "snow" },
+  { codes: [80, 81, 82], label: "にわか雨", icon: "showers" },
+  { codes: [85, 86], label: "にわか雪", icon: "snow-showers" },
+  { codes: [95, 96, 99], label: "雷雨", icon: "thunder" },
 ] as const;
 export const WMO_UNKNOWN_LABEL = "不明" as const;
+export const WMO_UNKNOWN_ICON: WeatherIcon = "unknown";
 
 export const WEATHER = {
   endpoint: "https://api.open-meteo.com/v1/forecast",
   query: "current=temperature_2m,relative_humidity_2m,weather_code&hourly=temperature_2m,weather_code,precipitation_probability&timezone=auto&forecast_days=1",
   hourlyHours: [9, 12, 15, 18, 21],
   cacheMs: 1800000,
+  refreshMinIntervalMs: 10000,
   timeoutMs: 10000,
   maxBytes: 262144,
 } as const;
 
-export type WeatherHour = { readonly hour: number; readonly condition: string; readonly tempC: number; readonly precipPct: number };
-export type WeatherView = { readonly city: string; readonly condition: string; readonly tempC: number; readonly humidityPct: number; readonly hourly: readonly WeatherHour[]; readonly fetchedAt: string };
+export type WeatherHour = { readonly hour: number; readonly condition: string; readonly icon: WeatherIcon; readonly tempC: number; readonly precipPct: number };
+export type WeatherView = {
+  readonly city: string;
+  readonly condition: string;
+  readonly icon: WeatherIcon;
+  readonly tempC: number;
+  readonly humidityPct: number;
+  readonly hourly: readonly WeatherHour[];
+  readonly fetchedAt: string;
+};
+
+export const WEATHER_SERVICE_RULE = "main は天気を 1 か所で持つ。取得の結果（成功だけ）を cacheMs の間保持し、その間の要求には保持した値を返す。取得が失敗したら、保持した値を捨てる。期限を過ぎた保持は、無いものとして扱う。refresh が true の要求は、最後に取得を始めてから refreshMinIntervalMs を過ぎていれば保持を使わずに取り直し、過ぎていなければ保持した値を返す。保持が無く、最後の取得が失敗で、その開始から refreshMinIntervalMs を過ぎていなければ、refresh の値によらずその失敗を返す。取得中に来た要求は、同じ取得の結果を待つ。設定の天気（緯度・経度・都市名）が変わったら、保持した値とセリフ用の天気を直ちに捨て、世代を 1 進める。前の世代で始めた取得の結果は、保持もセリフ用の天気への反映もせず、その要求には今の世代で取り直した結果を返す。設定の変化による破棄は、store:changed を renderer へ送る前に済ませる。セリフ用の天気は、今の世代の最後の取得が成功ならその値、失敗か未取得なら null" as const;
+
+export const WEATHER_WIDGET_STATES = ["loading", "ready", "failed"] as const;
+export type WeatherWidgetState = (typeof WEATHER_WIDGET_STATES)[number];
+
+export const WEATHER_WIDGET = { failureRetryMs: 300000, expiryMarginMs: 1000, compactBelowPx: 768 } as const;
+
+export const WEATHER_WIDGET_RULE = "画面の右上に天気のウィジェット（目印 weather-widget）を常に置く。loading は取得中の表示、ready は天気のアイコン・気温（°C）・天気の状態・都市名、failed は UI_MESSAGES.weatherFailed と再試行のボタン（目印 weather-retry）。幅が compactBelowPx 未満では、ready の表示をアイコンと気温だけにする。renderer は、在席が hidden でなくページが見えている間だけ天気を取る: 見えるようになった時に、値が無いか fetchedAt から WEATHER.cacheMs を過ぎていれば取り、取得できたら、返った値の fetchedAt + WEATHER.cacheMs + expiryMarginMs の時刻（すでに過ぎていれば expiryMarginMs 後）に取り直す予約を置く。失敗の後は、見えている間 failureRetryMs ごとに取り直す。hidden の間とページが見えない間は取らず、予約も持たない。保存データの settings.weather が前と変わったら、見えていれば直ちに loading にして取り直し、見えていなければ値を捨てる。ウィジェットを押すと、直下に詳細（目印 weather-popover）を開閉する。詳細は、都市名・天気の状態・気温・湿度・WEATHER.hourlyHours の時間ごとの予報（時・アイコン・気温・降水確率）・取得した時刻・更新のボタン（目印 weather-refresh。refresh を true にして取る。取得中は押せない）。詳細を開いた時、状態が ready か failed なら weather-open のセリフを要求する。詳細は、外側のクリック、Esc、メニューかパネルを開いた時に閉じる" as const;
+
 
 export const NEWS_FEED = { fetchTimeoutMs: 10000, maxBytes: 1000000, cacheMs: 1800000, maxItemsPerFeed: 20 } as const;
 
@@ -748,7 +783,7 @@ export interface PreloadApi {
   storeSnapshot(): Promise<StoreData>;
   storeMutate(mutation: StoreMutation): Promise<Result<StoreData, StoreFailure | IpcFailure>>;
   speechRequest(trigger: SpeechTrigger): Promise<Result<SpeechPayload, IpcFailure>>;
-  weatherGet(): Promise<Result<WeatherView, FeedFailure>>;
+  weatherGet(refresh: boolean): Promise<Result<WeatherView, FeedFailure>>;
   newsRaw(): Promise<Result<readonly RawFeed[], FeedFailure>>;
   mcpInfo(): Promise<McpInfo>;
   mcpRegenerateToken(): Promise<McpInfo>;
@@ -763,82 +798,29 @@ export interface PreloadApi {
 
 export const PRELOAD_GLOBAL = "characterRoom" as const;
 
-export interface RenderEngineFactory<Engine> {
-  create(canvas: HTMLCanvasElement, backend: RenderBackend): Result<Engine, "render-backend-unsupported">;
-}
+export const FORBIDDEN_IMPORTS = ["@babylonjs/", "babylonjs", "three", "@pixi/", "pixi.js", "pixi-live2d-display", "phaser", "playcanvas", "ogl", "regl", "twgl.js", "meshoptimizer", "@gltf-transform/"] as const;
 
-export const FORBIDDEN_IMPORTS = ["@babylonjs/core", "@babylonjs/inspector", "@babylonjs/havok", "@babylonjs/core/Meshes/meshBuilder", "@babylonjs/core/Meshes/Builders", "@babylonjs/core/Legacy/legacy", "recast-navigation", "@recast-navigation/core"] as const;
+export const FORBIDDEN_IMPORT_RULE = "FORBIDDEN_IMPORTS の値が / で終わる時は、import の指定子がその値で始まれば一致。それ以外は、指定子がその値と同じか、その値 + / で始まれば一致。src と scripts のどの層も、一致する import を持たない。renderer の描画は WebGL2RenderingContext を直接使う" as const;
 
-export const LAYOUT_FAILURES = ["layout-invalid"] as const;
-export type LayoutFailure = (typeof LAYOUT_FAILURES)[number];
+export const STAGE_FAILURES = ["asset-load-failed", "render-backend-unsupported"] as const;
+export type StageFailure = (typeof STAGE_FAILURES)[number];
 
-export const NAV_FAILURES = ["nav-no-path", "peek-unavailable"] as const;
-export type NavFailure = (typeof NAV_FAILURES)[number];
-
-export const SCENE_FAILURES = ["asset-load-failed", "render-backend-unsupported"] as const;
-export type SceneFailure = (typeof SCENE_FAILURES)[number];
 
 export const PROTOCOL_FAILURES = ["protocol-not-found"] as const;
 export type ProtocolFailure = (typeof PROTOCOL_FAILURES)[number];
 
 export const ASSET_VIOLATION_KINDS = [
-  "file-missing", "file-too-large", "root-node-missing", "root-animated", "triangles-over", "joints-over", "materials-over", "textures-over", "texture-too-large",
-  "height-out-of-range", "bone-missing", "clip-missing", "clip-duration-out-of-range", "morph-missing", "material-not-unlit", "extension-not-allowed", "paired-clip-mismatch", "layout-invalid",
+  "file-missing", "file-too-large", "manifest-invalid", "part-missing", "part-unexpected", "part-id-duplicated", "side-texture-missing",
+  "clip-target-missing", "mesh-out-of-range", "image-not-png-rgba", "image-too-large", "background-invalid",
 ] as const;
 export type AssetViolationKind = (typeof ASSET_VIOLATION_KINDS)[number];
 export type AssetViolation = { readonly file: string; readonly kind: AssetViolationKind; readonly detail: string };
 
-export type Cell = { readonly col: number; readonly row: number };
-export type Grid = { readonly originX: number; readonly originZ: number; readonly cols: number; readonly rows: number; readonly blocked: readonly boolean[] };
-export const GRID_INDEX_RULE = "blocked の添字は row × cols + col。セル (col, row) の中心は (originX + (col + 0.5) × cellSizeM, originZ + (row + 0.5) × cellSizeM)" as const;
-
-export type PlanContext = {
-  readonly layout: RoomLayout;
-  readonly grid: Grid;
-  readonly aspect: number;
-  readonly pose: Pose;
-  readonly posture: Posture;
-  readonly lastAutonomous: AutonomousBehavior | null;
-};
-
-export type ExecutorState = {
-  readonly plan: Plan;
-  readonly stepIndex: number;
-  readonly stepElapsedMs: number;
-  readonly stepStarted: boolean;
-  readonly path: readonly FloorPoint[];
-  readonly pose: Pose;
-  readonly posture: Posture;
-  readonly intent: BehaviorIntent;
-  readonly pendingReturn: boolean;
-  readonly lastAutonomous: AutonomousBehavior | null;
-};
-
-export interface ExecutorPorts {
-  setPose(pose: Pose): void;
-  playLoop(clip: CharacterClip): void;
-  playOnce(clip: CharacterClip): void;
-  clipFinished(clip: CharacterClip): boolean;
-  playNodeClip(nodeId: string, clip: string): void;
-  requestSpeech(trigger: SpeechTrigger): void;
-  speaking(): boolean;
-}
+export const ASSET_RULE = "アセットの根の下が次を満たす。rig.json は RigManifest の形で schema が RIG_ASSET.frontSchema、parts の id の集合が FRONT_PART_IDS と同じで重複が無い。side_rig.json は SideRigManifest の形で schema が RIG_ASSET.sideSchema、parts の id の集合が SIDE_PART_IDS と同じ、textureId の集合が SIDE_TEXTURE_IDS と同じ、leftOnly が true の id の集合が SIDE_LEFT_ONLY_PART_IDS と同じ。clipBy は同じ rig.json の parts の id を指す。meshCols と meshRows は 1 以上 RIG_ASSET.maxMeshCells 以下の整数。FRONT_PART_IDS と PEEK_HAND_PARTS の id の PNG が partsDir に、SIDE_TEXTURE_IDS の PNG が sidePartsDir に在り、どれも 8 ビット RGBA（カラータイプ RIG_ASSET.pngColorType）で、幅と高さが maxTextureSizePx 以下、大きさが maxPartFileBytes 以下。roomBackground は JPEG で、大きさと幅と高さが RIG_ASSET.background の上限以下。型に無い鍵（name・nameZh・src・modelName・version・bust）は在ってよい" as const;
 
 export const SPEAKING_RULE = "speaking は、requestSpeech を呼んだ時点から、そのセリフの再生が終わるか失敗するまで true" as const;
 
-export type ExecutorEnv = { readonly ports: ExecutorPorts; readonly layout: RoomLayout; readonly grid: Grid; readonly aspect: number; readonly rng: () => number };
-
-export interface CharacterRigPort {
-  setPose(pose: Pose): void;
-  playLoop(clip: CharacterClip): void;
-  playOnce(clip: CharacterClip): void;
-  clipFinished(clip: CharacterClip): boolean;
-  setVisemes(weights: VisemeWeights): void;
-  setExpression(expression: Expression): void;
-  setBlink(closed: number): void;
-}
-
-export type LineContext = { readonly hour: number; readonly store: StoreData; readonly weather: WeatherView | null; readonly tapIndex: number; readonly fallIndex: number; readonly link: OrcaLinkState };
+export type LineContext = { readonly hour: number; readonly store: StoreData; readonly weather: WeatherView | null; readonly tapIndex: number; readonly link: OrcaLinkState };
 
 export const ORCA_LINES: readonly (FixedLineId | TemplateLineId)[] = ["status-summary"] as const;
 export const ORCA_LINES_RULE = "未接続の間、tap の順番送りは、TAP_ROTATION から ORCA_LINES のセリフを除いた並びを tapIndex で回す" as const;
@@ -877,7 +859,7 @@ export type ResolvedLine = { readonly text: string; readonly expression: Express
 
 export const ANNOUNCE_RULE = "MCP 起点のセリフ（speak の注入、通知、質問、チャットの返信、依頼への返信）は、在席が manual の時だけ直ちに renderer へ送る。その時に待ち行列が残っていれば、先に待ち行列を古い順に送る。それ以外は待ち行列に積み、在席が manual で接続中になった時に古い順に送る。未接続の間は送らない。同じ定型セリフは待ち行列に 1 件だけ持つ。injectedTtlMs を過ぎたものは捨てる" as const;
 
-export const SPEECH_PLAY_RULE = "renderer は、main から届いたセリフ（speech:push）と manual になった時の挨拶を、届いた順に 1 件ずつ最後まで再生する。利用者の操作起点のセリフ（tap・fall・panel-open・news-reaction・request-created・login-claimed）は、再生中のセリフを止めて直ちに再生する。割り込んだセリフが終わったら、待たせているセリフを届いた順に続ける" as const;
+export const SPEECH_PLAY_RULE = "renderer は、main から届いたセリフ（speech:push）と manual になった時の挨拶を、届いた順に 1 件ずつ最後まで再生する。利用者の操作起点のセリフ（tap・panel-open・weather-open・news-reaction・request-created）は、再生中のセリフを止めて直ちに再生する。割り込んだセリフが終わったら、待たせているセリフを届いた順に続ける" as const;
 
 type ToolIo<T extends Readonly<Record<McpToolName, object>>> = T;
 
@@ -969,40 +951,64 @@ export interface Logger {
 export const UI_ATTRIBUTE = "data-ui" as const;
 export const UI_MARKS = {
   canvas: "room-canvas",
+  roomBackground: "room-background",
   clock: "clock",
   date: "date",
   bubble: "bubble",
   launcherHandle: "launcher-handle",
+  launcherMenu: "launcher-menu",
+  launcherBackdrop: "launcher-backdrop",
   launcherItemPrefix: "launcher:",
-  launcherHide: "launcher-hide",
   panel: "panel",
   panelClose: "panel-close",
+  panelBackdrop: "panel-backdrop",
   badge: "badge",
+  windowHide: "window-hide",
+  weatherWidget: "weather-widget",
+  weatherPopover: "weather-popover",
+  weatherRefresh: "weather-refresh",
+  weatherRetry: "weather-retry",
 } as const;
 
 export const DEV_ENV = { assetRoot: "CHARACTER_ROOM_ASSET_ROOT", userData: "CHARACTER_ROOM_USER_DATA", rule: "app.isPackaged が false の時だけ読む" } as const;
 
 export type Json = string | number | boolean | null | readonly Json[] | { readonly [key: string]: Json };
 
-export const UI_MESSAGES = { sceneFailed: "お部屋を読み込めませんでした。", weatherFailed: "天気を取得できませんでした。", newsEmpty: "ニュースはまだありません。", outboxQueued: "送信待ち", outboxPulled: "回収済み", outboxAcked: "受領済み", openOrca: "Orca を開く" } as const;
+export const UI_MESSAGES = { sceneFailed: "お部屋を読み込めませんでした。", weatherFailed: "天気を取得できませんでした。", weatherLoading: "天気を取得中", weatherRetry: "再試行", weatherRefresh: "更新", windowHide: "お部屋を閉じる", newsEmpty: "ニュースはまだありません。", outboxQueued: "送信待ち", outboxPulled: "回収済み", outboxAcked: "受領済み", openOrca: "Orca を開く" } as const;
 
 export type AudioPlayback = { readonly durationSec: number; read(): { readonly rms: number; readonly lowEnergy: number; readonly highEnergy: number }; stop(): void };
 export interface AudioPort {
   start(wav: Uint8Array, volume: number): Promise<AudioPlayback | null>;
 }
 
-export interface SceneHandles {
-  readonly layout: RoomLayout;
-  readonly rig: CharacterRigPort;
-  playNodeClip(nodeId: string, clip: string): void;
-  isCharacterHit(x: number, y: number): boolean;
-  aspect(): number;
-  setVisible(visible: boolean): void;
-  setOnBattery(onBattery: boolean): void;
-  run(frame: (dtMs: number) => RenderLoad): void;
+export interface RigPort {
+  setMouth(weights: VisemeWeights): void;
+  setExpression(expression: Expression): void;
+  setBlink(closed: number): void;
+  setPointer(x: number, y: number): void;
 }
 
-export type SceneBootFailure = SceneFailure | LayoutFailure;
+export const POINTER_RULE = "setPointer の x と y は、描画先の左上を (-1, -1)、右下を (1, 1) とする位置で、範囲の外は -1 と 1 に収める。頭の向きと瞳は、この位置へ滑らかに追う" as const;
+
+export type StageFrame = { readonly load: RenderLoad; readonly pose: RigPose };
+
+export interface StageHandles {
+  readonly rig: RigPort;
+  isCharacterHit(x: number, y: number): boolean;
+  setVisible(visible: boolean): void;
+  setOnBattery(onBattery: boolean): void;
+  setFraming(preference: FramingPreference): void;
+  setBottomInset(px: number): void;
+  run(frame: (dtMs: number) => StageFrame): void;
+}
+
+export const STAGE_RULE = "run に渡した frame は、描画先が見えている間（setVisible が true で、ページが見えている間）だけ、画面の更新ごとに呼ぶ。描くのは、frame が返した load が idle なら RENDER_POLICY.idleFps、active なら activeFps の間隔で、frame が返した pose を使う。見えていない間は frame も描画も呼ばない（0fps）。描画先の解像度は、CSS の大きさ × min(端末の画素比, normalMaxPixelRatio)。setOnBattery が true の間は CSS の大きさ × powerSavePixelRatio。isCharacterHit の x と y は描画先の左上からの CSS の画素で、最後に描いた姿勢の当たり判定の矩形で判定する。pose.visible が false の間は false。WebGL2 のコンテキストを失った時は描画を止め、戻った時に GPU の資源を作り直して続ける" as const;
+
+export type StageBootFailure = StageFailure;
+
+export const STAGE_STATE = { attribute: "data-stage", ready: "ready", failed: "failed" } as const;
+export const STAGE_STATE_RULE = "描画先の要素の STAGE_STATE.attribute は、起動に成功して最初の 1 枚を描いた時に ready、起動に失敗した時に failed にする。失敗した時は UI_MESSAGES.sceneFailed を吹き出しに出し、HUD と天気とセリフは動かし続ける" as const;
+
 
 export const FIELD_CHAR_LIMITS = {
   id: 64, ids: 64, chatId: 64, questionId: 64, requestId: 64, messageId: 64, noticeId: 64, newsId: 64,
@@ -1010,7 +1016,7 @@ export const FIELD_CHAR_LIMITS = {
   description: 2000, doneMeans: 2000, detail: 2000, text: 2000, freeText: 2000,
   summary: 400, body: 400, reactionText: 400,
   category: 40, tag: 40, agent: 40, claimedBy: 40, cityLabel: 40,
-  date: 40, time: 40, at: 40, createdAt: 40, updatedAt: 40, askedAt: 40, publishedAt: 40, lastActivityAt: 40, lastClaimDate: 40,
+  date: 40, time: 40, at: 40, createdAt: 40, updatedAt: 40, askedAt: 40, publishedAt: 40, lastActivityAt: 40,
   url: 2048, enginePath: 2048, appPath: 2048, feedUrls: 2048,
 } as const;
 
