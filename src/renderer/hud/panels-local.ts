@@ -1,28 +1,42 @@
-import { FIELD_CHAR_LIMITS, FRAMING_PREFERENCES, STORE_LIMITS, UI_ATTRIBUTE, UI_MARKS, UI_MESSAGES } from "../../contract/types";
-import { isHttpsUrl } from "../../shared/https-url";
 import {
-  type Bounds,
-  isWithinBounds,
-  LATITUDE_BOUNDS,
-  LONGITUDE_BOUNDS,
-  PORT_BOUNDS,
-  STYLE_BOUNDS,
-  VOLUME_BOUNDS,
-} from "../../shared/settings-bounds";
+  FIELD_CHAR_LIMITS,
+  FRAMING_PREFERENCES,
+  POSTAL,
+  PREFECTURES,
+  STORE_LIMITS,
+  TTS_ENGINE_IDS,
+  TTS_FAILURE_MESSAGES,
+  TTS_PHASE_MESSAGES,
+  UI_ATTRIBUTE,
+  UI_MARKS,
+  UI_MESSAGES,
+} from "../../contract/types";
+import { isHttpsUrl } from "../../shared/https-url";
+import { normalizePostal } from "../../shared/postal";
+import { type Bounds, isWithinBounds, PORT_BOUNDS, STYLE_BOUNDS, VOLUME_BOUNDS } from "../../shared/settings-bounds";
+import { prefectureOf } from "../../shared/weather-place";
 import { todoPanel } from "./panel-todo";
 import type {
   FramingPreference,
+  IpcFailure,
   McpInfo,
   McpServerState,
   NewsItem,
   OrcaLinkState,
   OrcaSendTodoRequest,
   PanelId,
+  PlaceCandidate,
+  PostalFailure,
+  PostalLookupRequest,
+  Result,
   ScheduleItem,
   Settings,
   SpeechTrigger,
   StoreData,
   StoreMutation,
+  TtsEngineId,
+  TtsInstallPhase,
+  TtsInstallStatus,
 } from "../../contract/types";
 
 export type LocalPanelView = {
@@ -30,6 +44,8 @@ export type LocalPanelView = {
   readonly now: Date;
   readonly mcp: McpInfo;
   readonly link: OrcaLinkState;
+  readonly ttsInstall: TtsInstallStatus;
+  readonly ttsConsent: boolean;
 };
 
 export type LocalPanelActions = {
@@ -39,10 +55,21 @@ export type LocalPanelActions = {
   regenerateToken(): Promise<McpInfo>;
   copyText(text: string): void;
   hideWindow(): void;
+  lookupPostal(request: PostalLookupRequest): Promise<Result<readonly PlaceCandidate[], PostalFailure | IpcFailure>>;
+  ttsInstallStart(): void;
+  ttsInstallCancel(): void;
+  ttsInstallRemove(): void;
+  setTtsConsent(consent: boolean): void;
 };
+
+export type TtsInstallActions = Pick<LocalPanelActions, "ttsInstallStart" | "ttsInstallCancel" | "ttsInstallRemove" | "setTtsConsent">;
 
 type Attributes = Readonly<Record<string, string>>;
 type Child = Node | string;
+
+const PLACE_FORM_MARK = "place-form";
+const TTS_INSTALL_MARK = "tts-install";
+const BYTES_PER_MEGABYTE = 1_000_000;
 
 const LABELS = {
   date: "日付",
@@ -55,10 +82,17 @@ const LABELS = {
   voiceEnabled: "読み上げを使う",
   volume: "音量",
   speakerStyle: "話者スタイル",
+  ttsEngine: "音声エンジン",
   enginePath: "エンジンのパス",
-  city: "地点の名前",
-  latitude: "緯度",
-  longitude: "経度",
+  irodoriVoicePath: "Irodori-TTS の声のファイル（.voice.gguf）のパス",
+  irodoriBinaryPath: "Irodori-TTS の実行ファイルのパス",
+  irodoriModelPath: "Irodori-TTS のモデルのパス",
+  currentPlace: "いまの地点",
+  prefecture: "都道府県",
+  postal: "郵便番号",
+  postalSearch: "検索",
+  candidates: "候補",
+  ttsInstallTitle: "Irodori-TTS の導入",
   feedUrl: "RSS の URL",
   mcpEnabled: "MCP サーバーを使う",
   mcpPort: "ポート",
@@ -69,12 +103,36 @@ const LABELS = {
   regenerate: "再発行",
   confirmRegenerate: "もう一度押すと再発行します",
   orcaPath: "Orca.app のパス",
+  botName: "ボットの名前",
+  botNameHint: "空のときは、先頭のボットを使います。",
   save: "保存",
 } as const;
 
 const MESSAGES = { feedNotHttps: "https の URL を入れてください。" } as const;
 
 const SECTIONS = { voice: "読み上げ", display: "表示", weather: "天気", news: "ニュース", mcp: "MCP", orca: "Orca" } as const;
+
+const ENGINE_LABELS: Readonly<Record<TtsEngineId, string>> = {
+  aivis: UI_MESSAGES.ttsEngineAivis,
+  irodori: UI_MESSAGES.ttsEngineIrodori,
+};
+
+const POSTAL_FAILURE_MESSAGES: Readonly<Record<PostalFailure | IpcFailure, string>> = {
+  "postal-invalid": UI_MESSAGES.postalInvalid,
+  "postal-not-found": UI_MESSAGES.postalNotFound,
+  "postal-network": UI_MESSAGES.postalFailed,
+  "postal-timeout": UI_MESSAGES.postalFailed,
+  "postal-too-large": UI_MESSAGES.postalFailed,
+  "postal-bad-response": UI_MESSAGES.postalFailed,
+  "ipc-invalid-payload": UI_MESSAGES.postalFailed,
+  "ipc-forbidden-sender": UI_MESSAGES.postalFailed,
+};
+
+const LOOKUP_THREW: Result<readonly PlaceCandidate[], PostalFailure> = { ok: false, code: "postal-network" };
+
+const DOWNLOADING_PHASES: readonly TtsInstallPhase[] = ["downloading-runtime", "downloading-model"];
+const STARTABLE_PHASES: readonly TtsInstallPhase[] = ["absent", "failed"];
+const REMOVABLE_PHASES: readonly TtsInstallPhase[] = ["ready", "failed"];
 
 const FRAMING_LABELS: Readonly<Record<FramingPreference, string>> = { auto: "自動", waist: "腰上", chest: "胸上" };
 
@@ -131,18 +189,19 @@ const feedProblem = (text: string): string => {
 
 const scheduleRow = (item: ScheduleItem, actions: LocalPanelActions): HTMLElement => {
   const done = checkbox("done", item.done);
+  done.setAttribute("id", `schedule-done-${item.id}`);
+  done.setAttribute("aria-label", item.title);
   done.addEventListener("change", () => actions.mutate({ op: "schedule.toggle", id: item.id }));
   const remove = button("delete", LABELS.remove);
   remove.setAttribute("aria-label", `${item.title}を${LABELS.remove}`);
   remove.addEventListener("click", () => actions.mutate({ op: "schedule.delete", id: item.id }));
-  const meta = [item.date, item.category].filter((part) => part !== "").join(" · ");
   return make("li", { class: "schedule-row", "data-done": String(item.done) }, [
-    make("label", { class: "schedule-main" }, [
-      done,
-      make("span", { class: "schedule-time" }, [item.time]),
+    make("label", { class: "schedule-when" }, [done, make("span", { class: "schedule-time" }, [item.time])]),
+    make("label", { class: "schedule-text", for: done.id }, [
       make("span", { class: "schedule-title" }, [item.title]),
+      ...(item.date === "" ? [] : [make("span", { class: "schedule-date" }, [item.date])]),
     ]),
-    make("span", { class: "schedule-meta" }, [meta]),
+    ...(item.category === "" ? [] : [make("span", { class: "schedule-category" }, [item.category])]),
     remove,
   ]);
 };
@@ -242,6 +301,188 @@ const mcpSection = (info: McpInfo, actions: LocalPanelActions, enabled: HTMLInpu
   ]);
 };
 
+const pathInput = (mark: string, value: string, limit: number): HTMLInputElement =>
+  make("input", { type: "text", name: mark, [UI_ATTRIBUTE]: mark, maxlength: String(limit), autocomplete: "off", value });
+
+const placeSection = (current: Settings, actions: LocalPanelActions): HTMLFieldSetElement => {
+  const savePlace = (weather: Settings["weather"]): void => actions.mutate({ op: "settings.update", settings: { ...current, weather } });
+  const selected = prefectureOf(current.weather);
+
+  const prefectureSelect = make("select", { [UI_ATTRIBUTE]: UI_MARKS.prefectureSelect }, [
+    make("option", selected === null ? { value: "", selected: "" } : { value: "" }, [UI_MESSAGES.prefectureNone]),
+    ...PREFECTURES.map((prefecture) =>
+      make("option", prefecture.code === selected?.code ? { value: prefecture.code, selected: "" } : { value: prefecture.code }, [prefecture.name]),
+    ),
+  ]);
+  prefectureSelect.addEventListener("change", () => {
+    const picked = PREFECTURES.find((prefecture) => prefecture.code === prefectureSelect.value);
+    if (picked === undefined) return;
+    savePlace({ latitude: picked.latitude, longitude: picked.longitude, cityLabel: picked.name });
+  });
+
+  const postalInput = make("input", {
+    type: "text",
+    name: UI_MARKS.postalInput,
+    [UI_ATTRIBUTE]: UI_MARKS.postalInput,
+    inputmode: "numeric",
+    maxlength: String(FIELD_CHAR_LIMITS.postal),
+    autocomplete: "off",
+  });
+  const search = make("button", { type: "submit", [UI_ATTRIBUTE]: UI_MARKS.postalSearch }, [LABELS.postalSearch]);
+  const status = make("p", { class: "postal-status", role: "status", [UI_ATTRIBUTE]: UI_MARKS.postalStatus });
+  const candidates = make("div", { class: "postal-candidates", role: "group", "aria-label": LABELS.candidates, [UI_ATTRIBUTE]: UI_MARKS.postalCandidates });
+  const say = (message: string): void => status.replaceChildren(document.createTextNode(message));
+
+  const weatherOf = (place: PlaceCandidate): Settings["weather"] => ({ latitude: place.latitude, longitude: place.longitude, cityLabel: place.label });
+  const candidateButton = (place: PlaceCandidate): HTMLButtonElement => {
+    const choose = make("button", { type: "button" }, [`${place.prefecture}${place.label}`]);
+    choose.addEventListener("click", () => savePlace(weatherOf(place)));
+    return choose;
+  };
+  const show = (result: Result<readonly PlaceCandidate[], PostalFailure | IpcFailure>): void => {
+    if (!result.ok) {
+      say(POSTAL_FAILURE_MESSAGES[result.code]);
+      return;
+    }
+    const [first, ...others] = result.value;
+    if (first === undefined) {
+      say(UI_MESSAGES.postalNotFound);
+      return;
+    }
+    if (others.length === 0) {
+      savePlace(weatherOf(first));
+      return;
+    }
+    candidates.replaceChildren(...result.value.map(candidateButton));
+  };
+  const lookup = async (postal: string): Promise<void> => {
+    search.toggleAttribute("disabled", true);
+    candidates.replaceChildren();
+    say(UI_MESSAGES.postalSearching);
+    const result = await actions.lookupPostal({ postal }).catch(() => LOOKUP_THREW);
+    search.toggleAttribute("disabled", false);
+    say("");
+    show(result);
+  };
+
+  const form = make("form", { class: "panel-form place-form", [UI_ATTRIBUTE]: PLACE_FORM_MARK }, [
+    make("p", { class: "place-current" }, [
+      make("span", {}, [LABELS.currentPlace]),
+      make("strong", { [UI_ATTRIBUTE]: UI_MARKS.placeCurrent }, [current.weather.cityLabel]),
+    ]),
+    labeled(LABELS.prefecture, prefectureSelect),
+    make("div", { class: "postal-row" }, [labeled(LABELS.postal, postalInput), search]),
+    status,
+    candidates,
+    make("p", { class: "postal-credit", [UI_ATTRIBUTE]: UI_MARKS.postalCredit }, [POSTAL.credit]),
+  ]);
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const postal = normalizePostal(postalInput.value);
+    if (!postal.ok) {
+      candidates.replaceChildren();
+      say(POSTAL_FAILURE_MESSAGES[postal.code]);
+      return;
+    }
+    void lookup(postal.value);
+  });
+
+  return fieldset(SECTIONS.weather, [form]);
+};
+
+const megabytes = (bytes: number): string => (bytes / BYTES_PER_MEGABYTE).toFixed(1);
+
+const percentOf = (status: TtsInstallStatus): number | null =>
+  status.totalBytes === 0 ? null : Math.min(100, Math.floor((status.receivedBytes / status.totalBytes) * 100));
+
+const installDetail = (status: TtsInstallStatus): string => {
+  if (status.phase === "unsupported") return UI_MESSAGES.ttsUnsupported;
+  if (status.phase !== "failed" || status.failure === null) return "";
+  return TTS_FAILURE_MESSAGES[status.failure];
+};
+
+const installStatusLine = (status: TtsInstallStatus): HTMLElement => {
+  const detail = installDetail(status);
+  return make("p", { class: "tts-install-status", role: "status", [UI_ATTRIBUTE]: UI_MARKS.ttsInstallStatus }, [
+    make("span", { class: "tts-install-phase" }, [TTS_PHASE_MESSAGES[status.phase]]),
+    ...(detail === "" ? [] : [make("span", { class: "tts-install-detail" }, [detail])]),
+  ]);
+};
+
+const installProgress = (status: TtsInstallStatus): HTMLElement => {
+  const percent = percentOf(status);
+  const amount = `${megabytes(status.receivedBytes)} / ${megabytes(status.totalBytes)} MB`;
+  return make("div", { class: "tts-install-progress", [UI_ATTRIBUTE]: UI_MARKS.ttsInstallProgress }, [
+    make("progress", percent === null ? { max: "100" } : { max: "100", value: String(percent) }),
+    make("span", {}, [percent === null ? amount : `${percent}% ${amount}`]),
+  ]);
+};
+
+const installStart = (consent: boolean, actions: TtsInstallActions): { readonly consent: HTMLElement; readonly start: HTMLButtonElement } => {
+  const box = make("input", { type: "checkbox", [UI_ATTRIBUTE]: UI_MARKS.ttsConsent });
+  box.toggleAttribute("checked", consent);
+  const start = make("button", { type: "button", [UI_ATTRIBUTE]: UI_MARKS.ttsInstallStart }, [UI_MESSAGES.ttsDownload]);
+  start.toggleAttribute("disabled", !consent);
+  box.addEventListener("change", () => {
+    actions.setTtsConsent(box.checked);
+    start.toggleAttribute("disabled", !box.checked);
+  });
+  start.addEventListener("click", () => actions.ttsInstallStart());
+  return { consent: make("label", { class: "field-inline" }, [box, UI_MESSAGES.ttsConsent]), start };
+};
+
+const installCancel = (actions: TtsInstallActions): HTMLButtonElement => {
+  const cancel = make("button", { type: "button", [UI_ATTRIBUTE]: UI_MARKS.ttsInstallCancel }, [UI_MESSAGES.ttsCancel]);
+  cancel.addEventListener("click", () => actions.ttsInstallCancel());
+  return cancel;
+};
+
+const installRemove = (actions: TtsInstallActions): HTMLButtonElement => {
+  const remove = make("button", { type: "button", [UI_ATTRIBUTE]: UI_MARKS.ttsInstallRemove }, [UI_MESSAGES.ttsRemove]);
+  const arm = (armed: boolean): void => {
+    remove.setAttribute("data-armed", String(armed));
+    remove.replaceChildren(document.createTextNode(armed ? UI_MESSAGES.ttsRemoveConfirm : UI_MESSAGES.ttsRemove));
+  };
+  remove.addEventListener("click", () => {
+    if (remove.getAttribute("data-armed") !== "true") {
+      arm(true);
+      return;
+    }
+    arm(false);
+    actions.ttsInstallRemove();
+  });
+  remove.addEventListener("blur", () => arm(false));
+  return remove;
+};
+
+const installContent = (status: TtsInstallStatus, consent: boolean, actions: TtsInstallActions): readonly HTMLElement[] => {
+  const downloading = DOWNLOADING_PHASES.includes(status.phase);
+  const startable = STARTABLE_PHASES.includes(status.phase) ? installStart(consent, actions) : null;
+  const operations = [
+    ...(startable === null ? [] : [startable.start]),
+    ...(downloading ? [installCancel(actions)] : []),
+    ...(REMOVABLE_PHASES.includes(status.phase) ? [installRemove(actions)] : []),
+  ];
+  return [
+    make("h3", { class: "tts-install-title" }, [LABELS.ttsInstallTitle]),
+    installStatusLine(status),
+    ...(downloading ? [installProgress(status)] : []),
+    ...(startable === null ? [] : [startable.consent]),
+    ...(operations.length === 0 ? [] : [make("div", { class: "tts-install-actions" }, operations)]),
+    make("p", { class: "tts-ethics", [UI_ATTRIBUTE]: UI_MARKS.ttsEthics }, [
+      make("span", {}, [UI_MESSAGES.ttsEthics]),
+      make("span", {}, [UI_MESSAGES.ttsLicense]),
+    ]),
+  ];
+};
+
+const installSection = (view: LocalPanelView, actions: TtsInstallActions): HTMLElement =>
+  make("section", { class: "panel-fieldset tts-install", [UI_ATTRIBUTE]: TTS_INSTALL_MARK }, installContent(view.ttsInstall, view.ttsConsent, actions));
+
+export const refreshTtsInstall = (frame: HTMLElement, status: TtsInstallStatus, consent: boolean, actions: TtsInstallActions): void => {
+  frame.querySelector(`[${UI_ATTRIBUTE}="${TTS_INSTALL_MARK}"]`)?.replaceChildren(...installContent(status, consent, actions));
+};
+
 const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): readonly HTMLElement[] => {
   const current = view.store.settings;
   const voiceEnabled = checkbox("voice-enabled", current.voice.enabled);
@@ -268,23 +509,14 @@ const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): readon
       make("option", preference === current.display.framing ? { value: preference, selected: "" } : { value: preference }, [FRAMING_LABELS[preference]]),
     ),
   );
-  const city = make("input", { type: "text", name: "weather-city", maxlength: String(FIELD_CHAR_LIMITS.cityLabel), value: current.weather.cityLabel });
-  const latitude = make("input", {
-    type: "number",
-    name: "weather-latitude",
-    min: String(LATITUDE_BOUNDS.min),
-    max: String(LATITUDE_BOUNDS.max),
-    step: "any",
-    value: String(current.weather.latitude),
-  });
-  const longitude = make("input", {
-    type: "number",
-    name: "weather-longitude",
-    min: String(LONGITUDE_BOUNDS.min),
-    max: String(LONGITUDE_BOUNDS.max),
-    step: "any",
-    value: String(current.weather.longitude),
-  });
+  const engine = make(
+    "select",
+    { name: UI_MARKS.ttsEngineSelect, [UI_ATTRIBUTE]: UI_MARKS.ttsEngineSelect },
+    TTS_ENGINE_IDS.map((id) => make("option", id === current.voice.engine ? { value: id, selected: "" } : { value: id }, [ENGINE_LABELS[id]])),
+  );
+  const irodoriVoice = pathInput(UI_MARKS.irodoriVoicePath, current.voice.irodori.voiceFilePath, FIELD_CHAR_LIMITS.voiceFilePath);
+  const irodoriBinary = pathInput(UI_MARKS.irodoriBinaryPath, current.voice.irodori.binaryPath, FIELD_CHAR_LIMITS.binaryPath);
+  const irodoriModel = pathInput(UI_MARKS.irodoriModelPath, current.voice.irodori.modelPath, FIELD_CHAR_LIMITS.modelPath);
   const feeds = Array.from({ length: STORE_LIMITS.feedUrls }, (_, index) => {
     const input = make("input", {
       type: "text",
@@ -299,24 +531,21 @@ const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): readon
   const mcpEnabled = checkbox("mcp-enabled", current.mcp.enabled);
   const mcpPort = make("input", { type: "number", name: "mcp-port", min: String(PORT_BOUNDS.min), max: String(PORT_BOUNDS.max), step: "1", value: String(current.mcp.port) });
   const orcaPath = make("input", { type: "text", name: "orca-app-path", maxlength: String(FIELD_CHAR_LIMITS.appPath), value: current.orca.appPath });
+  const botName = make("input", { type: "text", name: "orca-bot-name", maxlength: String(FIELD_CHAR_LIMITS.botName), autocomplete: "off", value: current.orca.botName });
 
   const collect = (): Settings => ({
     voice: {
       enabled: voiceEnabled.checked,
       volume: numberIn(volume.value, VOLUME_BOUNDS) ?? current.voice.volume,
-      engine: current.voice.engine,
+      engine: TTS_ENGINE_IDS.find((id) => id === engine.value) ?? current.voice.engine,
       enginePath: enginePath.value.trim(),
       speakerStyleId: style.value.trim() === "" ? null : (numberIn(style.value, STYLE_BOUNDS) ?? current.voice.speakerStyleId),
-      irodori: current.voice.irodori,
+      irodori: { binaryPath: irodoriBinary.value.trim(), modelPath: irodoriModel.value.trim(), voiceFilePath: irodoriVoice.value.trim() },
     },
-    weather: {
-      latitude: numberIn(latitude.value, LATITUDE_BOUNDS) ?? current.weather.latitude,
-      longitude: numberIn(longitude.value, LONGITUDE_BOUNDS) ?? current.weather.longitude,
-      cityLabel: city.value.trim(),
-    },
+    weather: current.weather,
     news: { feedUrls: feeds.map((input) => input.value.trim()).filter((url) => url !== "") },
     mcp: { enabled: mcpEnabled.checked, port: numberIn(mcpPort.value, PORT_BOUNDS) ?? current.mcp.port },
-    orca: { appPath: orcaPath.value.trim(), botName: current.orca.botName },
+    orca: { appPath: orcaPath.value.trim(), botName: botName.value.trim() },
     display: { framing: FRAMING_PREFERENCES.find((preference) => preference === framing.value) ?? current.display.framing },
   });
 
@@ -325,17 +554,23 @@ const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): readon
       make("label", { class: "field-inline" }, [voiceEnabled, LABELS.voiceEnabled]),
       labeled(LABELS.volume, volume),
       labeled(LABELS.speakerStyle, style),
+      labeled(LABELS.ttsEngine, engine),
       labeled(LABELS.enginePath, enginePath),
+      labeled(LABELS.irodoriVoicePath, irodoriVoice),
+      labeled(LABELS.irodoriBinaryPath, irodoriBinary),
+      labeled(LABELS.irodoriModelPath, irodoriModel),
     ]),
     fieldset(SECTIONS.display, [labeled(LABELS.framing, framing)]),
-    fieldset(SECTIONS.weather, [
-      labeled(LABELS.city, city),
-      labeled(LABELS.latitude, latitude),
-      labeled(LABELS.longitude, longitude),
-    ]),
     fieldset(SECTIONS.news, feeds),
     mcpSection(view.mcp, actions, mcpEnabled, mcpPort),
-    fieldset(SECTIONS.orca, [labeled(LABELS.orcaPath, orcaPath)]),
+    fieldset(SECTIONS.orca, [
+      labeled(LABELS.orcaPath, orcaPath),
+      make("label", { class: "field" }, [
+        make("span", {}, [LABELS.botName]),
+        botName,
+        make("small", { class: "field-hint" }, [LABELS.botNameHint]),
+      ]),
+    ]),
     button("save", LABELS.save, "submit"),
   ]);
   form.addEventListener("submit", (event) => {
@@ -350,7 +585,7 @@ const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): readon
   });
   const hideWindow = make("button", { type: "button", [UI_ATTRIBUTE]: UI_MARKS.windowHide }, [UI_MESSAGES.windowHide]);
   hideWindow.addEventListener("click", () => actions.hideWindow());
-  return [form, hideWindow];
+  return [placeSection(current, actions), installSection(view, actions), form, hideWindow];
 };
 
 export const renderLocalPanel = (panel: PanelId, view: LocalPanelView, actions: LocalPanelActions): readonly HTMLElement[] => {

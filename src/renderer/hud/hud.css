@@ -835,25 +835,41 @@ button:focus-visible {
 }
 
 .schedule-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(160px, 1fr) auto auto;
   align-items: center;
-  gap: 8px;
+  column-gap: 8px;
 }
 
-.schedule-main {
+.schedule-when {
   display: flex;
-  flex: 1;
+  grid-column: 1;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
+  gap: 6px;
+}
+
+.schedule-when input {
+  margin: 0;
 }
 
 .schedule-time {
   font-variant-numeric: tabular-nums;
 }
 
+.schedule-text {
+  display: flex;
+  grid-column: 2;
+  flex-direction: column;
+  min-width: 0;
+}
+
 .schedule-title {
+  display: -webkit-box;
+  overflow: hidden;
   overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
 }
 
 .schedule-row[data-done="true"] .schedule-title {
@@ -861,9 +877,140 @@ button:focus-visible {
   text-decoration: line-through;
 }
 
-.schedule-meta {
+.schedule-date,
+.schedule-category {
   color: var(--ink-muted);
   font-size: 12px;
+}
+
+.schedule-category {
+  grid-column: 3;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.schedule-row > button {
+  grid-column: 4;
+  padding: 4px 8px;
+  font-size: 13px;
+}
+
+.field-hint {
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.panel-body > .panel-fieldset {
+  margin-bottom: 12px;
+}
+
+.place-form {
+  margin-bottom: 0;
+}
+
+.place-current {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+}
+
+.place-current span {
+  color: var(--ink-muted);
+  font-size: 13px;
+}
+
+.postal-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.postal-row .field {
+  flex: 1;
+  min-width: 0;
+}
+
+.postal-status {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 13px;
+}
+
+.postal-status:empty,
+.postal-candidates:empty {
+  display: none;
+}
+
+.postal-candidates {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.panel-body .postal-candidates button {
+  width: 100%;
+  border-radius: 14px;
+  text-align: left;
+}
+
+.postal-credit {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.tts-install-title {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 13px;
+}
+
+.tts-install-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin: 0;
+}
+
+.tts-install-detail {
+  color: var(--ink-muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.tts-install-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tts-install-progress progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--accent);
+}
+
+.tts-install-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tts-ethics {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 .todo-row {
