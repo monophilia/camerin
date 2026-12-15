@@ -1,22 +1,37 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ASSET_PATHS } from "../../src/contract/types";
-import type { RigManifest, SideRigManifest } from "../../src/contract/types";
-import { isRigManifest, isSideRigManifest } from "../../src/shared/guards/rig";
+import { DEFAULT_MODEL, MODEL_CATALOG, MODEL_FILES } from "../../src/contract/types";
+import type { FrontRigJson, ModelMetaJson, RigModel, SideRigJson } from "../../src/contract/types";
+import { isFrontRigJson, isModelMetaJson, isSideRigJson } from "../../src/shared/guards/rig";
+import { resolveModel } from "../../src/shared/model/resolve";
 
 const bundledAssetRoot = fileURLToPath(new URL("../../assets", import.meta.url));
 
-const readJson = (path: string) => JSON.parse(readFileSync(join(bundledAssetRoot, path), "utf8"));
-
-export const loadFrontRig = (): RigManifest => {
-  const value = readJson(ASSET_PATHS.rig);
-  if (!isRigManifest(value)) throw new Error(`${ASSET_PATHS.rig} が RigManifest の形でない`);
-  return value;
+export type ModelJson = {
+  readonly meta: ModelMetaJson;
+  readonly front: FrontRigJson;
+  readonly side: SideRigJson;
 };
 
-export const loadSideRig = (): SideRigManifest => {
-  const value = readJson(ASSET_PATHS.sideRig);
-  if (!isSideRigManifest(value)) throw new Error(`${ASSET_PATHS.sideRig} が SideRigManifest の形でない`);
-  return value;
+const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8"));
+
+export const loadModelJsonFromDir = (dir: string): ModelJson => {
+  const meta = readJson(join(dir, MODEL_FILES.meta));
+  const front = readJson(join(dir, MODEL_FILES.front));
+  const side = readJson(join(dir, MODEL_FILES.side));
+  if (!isModelMetaJson(meta)) throw new Error(`${MODEL_FILES.meta} が ModelMetaJson の形でない: ${dir}`);
+  if (!isFrontRigJson(front)) throw new Error(`${MODEL_FILES.front} が FrontRigJson の形でない: ${dir}`);
+  if (!isSideRigJson(side)) throw new Error(`${MODEL_FILES.side} が SideRigJson の形でない: ${dir}`);
+  return { meta, front, side };
 };
+
+export const resolveModelJson = ({ meta, front, side }: ModelJson): RigModel => resolveModel(meta, front, side);
+
+export const loadModelFromDir = (dir: string): RigModel => resolveModelJson(loadModelJsonFromDir(dir));
+
+export const defaultModelDir = (): string => join(bundledAssetRoot, MODEL_CATALOG.builtinDir, DEFAULT_MODEL.id);
+
+export const loadDefaultModelJson = (): ModelJson => loadModelJsonFromDir(defaultModelDir());
+
+export const loadDefaultModel = (): RigModel => loadModelFromDir(defaultModelDir());

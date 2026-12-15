@@ -1,4 +1,4 @@
-import type { SidePartRole, SidePartSpec, SideRigManifest } from "../../contract/types";
+import type { SideBendSpec, SidePart, SidePartRole, SideRig } from "../../contract/types";
 import {
   CLOSED_MOUTH_MAX_OPEN_Y,
   MOUTH_ALPHA_FULL_OPEN_Y,
@@ -42,7 +42,7 @@ type SideMotion = {
   readonly neckShift: Point;
 };
 
-const motionOf = (rig: SideRigManifest, frame: SideFrame): SideMotion => {
+const motionOf = (rig: SideRig, frame: SideFrame): SideMotion => {
   const { walkPhase, isRun, timeSec, breath, mouthOpenY } = frame;
   const amp = clamp(frame.walkAmp, 0, 1.35);
   const stride = (isRun ? 0.52 : 0.34) * amp;
@@ -76,13 +76,13 @@ const motionOf = (rig: SideRigManifest, frame: SideFrame): SideMotion => {
   };
 };
 
-const thighPlacer = (role: SidePartRole, rig: SideRigManifest, motion: SideMotion): Placer => {
+const thighPlacer = (role: SidePartRole, rig: SideRig, motion: SideMotion): Placer => {
   const [hipX, hipY] = rig.hipsPivot;
   const angle = role === "thigh_far" ? motion.hipFar : motion.hipNear;
   return ({ x, y }) => rotateAround(x, y, hipX, hipY, angle);
 };
 
-const shinPlacer = (role: SidePartRole, rig: SideRigManifest, motion: SideMotion): Placer => {
+const shinPlacer = (role: SidePartRole, rig: SideRig, motion: SideMotion): Placer => {
   const [hipX, hipY] = rig.hipsPivot;
   const [kneeX, kneeY] = rig.kneePivot;
   const isFar = role === "shin_far";
@@ -105,7 +105,7 @@ const armPlacer = (role: SidePartRole, motion: SideMotion): Placer => {
   };
 };
 
-const skirtPlacer = (rig: SideRigManifest, frame: SideFrame, motion: SideMotion): Placer => {
+const skirtPlacer = (rig: SideRig, frame: SideFrame, motion: SideMotion): Placer => {
   const [hipX, hipY] = rig.hipsPivot;
   const sway = frame.hair.sideSkirt.pos;
   const swing = Math.sin(frame.walkPhase);
@@ -119,15 +119,11 @@ const skirtPlacer = (rig: SideRigManifest, frame: SideFrame, motion: SideMotion)
   };
 };
 
-const hairBendPx = (role: SidePartRole, v: number, sway: number, velAbs: number): number => {
-  if (role === "hair_back") return (sway * 11.5 - velAbs * 19.0) * v ** 1.45;
-  if (role === "hair_side") return (sway * 9.5 - velAbs * 14.0) * v ** 1.45;
-  if (role === "hair_bangs") return (sway * 5.2 - velAbs * 7.5) * v ** 1.35;
-  return 0;
-};
+const hairBendPx = (bend: SideBendSpec | null, v: number, sway: number, velAbs: number): number =>
+  bend === null ? 0 : (sway * bend.swayGain - velAbs * bend.velGain) * v ** bend.pow;
 
-const headPlacer = (part: SidePartSpec, frame: SideFrame, motion: SideMotion): Placer => {
-  const { role, pivot, bounds } = part;
+const headPlacer = (part: SidePart, frame: SideFrame, motion: SideMotion): Placer => {
+  const { role, pivot, bounds, bend } = part;
   const [neckDx, neckDy] = motion.neckShift;
   const [upperNeckX, upperNeckY] = motion.upperNeck;
   const lifted = (y: number): number => y + motion.breathLiftY + neckDy;
@@ -143,17 +139,17 @@ const headPlacer = (part: SidePartSpec, frame: SideFrame, motion: SideMotion): P
     return ({ x, y }) => nod(pivot[0] + (x + neckDx - pivot[0]) * scaleX, topY + (lifted(y) - topY) * scaleY);
   }
   return ({ x, y, v }) => {
-    const bendPx = hairBendPx(role, v, frame.hair.sideHair.pos, frame.velAbs);
+    const bendPx = hairBendPx(bend, v, frame.hair.sideHair.pos, frame.velAbs);
     return nod(x + neckDx + bendPx, lifted(y) - Math.abs(bendPx) * 0.14);
   };
 };
 
-const torsoPlacer = (rig: SideRigManifest, motion: SideMotion): Placer => {
+const torsoPlacer = (rig: SideRig, motion: SideMotion): Placer => {
   const [hipX, hipY] = rig.hipsPivot;
   return ({ x, y }) => rotateAround(x, y + motion.breathLiftY, hipX, hipY, motion.leanRad);
 };
 
-const placerOf = (part: SidePartSpec, rig: SideRigManifest, frame: SideFrame): Placer => {
+const placerOf = (part: SidePart, rig: SideRig, frame: SideFrame): Placer => {
   const motion = motionOf(rig, frame);
   switch (part.role) {
     case "thigh_near":
@@ -183,8 +179,8 @@ const placerOf = (part: SidePartSpec, rig: SideRigManifest, frame: SideFrame): P
 };
 
 export const deformSidePart = (
-  part: SidePartSpec,
-  rig: SideRigManifest,
+  part: SidePart,
+  rig: SideRig,
   rest: Float32Array,
   out: Float32Array,
   frame: SideFrame,
@@ -202,5 +198,5 @@ const roleAlpha = (role: SidePartRole, frame: SideFrame): number => {
   return 1;
 };
 
-export const sidePartAlpha = (part: SidePartSpec, frame: SideFrame): number =>
-  part.leftOnly === true && !frame.left ? 0 : roleAlpha(part.role, frame);
+export const sidePartAlpha = (part: SidePart, frame: SideFrame): number =>
+  !part.visible || (part.leftOnly && !frame.left) ? 0 : roleAlpha(part.role, frame);

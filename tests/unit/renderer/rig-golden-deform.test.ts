@@ -2,8 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { PEEK_HAND_PARTS } from "../../../src/contract/types";
-import type { RigPartSpec } from "../../../src/contract/types";
+import { RIG_GOLDEN } from "../../../src/contract/types";
 import { deformFrontPart, frontPartAlpha } from "../../../src/renderer/rig/front-deform";
 import type { FrontFrame } from "../../../src/renderer/rig/front-deform";
 import { buildGridMesh } from "../../../src/renderer/rig/mesh";
@@ -11,13 +10,9 @@ import { deformSidePart, sidePartAlpha } from "../../../src/renderer/rig/side-de
 import type { SideFrame } from "../../../src/renderer/rig/side-deform";
 import { FRONT_FRAMES, SIDE_FRAMES } from "../../fixtures/rig-golden/frames";
 import type { GoldenFrontFrame, GoldenSideFrame } from "../../fixtures/rig-golden/frames";
-import { loadFrontRig, loadSideRig } from "../../helpers/rig-assets";
+import { loadDefaultModel } from "../../helpers/rig-assets";
 
-const RIG_GOLDEN = {
-  file: fileURLToPath(new URL("../../fixtures/rig-golden/violet-gothic.json", import.meta.url)),
-  baseCommit: "37b9858",
-  tolerance: 0.001,
-} as const;
+const GOLDEN_FILE = fileURLToPath(new URL(`../../../${RIG_GOLDEN.file}`, import.meta.url));
 
 const MIN_VISIBLE_ALPHA = 0.005;
 
@@ -28,7 +23,7 @@ const goldenSchema = z.object({ baseCommit: z.string(), front: z.array(poseSchem
 type PartValues = z.infer<typeof partSchema>;
 type PoseValues = z.infer<typeof poseSchema>;
 
-const loadGolden = () => goldenSchema.parse(JSON.parse(readFileSync(RIG_GOLDEN.file, "utf8")));
+const loadGolden = () => goldenSchema.parse(JSON.parse(readFileSync(GOLDEN_FILE, "utf8")));
 
 type Worst = { readonly delta: number; readonly pose: string; readonly id: string };
 
@@ -70,8 +65,8 @@ const worstOfPoses = (expected: readonly PoseValues[], actual: readonly PoseValu
     { delta: 0, pose: "", id: "" },
   );
 
-const frontRig = loadFrontRig();
-const frontParts: readonly RigPartSpec[] = [...frontRig.parts, ...PEEK_HAND_PARTS];
+const model = loadDefaultModel();
+const frontRig = model.front;
 
 const frontFrameOf = (golden: GoldenFrontFrame): FrontFrame => ({
   rig: frontRig,
@@ -89,7 +84,7 @@ const frontPoseOf = (golden: GoldenFrontFrame): PoseValues => {
   const frame = frontFrameOf(golden);
   return {
     name: golden.name,
-    parts: frontParts.map((part) => {
+    parts: frontRig.parts.map((part) => {
       const { rest } = buildGridMesh(part.bounds, part.meshCols, part.meshRows);
       const out = new Float32Array(rest.length);
       deformFrontPart(part, rest, out, frame);
@@ -98,7 +93,7 @@ const frontPoseOf = (golden: GoldenFrontFrame): PoseValues => {
   };
 };
 
-const sideRig = loadSideRig();
+const sideRig = model.side;
 
 const sideFrameOf = (golden: GoldenSideFrame): SideFrame => ({
   timeSec: golden.timeSec,
