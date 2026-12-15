@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LAUNCHER_SECTIONS, ORCA_ONLY_UI, PANEL_IDS, UI_ATTRIBUTE, UI_MARKS, WEATHER_ICONS } from "../../../src/contract/types";
+import { HUD_LAYOUT, LAUNCHER_SECTIONS, ORCA_ONLY_UI, PANEL_IDS, UI_ATTRIBUTE, UI_MARKS, UI_MESSAGES, WEATHER_ICONS } from "../../../src/contract/types";
 import type { PanelId } from "../../../src/contract/types";
 import { createIcon } from "../../../src/renderer/hud/icons";
 import { createLauncher } from "../../../src/renderer/hud/launcher";
@@ -70,11 +70,71 @@ describe("hud shell", () => {
     expect([textOf(root, UI_MARKS.clock), textOf(root, UI_MARKS.date)]).toEqual(["09:06", "2026年12月16日（水）"]);
   });
 
-  it("th-shell-top-hud: 時計・日付・吹き出しは、上部の HUD の 1 つの入れ物の中に在る", () => {
+  it("th-top-bar-structure: 最上部の行の中に、時刻のピル・Todo のボタン・天気の置き場がこの順に在り、吹き出しは行の外に在る", () => {
     const root = newRoot();
-    createHudShell(root, () => new Date());
-    const parts = [UI_MARKS.clock, UI_MARKS.date, UI_MARKS.bubble].map((mark) => root.querySelector(selectorOf(mark)));
-    expect(parts.every((element) => element?.closest(".top-hud") instanceof HTMLElement)).toBe(true);
+    const shell = createHudShell(root, () => new Date());
+    const bar = root.querySelector(selectorOf(UI_MARKS.topBar));
+    const bubble = root.querySelector(selectorOf(UI_MARKS.bubble));
+    expect(Array.from(bar?.children ?? [], (child) => child.getAttribute(UI_ATTRIBUTE) ?? child.className)).toEqual([
+      "clock-pill",
+      "todo-button",
+      "weather-slot",
+    ]);
+    expect({
+      clockAndDateInPill: [UI_MARKS.clock, UI_MARKS.date].map((mark) => bar?.querySelector(`.clock-pill ${selectorOf(mark)}`) instanceof HTMLElement),
+      slotIsShellSlot: bar?.lastElementChild === shell.weatherSlot,
+      bubbleOutsideBar: bubble instanceof HTMLElement && bar?.contains(bubble) === false,
+      bubbleBelowBar: bar?.nextElementSibling === bubble,
+    }).toEqual({ clockAndDateInPill: [true, true], slotIsShellSlot: true, bubbleOutsideBar: true, bubbleBelowBar: true });
+  });
+
+  it("th-top-bar-date: 日付は幅 768 で長い形、767 で短い形に替わり、時刻はどちらでも欠けない", () => {
+    const root = newRoot();
+    const shell = createHudShell(root, () => new Date());
+    const readAt = (width: number): { readonly date: string | null; readonly time: string | null } => {
+      shell.setWidth(width);
+      return { date: textOf(root, UI_MARKS.date), time: textOf(root, UI_MARKS.clock) };
+    };
+    const wide = readAt(HUD_LAYOUT.narrowBelowPx);
+    const narrow = readAt(HUD_LAYOUT.narrowBelowPx - 1);
+    shell.tick();
+    const narrowAfterTick = textOf(root, UI_MARKS.date);
+    const wideAgain = readAt(HUD_LAYOUT.narrowBelowPx);
+    expect([wide.date, narrow.date, wide.time, narrow.time]).toEqual(["2026年12月15日（火）", "12/15（火）", "09:05", "09:05"]);
+    expect([narrowAfterTick, wideAgain.date]).toEqual(["12/15（火）", "2026年12月15日（火）"]);
+  });
+
+  it("th-todo-button: Todo のボタンを押すと onTodoToggle が呼ばれ、todo のパネルを開いている間だけ aria-pressed が true。未接続でもボタンは DOM に在る", () => {
+    const root = newRoot();
+    const shell = createHudShell(root, () => new Date());
+    const onToggle = vi.fn<() => void>();
+    shell.onTodoToggle(onToggle);
+    const button = root.querySelector<HTMLElement>(selectorOf(UI_MARKS.todoButton));
+    const pressedNow = (): string | null => button?.getAttribute("aria-pressed") ?? null;
+    const initial = pressedNow();
+    button?.click();
+    const toggled = onToggle.mock.calls.length;
+    shell.openPanel("todo", [paragraph("Todo の中身")]);
+    const whileTodoOpen = pressedNow();
+    shell.openPanel("schedule", [paragraph("予定の中身")]);
+    const whileOtherOpen = pressedNow();
+    shell.openPanel("todo", [paragraph("Todo の中身")]);
+    pressEscape();
+    const afterEscape = pressedNow();
+    const disconnected = document.createElement("div");
+    createHudShell(disconnected, () => new Date());
+    expect({
+      toggled,
+      pressed: whileTodoOpen,
+      present: disconnected.querySelector("[data-ui=todo-button]") !== null,
+    }).toEqual({ toggled: 1, pressed: "true", present: true });
+    expect({
+      initial,
+      whileOtherOpen,
+      afterEscape,
+      label: button?.getAttribute("aria-label"),
+      icons: button?.querySelectorAll("svg").length,
+    }).toEqual({ initial: "false", whileOtherOpen: "false", afterEscape: "false", label: UI_MESSAGES.todoButton, icons: 1 });
   });
 
   it("パネルは同時に 1 つだけ開き、Escape で閉じる", () => {
@@ -277,12 +337,14 @@ describe("hud launcher", () => {
 });
 
 describe("hud icons", () => {
-  it("th-icons: 6 つのパネルと 12 個の天気のアイコンは、どれも図形を 1 つ以上持つ SVG になる", () => {
-    const names = [...PANEL_IDS, ...WEATHER_ICONS, "menu", "close", "refresh"] as const;
+  it("th-icons: 7 つのパネルと 12 個の天気と、送信・完了などのアイコンは、どれも図形を 1 つ以上持ち、絵文字を含まない SVG になる", () => {
+    const names = [...PANEL_IDS, ...WEATHER_ICONS, "menu", "close", "refresh", "send", "check"] as const;
     const icons = names.map((name) => ({ name, svg: createIcon(document, name) }));
     const empty = icons.filter(({ svg }) => svg.querySelectorAll("path, circle, line").length === 0).map(({ name }) => name);
     const styled = icons.filter(({ svg }) => svg.hasAttribute("style") || svg.querySelector("[style]") !== null).map(({ name }) => name);
+    const pictographic = icons.filter(({ svg }) => /\p{Extended_Pictographic}/u.test(svg.outerHTML)).map(({ name }) => name);
     expect(empty).toEqual([]);
     expect(styled).toEqual([]);
+    expect(pictographic).toEqual([]);
   });
 });

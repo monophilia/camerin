@@ -81,7 +81,7 @@ const widgetBody = (doc: Document, shown: Shown): readonly Child[] => {
         make(doc, "span", { class: "weather-city" }, [shown.weather.city]),
       ];
     case "failed":
-      return [UI_MESSAGES.weatherFailed];
+      return [UI_MESSAGES.weatherFailedShort];
     case "loading":
       return [UI_MESSAGES.weatherLoading];
   }
@@ -112,10 +112,10 @@ const popoverBody = (doc: Document, shown: Shown): readonly Child[] => {
 };
 
 export const createWeatherWidget = (
-  root: HTMLElement,
+  slot: HTMLElement,
   handlers: Handlers,
 ): { render(view: View): void; closePopover(): void; isPopoverOpen(): boolean } => {
-  const doc = root.ownerDocument;
+  const doc = slot.ownerDocument;
 
   const widget = make(doc, "button", {
     type: "button",
@@ -146,7 +146,7 @@ export const createWeatherWidget = (
 
   const syncRetry = (failed: boolean): void => {
     if (!failed) return retry.remove();
-    if (retry.parentElement === null) widget.after(retry);
+    if (retry.parentElement === null) widget.before(retry);
   };
 
   const syncMeta = (shown: boolean): void => {
@@ -186,7 +186,8 @@ export const createWeatherWidget = (
 
   setOpen(false);
   render({ state: "loading", weather: null, refreshing: false });
-  root.append(widget, popover);
+  slot.append(widget);
+  doc.body.append(popover);
 
   return { render, closePopover: () => setOpen(false), isPopoverOpen: isOpen };
 };

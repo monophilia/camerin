@@ -25,15 +25,18 @@ const READY: WeatherView = {
 
 const mount = () => {
   const root = document.createElement("div");
+  const slot = document.createElement("div");
+  slot.classList.add("weather-slot");
+  root.append(slot);
   document.body.replaceChildren(root);
   const handlers = { onRefresh: vi.fn(), onRetry: vi.fn(), onPopoverOpen: vi.fn() };
-  const widget = createWeatherWidget(root, handlers);
+  const widget = createWeatherWidget(slot, handlers);
   const render = (state: WeatherWidgetState, weather: WeatherView | null = null, refreshing = false): void => {
     widget.render({ state, weather, refreshing });
   };
-  const find = <T extends Element>(mark: string): T | null => root.querySelector<T>(selectorOf(mark));
+  const find = <T extends Element>(mark: string): T | null => document.querySelector<T>(selectorOf(mark));
   const textIn = (scope: ParentNode | null, selector: string): string | null => scope?.querySelector(selector)?.textContent ?? null;
-  return { root, widget, handlers, render, find, textIn };
+  return { root, slot, widget, handlers, render, find, textIn };
 };
 
 const pressEscape = (): void => {
@@ -60,14 +63,27 @@ describe("天気ウィジェットの表示", () => {
     }).toEqual({ icon: 1, text: ["18°C", "晴れ", "東京"] });
   });
 
-  it("th-widget-failed: 失敗したら「天気を取得できませんでした。」と再試行のボタンを出し、押すと再試行を知らせる", () => {
+  it("th-widget-failed: 失敗したら「取得失敗」と再試行のボタンを出し、押すと再試行を知らせる", () => {
     const { handlers, render, find } = mount();
     render("failed");
     find<HTMLButtonElement>(UI_MARKS.weatherRetry)?.click();
     expect({
       text: find(UI_MARKS.weatherWidget)?.textContent,
       retries: handlers.onRetry.mock.calls.length,
-    }).toEqual({ text: UI_MESSAGES.weatherFailed, retries: 1 });
+    }).toEqual({ text: UI_MESSAGES.weatherFailedShort, retries: 1 });
+  });
+
+  it("th-weather-in-bar: 天気ウィジェットは渡された置き場の中に在り、failed の時は「取得失敗」と、ウィジェットの前に再試行のボタンが在る", () => {
+    const { slot, render, find } = mount();
+    render("failed");
+    const widget = find(UI_MARKS.weatherWidget);
+    expect([
+      slot.contains(widget),
+      [...slot.children].map((child) => child.getAttribute(UI_ATTRIBUTE)),
+      widget?.textContent,
+    ]).toEqual([true, ["weather-retry", "weather-widget"], "取得失敗"]);
+    render("ready", READY);
+    expect([...slot.children].map((child) => child.getAttribute(UI_ATTRIBUTE))).toEqual(["weather-widget"]);
   });
 
   it("失敗の後に取得できたら、再試行のボタンは外れる", () => {
@@ -78,12 +94,12 @@ describe("天気ウィジェットの表示", () => {
   });
 
   it("th-widget-text-safe: 都市名にタグの文字が在っても、文字として出る", () => {
-    const { root, render, find, textIn } = mount();
+    const { render, find, textIn } = mount();
     const city = "<img src=x onerror=1>";
     render("ready", { ...READY, city });
     find<HTMLButtonElement>(UI_MARKS.weatherWidget)?.click();
     const popover = find(UI_MARKS.weatherPopover);
-    expect(root.querySelector("img")).toBeNull();
+    expect(document.querySelector("img")).toBeNull();
     expect([textIn(find(UI_MARKS.weatherWidget), ".weather-city"), textIn(popover, ".weather-city")]).toEqual([city, city]);
   });
 });
