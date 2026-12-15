@@ -46,24 +46,53 @@ const draftOf = (field: Field): Draft => ({
   selection: selectionOf(field),
 });
 
-const writeDraft = (field: Field, draft: Draft): void => {
+type Undo = () => void;
+
+const writeDraft = (field: Field, draft: Draft): Undo | null => {
   if (field instanceof HTMLSelectElement) {
     const options = Array.from(field.options);
-    if (!options.some((option) => option.value === draft.value)) return;
+    if (!options.some((option) => option.value === draft.value)) return null;
+    const originals = options.map((option) => [option, option.hasAttribute("selected")] as const);
     for (const option of options) option.toggleAttribute("selected", option.value === draft.value);
-    return;
+    return () => {
+      for (const [option, selected] of originals) option.toggleAttribute("selected", selected);
+    };
   }
   if (field instanceof HTMLInputElement && (field.type === "checkbox" || field.type === "radio")) {
+    const original = field.hasAttribute("checked");
     field.toggleAttribute("checked", draft.checked);
-    return;
+    return () => {
+      field.toggleAttribute("checked", original);
+    };
   }
   if (field.selectionStart === null) {
+    const original = field.getAttribute("value");
     field.setAttribute("value", draft.value);
-    return;
+    return () => {
+      if (original === null) {
+        field.removeAttribute("value");
+        return;
+      }
+      field.setAttribute("value", original);
+    };
   }
-  if (field.value === draft.value) return;
+  if (field.value === draft.value) return null;
   field.setRangeText(draft.value, 0, field.value.length, "end");
   field.dispatchEvent(new Event("input", { bubbles: true }));
+  return null;
+};
+
+const undoOnReset = (undos: readonly (readonly [HTMLFormElement, Undo])[]): void => {
+  for (const form of new Set(undos.map(([owner]) => owner))) {
+    const own = undos.filter(([owner]) => owner === form).map(([, undo]) => undo);
+    form.addEventListener(
+      "reset",
+      () => {
+        for (const undo of own) undo();
+      },
+      { once: true },
+    );
+  }
 };
 
 const focusWith = (field: Field, draft: Draft): void => {
@@ -87,12 +116,15 @@ export const capturePanelState = (frame: HTMLElement): PanelState => {
 };
 
 export const restorePanelState = (frame: HTMLElement, state: PanelState): void => {
+  const undos: (readonly [HTMLFormElement, Undo])[] = [];
   for (const [key, field] of keyedFields(frame)) {
     const draft = state.fields.get(key);
     if (draft === undefined) continue;
-    writeDraft(field, draft);
+    const undo = writeDraft(field, draft);
+    if (undo !== null && field.form !== null) undos.push([field.form, undo]);
     if (state.focused === key) focusWith(field, draft);
   }
+  undoOnReset(undos);
   for (const [key, element] of keyedElements(frame)) {
     const top = state.scrolls.get(key);
     if (top !== undefined) element.scrollTo(0, top);

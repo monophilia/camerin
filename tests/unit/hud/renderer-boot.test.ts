@@ -1636,20 +1636,47 @@ describe("renderer の組み立て: 描き直しで戻した書きかけ", () =>
     });
   });
 
-  it("th-panel-restore: 設定のパネルで戻した文字列は欄の既定の値ではなく（リセットで元の空へ戻る）、チェックと選択も戻る", async () => {
+  it("th-panel-restore: 設定のパネルで戻した文字列・チェック・選択は欄の既定の値ではなく、リセットで元の既定値へ戻る", async () => {
     const { api } = await boot();
     click("launcher:settings");
     await sleep(20);
+    const framingOf = (): string | undefined => document.querySelector<HTMLSelectElement>('[name="framing"]')?.value;
+    const settingsValues = () => ({
+      feed: document.querySelector<HTMLInputElement>('[name="feed-url"]')?.value,
+      voice: field("voice-enabled")?.checked,
+      framing: framingOf(),
+    });
+    const defaults = settingsValues();
     fill(document.querySelector<HTMLInputElement>('[name="feed-url"]'), "https://example.com/rss");
     const voice = field("voice-enabled");
     if (voice !== null) voice.checked = !voice.checked;
-    const checkedBefore = voice?.checked;
+    const toggled = voice?.checked;
     fill(document.querySelector<HTMLSelectElement>('[name="framing"]'), "chest", "change");
     api.emit.store({ ...EMPTY_STORE });
-    const restoredFeed = document.querySelector<HTMLInputElement>('[name="feed-url"]');
-    const restored = [restoredFeed?.value, field("voice-enabled")?.checked, document.querySelector<HTMLSelectElement>('[name="framing"]')?.value];
-    restoredFeed?.form?.reset();
-    expect([restored, restoredFeed?.value]).toEqual([["https://example.com/rss", checkedBefore, "chest"], ""]);
+    const restored = settingsValues();
+    document.querySelector<HTMLInputElement>('[name="feed-url"]')?.form?.reset();
+    expect({ restored, afterReset: settingsValues() }).toEqual({
+      restored: { feed: "https://example.com/rss", voice: toggled, framing: "chest" },
+      afterReset: defaults,
+    });
+  });
+
+  it("th-panel-restore: 予定のパネルで戻した日付と時刻は、追加の後にパネルの既定値（今日・空）へ戻る", async () => {
+    const { api } = await boot();
+    click("launcher:schedule");
+    await flush();
+    const defaults = [field("date")?.value, field("time")?.value];
+    fill(field("date"), "2026-12-20");
+    fill(field("time"), "10:30");
+    fill(field("title"), "会議");
+    api.emit.store({ ...EMPTY_STORE });
+    const restored = [field("date")?.value, field("time")?.value];
+    addButton()?.click();
+    await flush();
+    expect({ restored, afterAdd: [field("date")?.value, field("time")?.value] }).toEqual({
+      restored: ["2026-12-20", "10:30"],
+      afterAdd: defaults,
+    });
   });
 
   it("th-panel-restore: Todo のパネルで描き直しで戻した題は、input イベントが出て、追加のボタンが直ちに押せる", async () => {
