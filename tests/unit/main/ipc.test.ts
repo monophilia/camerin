@@ -12,6 +12,10 @@ import type {
   IpcReply,
   Json,
   McpInfo,
+  OrcaAnswerRequest,
+  OrcaSendChatRequest,
+  OrcaSendTodoRequest,
+  PlaceCandidate,
   PreloadApi,
   RawFeed,
   RendererBoot,
@@ -19,6 +23,7 @@ import type {
   SpeechTrigger,
   StoreData,
   StoreMutation,
+  TtsInstallStatus,
   WeatherView,
 } from "../../../src/contract/types";
 import { registerIpc } from "../../../src/main/ipc/register";
@@ -33,6 +38,7 @@ const electron = vi.hoisted(() => ({
   ipcRenderer: {
     invoke: vi.fn<(channel: string, ...args: readonly unknown[]) => Promise<unknown>>().mockResolvedValue(null),
     on: vi.fn<(channel: string, listener: (event: object, payload: unknown) => void) => void>(),
+    removeListener: vi.fn<(channel: string, listener: (event: object, payload: unknown) => void) => void>(),
   },
 }));
 
@@ -67,6 +73,12 @@ const FEEDS: readonly RawFeed[] = [{ url: "https://example.com/feed.xml", xml: "
 const MCP_INFO: McpInfo = { state: "listening", url: "http://127.0.0.1:3000/mcp", token: "token-1" };
 const MCP_REGENERATED: McpInfo = { ...MCP_INFO, token: "token-2" };
 const BOOT: RendererBoot = { presence: { mode: "manual", intent: "attentive", onBattery: false }, link: "connected" };
+const SEND_CHAT: OrcaSendChatRequest = { chatId: "chat-1", text: "こんにちは" };
+const ANSWER: OrcaAnswerRequest = { questionId: "q-1", selected: [0], freeText: null };
+const SEND_TODO: OrcaSendTodoRequest = { todoId: "todo-1" };
+const CANDIDATE: PlaceCandidate = { label: "千代田", prefecture: "東京都", latitude: 35.69, longitude: 139.75 };
+const TTS_STATUS: TtsInstallStatus = { phase: "absent", receivedBytes: 0, totalBytes: 0, failure: null };
+const OK_TRUE = { ok: true, value: true } as const;
 
 const PRELOAD_API_KEYS: Readonly<Record<keyof PreloadApi, true>> = {
   storeSnapshot: true,
@@ -79,6 +91,16 @@ const PRELOAD_API_KEYS: Readonly<Record<keyof PreloadApi, true>> = {
   windowHide: true,
   rendererReady: true,
   orcaOpen: true,
+  orcaSendChat: true,
+  orcaAnswer: true,
+  orcaSendTodo: true,
+  orcaWatchChat: true,
+  placeLookupPostal: true,
+  ttsInstallStatus: true,
+  ttsInstallStart: true,
+  ttsInstallCancel: true,
+  ttsInstallRemove: true,
+  onTtsInstallChanged: true,
   onLinkChanged: true,
   onPresenceChanged: true,
   onStoreChanged: true,
@@ -113,9 +135,10 @@ const createStore = async () => {
   return { store, writes };
 };
 
-const harness = async () => {
+const harness = async (overrides: Partial<IpcDeps> = {}) => {
   const { store, writes } = await createStore();
   const calls: string[] = [];
+  const received: Json[] = [];
   const weatherRefreshes: boolean[] = [];
   const registered: string[] = [];
   const handlers = new Map<string, Parameters<IpcRegistrar["handle"]>[1]>();
@@ -174,11 +197,57 @@ const harness = async () => {
       calls.push("orcaOpen");
       return { ok: true, value: true };
     },
+    orcaSend: {
+      sendChat: async (request) => {
+        calls.push("orcaSend.sendChat");
+        received.push(request);
+        return { ok: true, value: true };
+      },
+      answer: async (request) => {
+        calls.push("orcaSend.answer");
+        received.push(request);
+        return { ok: true, value: true };
+      },
+      sendTodo: async (request) => {
+        calls.push("orcaSend.sendTodo");
+        received.push(request);
+        return { ok: true, value: true };
+      },
+    },
+    orcaWatchChat: (chatId) => {
+      calls.push("orcaWatchChat");
+      received.push(chatId);
+    },
+    postalLookup: {
+      lookup: async (postal) => {
+        calls.push("postalLookup");
+        received.push(postal);
+        return { ok: true, value: [CANDIDATE] };
+      },
+    },
+    ttsInstall: {
+      status: async () => {
+        calls.push("ttsInstall.status");
+        return TTS_STATUS;
+      },
+      start: async () => {
+        calls.push("ttsInstall.start");
+        return { ok: true, value: true };
+      },
+      cancel: () => {
+        calls.push("ttsInstall.cancel");
+      },
+      remove: async () => {
+        calls.push("ttsInstall.remove");
+        return { ok: true, value: true };
+      },
+    },
+    ...overrides,
   };
   registerIpc(ipc, deps);
   const call = async (channel: string, payload: Json = null, url: string | null = APP_PROTOCOL.entry): Promise<IpcReply | undefined> =>
     handlers.get(channel)?.({ senderFrame: url === null ? null : { url } }, payload);
-  return { store, writes, calls, weatherRefreshes, registered, call };
+  return { store, writes, calls, received, weatherRefreshes, registered, call };
 };
 
 const expose = (): readonly { readonly name: string; readonly api: PreloadApi }[] => {
@@ -275,6 +344,119 @@ describe("registerIpc: IPC_INVOKE の受け口", () => {
   );
 });
 
+describe("registerIpc: Orca の送信・郵便番号・Irodori-TTS の導入", () => {
+  it("tm-ipc-new-routes: 新しい 9 本のチャンネルは、送り元と引数が正しければ依存を 1 回呼び、その結果を返す", async () => {
+    const { calls, received, call } = await harness();
+    const results = [
+      await call(IPC_INVOKE.orcaSendChat, SEND_CHAT),
+      await call(IPC_INVOKE.orcaAnswer, ANSWER),
+      await call(IPC_INVOKE.orcaSendTodo, SEND_TODO),
+      await call(IPC_INVOKE.orcaWatchChat, { chatId: "chat-1" }),
+      await call(IPC_INVOKE.placeLookupPostal, { postal: "1000001" }),
+      await call(IPC_INVOKE.ttsInstallStatus),
+      await call(IPC_INVOKE.ttsInstallStart),
+      await call(IPC_INVOKE.ttsInstallCancel),
+      await call(IPC_INVOKE.ttsInstallRemove),
+    ];
+    expect(calls).toEqual([
+      "orcaSend.sendChat",
+      "orcaSend.answer",
+      "orcaSend.sendTodo",
+      "orcaWatchChat",
+      "postalLookup",
+      "ttsInstall.status",
+      "ttsInstall.start",
+      "ttsInstall.cancel",
+      "ttsInstall.remove",
+    ]);
+    expect(results).toEqual([
+      OK_TRUE,
+      OK_TRUE,
+      OK_TRUE,
+      null,
+      { ok: true, value: [CANDIDATE] },
+      { ok: true, value: TTS_STATUS },
+      OK_TRUE,
+      OK_TRUE,
+      OK_TRUE,
+    ]);
+    expect(received).toEqual([SEND_CHAT, ANSWER, SEND_TODO, "chat-1", "1000001"]);
+  });
+
+  it("tm-ipc-new-routes: orca:watch-chat は chatId が null でも依存を呼び、null をそのまま渡す", async () => {
+    const { calls, received, call } = await harness();
+    const result = await call(IPC_INVOKE.orcaWatchChat, { chatId: null });
+    expect({ result, calls, received }).toEqual({ result: null, calls: ["orcaWatchChat"], received: [null] });
+  });
+
+  it.each([
+    {
+      name: "orca:send-chat の orca-send-failed",
+      channel: IPC_INVOKE.orcaSendChat,
+      payload: SEND_CHAT,
+      overrides: { orcaSend: { sendChat: async () => ({ ok: false, code: "orca-send-failed" }), answer: async () => OK_TRUE, sendTodo: async () => OK_TRUE } },
+      expected: { ok: false, code: "orca-send-failed" },
+    },
+    {
+      name: "place:lookup-postal の postal-not-found",
+      channel: IPC_INVOKE.placeLookupPostal,
+      payload: { postal: "1000001" },
+      overrides: { postalLookup: { lookup: async () => ({ ok: false, code: "postal-not-found" }) } },
+      expected: { ok: false, code: "postal-not-found" },
+    },
+    {
+      name: "tts:install-start の tts-install-busy",
+      channel: IPC_INVOKE.ttsInstallStart,
+      payload: null,
+      overrides: {
+        ttsInstall: {
+          status: async () => TTS_STATUS,
+          start: async () => ({ ok: false, code: "tts-install-busy" }),
+          cancel: () => undefined,
+          remove: async () => OK_TRUE,
+        },
+      },
+      expected: { ok: false, code: "tts-install-busy" },
+    },
+  ] satisfies readonly {
+    readonly name: string;
+    readonly channel: string;
+    readonly payload: Json;
+    readonly overrides: Partial<IpcDeps>;
+    readonly expected: IpcReply;
+  }[])("tm-ipc-new-routes: 依存の失敗（$name）は、コードを変えずに返す", async ({ channel, payload, overrides, expected }) => {
+    const { call } = await harness(overrides);
+    expect(await call(channel, payload)).toEqual(expected);
+  });
+
+  it("tm-ipc-new-invalid: 引数の形が違う orca:send-chat は ipc-invalid-payload、送り元が違う tts:install-start は ipc-forbidden-sender で、どちらも依存を呼ばない", async () => {
+    const { calls, call } = await harness();
+    const results = [
+      await call(IPC_INVOKE.orcaSendChat, { chatId: "chat-1", text: 1 }),
+      await call(IPC_INVOKE.ttsInstallStart, null, "https://example.com/"),
+    ];
+    expect({ results, called: calls }).toEqual({ results: [INVALID, FORBIDDEN], called: [] });
+  });
+
+  it.each([
+    { name: "orca:send-chat の text が無い", channel: IPC_INVOKE.orcaSendChat, payload: { chatId: "chat-1" } },
+    { name: "orca:answer の selected が数の列でない", channel: IPC_INVOKE.orcaAnswer, payload: { questionId: "q-1", selected: ["0"], freeText: null } },
+    { name: "orca:answer の freeText が無い", channel: IPC_INVOKE.orcaAnswer, payload: { questionId: "q-1", selected: [0] } },
+    { name: "orca:send-todo の todoId が数", channel: IPC_INVOKE.orcaSendTodo, payload: { todoId: 1 } },
+    { name: "orca:watch-chat が chatId を持たない", channel: IPC_INVOKE.orcaWatchChat, payload: {} },
+    { name: "orca:watch-chat の引数が文字列", channel: IPC_INVOKE.orcaWatchChat, payload: "chat-1" },
+    { name: "place:lookup-postal の postal が数", channel: IPC_INVOKE.placeLookupPostal, payload: { postal: 1000001 } },
+    { name: "place:lookup-postal の引数が null", channel: IPC_INVOKE.placeLookupPostal, payload: null },
+  ] satisfies readonly { readonly name: string; readonly channel: string; readonly payload: Json }[])(
+    "tm-ipc-new-invalid: 型に合わない引数（$name）は ipc-invalid-payload で、依存を呼ばない",
+    async ({ channel, payload }) => {
+      const { calls, call } = await harness();
+      const result = await call(channel, payload);
+      expect({ result, calls }).toEqual({ result: INVALID, calls: [] });
+    },
+  );
+});
+
 describe("registerIpc: feed:weather", () => {
   it("tm-ipc-weather-refresh: 真偽値の refresh を、その値のまま天気のサービスへ渡す", async () => {
     const { weatherRefreshes, call } = await harness();
@@ -299,7 +481,7 @@ describe("registerIpc: feed:weather", () => {
 });
 
 describe("preload と bridge", () => {
-  it("ts-ipc-channels: IPC_INVOKE の 10 個のチャンネルすべてに受け口が登録され、preload の公開する関数名と一致する", async () => {
+  it("ts-ipc-channels: IPC_INVOKE の 19 個のチャンネルすべてに受け口が登録され、preload の公開する関数名と一致する", async () => {
     const { registered } = await harness();
     const exposedKeys = expose().flatMap(({ api }) => Object.keys(api));
     const preloadApiKeys = Object.keys(PRELOAD_API_KEYS);
@@ -328,6 +510,15 @@ describe("preload と bridge", () => {
     { channel: IPC_INVOKE.windowHide, args: [], call: (api: PreloadApi) => api.windowHide() },
     { channel: IPC_INVOKE.rendererReady, args: [], call: (api: PreloadApi) => api.rendererReady() },
     { channel: IPC_INVOKE.orcaOpen, args: [], call: (api: PreloadApi) => api.orcaOpen() },
+    { channel: IPC_INVOKE.orcaSendChat, args: [SEND_CHAT], call: (api: PreloadApi) => api.orcaSendChat(SEND_CHAT) },
+    { channel: IPC_INVOKE.orcaAnswer, args: [ANSWER], call: (api: PreloadApi) => api.orcaAnswer(ANSWER) },
+    { channel: IPC_INVOKE.orcaSendTodo, args: [SEND_TODO], call: (api: PreloadApi) => api.orcaSendTodo(SEND_TODO) },
+    { channel: IPC_INVOKE.orcaWatchChat, args: [{ chatId: null }], call: (api: PreloadApi) => api.orcaWatchChat({ chatId: null }) },
+    { channel: IPC_INVOKE.placeLookupPostal, args: [{ postal: "1000001" }], call: (api: PreloadApi) => api.placeLookupPostal({ postal: "1000001" }) },
+    { channel: IPC_INVOKE.ttsInstallStatus, args: [], call: (api: PreloadApi) => api.ttsInstallStatus() },
+    { channel: IPC_INVOKE.ttsInstallStart, args: [], call: (api: PreloadApi) => api.ttsInstallStart() },
+    { channel: IPC_INVOKE.ttsInstallCancel, args: [], call: (api: PreloadApi) => api.ttsInstallCancel() },
+    { channel: IPC_INVOKE.ttsInstallRemove, args: [], call: (api: PreloadApi) => api.ttsInstallRemove() },
   ])("ts-ipc-channels: preload の関数は $channel を引数つきで invoke する", async ({ channel, args, call }) => {
     const [exposure] = expose();
     expect(exposure).toBeDefined();
@@ -342,6 +533,7 @@ describe("preload と bridge", () => {
     { channel: IPC_EVENT.presenceChanged, payload: BOOT.presence, subscribe: (api: PreloadApi, listener: (payload: unknown) => void) => api.onPresenceChanged(listener) },
     { channel: IPC_EVENT.storeChanged, payload: EMPTY_STORE, subscribe: (api: PreloadApi, listener: (payload: unknown) => void) => api.onStoreChanged(listener) },
     { channel: IPC_EVENT.speechPush, payload: SPEECH, subscribe: (api: PreloadApi, listener: (payload: unknown) => void) => api.onSpeechPush(listener) },
+    { channel: IPC_EVENT.ttsInstallChanged, payload: TTS_STATUS, subscribe: (api: PreloadApi, listener: (payload: unknown) => void) => api.onTtsInstallChanged(listener) },
   ])("ts-ipc-channels: preload の聞き手は $channel を購読し、通知の値だけを受け取る", ({ channel, payload, subscribe }) => {
     const [exposure] = expose();
     expect(exposure).toBeDefined();
@@ -355,6 +547,19 @@ describe("preload と bridge", () => {
     expect(registration?.[0]).toBe(channel);
     registration?.[1]({ sender: "main" }, payload);
     expect(received).toEqual([payload]);
+  });
+
+  it("tm-ipc-new-routes: onTtsInstallChanged が返す関数は、購読した聞き手をそのチャンネルから外す", () => {
+    const [exposure] = expose();
+    expect(exposure).toBeDefined();
+    if (exposure === undefined) return;
+    electron.ipcRenderer.on.mockClear();
+    electron.ipcRenderer.removeListener.mockClear();
+    const unsubscribe = exposure.api.onTtsInstallChanged(() => undefined);
+    expect(electron.ipcRenderer.removeListener).not.toHaveBeenCalled();
+    unsubscribe();
+    const [registration] = electron.ipcRenderer.on.mock.calls;
+    expect(electron.ipcRenderer.removeListener.mock.calls).toEqual([[IPC_EVENT.ttsInstallChanged, registration?.[1]]]);
   });
 
   it("ts-ipc-channels: getPreloadApi は window の PRELOAD_GLOBAL を返し、無ければ起動を止める", () => {
