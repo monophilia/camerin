@@ -491,6 +491,48 @@ describe("renderer の組み立て: セリフの再生", () => {
   });
 });
 
+describe("renderer の組み立て: シーンが無い間のセリフ", () => {
+  const FAILED: Result<SceneHandles, SceneBootFailure> = { ok: false, code: "asset-load-failed" };
+
+  const stubAnimationFrames = () => {
+    const waiting: ((nowMs: number) => void)[] = [];
+    const clock = { nowMs: 0 };
+    vi.stubGlobal("requestAnimationFrame", (callback: (nowMs: number) => void): number => {
+      waiting.push(callback);
+      return waiting.length;
+    });
+    return {
+      run: async (ms: number): Promise<void> => {
+        for (const _ of Array.from({ length: Math.ceil(ms / STEP_MS) })) {
+          clock.nowMs += STEP_MS;
+          for (const callback of waiting.splice(0)) callback(clock.nowMs);
+          await flush();
+        }
+      },
+    };
+  };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("シーンの起動に失敗しても、main から届いたセリフは、起動失敗の文言の後に吹き出しへ出る", async () => {
+    const frames = stubAnimationFrames();
+    const { studio, api } = await boot({ scene: FAILED, presence: AUTO });
+    const failed = text("bubble");
+    api.emit.push(studio.payloadOf("MCP からの発話"));
+    await frames.run(2000);
+    expect([failed, text("bubble")]).toEqual([UI_MESSAGES.sceneFailed, "MCP からの発話"]);
+  });
+
+  it("シーンの起動に失敗しても、手動表示の挨拶は吹き出しに出る", async () => {
+    const frames = stubAnimationFrames();
+    await boot({ scene: FAILED, presence: MANUAL });
+    await frames.run(2000);
+    expect(text("bubble")).toBe(FIXED_LINES["greet-morning"].text);
+  });
+});
+
 describe("renderer の組み立て: ページの表示状態とセリフ", () => {
   afterEach(() => {
     vi.restoreAllMocks();

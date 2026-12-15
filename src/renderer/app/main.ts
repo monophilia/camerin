@@ -236,16 +236,14 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   };
 
   const scene = await deps.bootScene().catch(() => SCENE_REJECTED);
-  character.current = scene.ok
-    ? createCharacterRuntime(scene.value, {
-        canvas: deps.canvas,
-        audio: deps.audio,
-        rng: deps.rng,
-        bubble: (text, speaking) => shell.setBubble(text, speaking),
-        volume: () => store.current.settings.voice.volume,
-        fetchSpeech,
-      })
-    : null;
+  character.current = createCharacterRuntime(scene.ok ? scene.value : null, {
+    canvas: deps.canvas,
+    audio: deps.audio,
+    rng: deps.rng,
+    bubble: (text, speaking) => shell.setBubble(text, speaking),
+    volume: () => store.current.settings.voice.volume,
+    fetchSpeech,
+  });
   if (!scene.ok) shell.setBubble(UI_MESSAGES.sceneFailed, false);
 
   api.onLinkChanged(applyLink);
