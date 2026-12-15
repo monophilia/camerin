@@ -332,7 +332,8 @@ const createApi = (
   const postal: {
     readonly lookups: PostalLookupRequest[];
     readonly reply: { current: Result<readonly PlaceCandidate[], PostalFailure | IpcFailure> };
-  } = { lookups: [], reply: { current: { ok: false, code: "postal-not-found" } } };
+    readonly broken: { current: boolean };
+  } = { lookups: [], reply: { current: { ok: false, code: "postal-not-found" } }, broken: { current: false } };
   const tts = {
     status: { current: initial.ttsInstall },
     subscriptions: 0,
@@ -423,6 +424,8 @@ const createApi = (
     },
     placeLookupPostal: async (request) => {
       postal.lookups.push(request);
+      await gates.get("place-lookup-postal");
+      if (postal.broken.current) throw new Error("ipc down");
       return postal.reply.current;
     },
     ttsInstallStatus: async () => ({ ok: true, value: tts.status.current }),
@@ -1841,5 +1844,143 @@ describe("renderer の組み立て: 天気の地点", () => {
       lookups: [{ postal: "1000001" }],
       saved: [{ latitude: 35.69, longitude: 139.75, cityLabel: "千代田区千代田" }],
     });
+  });
+
+  const KIZU_NARA: readonly PlaceCandidate[] = [
+    { prefecture: "京都府", label: "木津川市", latitude: 34.74, longitude: 135.85 },
+    { prefecture: "奈良県", label: "奈良市", latitude: 34.7, longitude: 135.8 },
+  ];
+  const KIZU_NARA_LABELS = ["京都府木津川市", "奈良県奈良市"];
+  const NARA = { latitude: 34.7, longitude: 135.8, cityLabel: "奈良市" };
+  const candidateButtons = (): readonly HTMLButtonElement[] =>
+    Array.from(document.querySelectorAll<HTMLButtonElement>(`${selectorOf(UI_MARKS.postalCandidates)} button`));
+  const candidateTexts = (): readonly (string | null)[] => candidateButtons().map((button) => button.textContent);
+  const searchDisabled = (): boolean | undefined => mark<HTMLButtonElement>(UI_MARKS.postalSearch)?.disabled;
+  const synced = (): StoreData => storeWith({ items: [item(1, "実装")] });
+  const openSettings = async () => {
+    const harness = await boot();
+    click("launcher:settings");
+    await sleep(20);
+    return harness;
+  };
+
+  it("th-boot-postal-keep: 候補が 2 件出た後に保存データが変わっても、候補の一覧は 2 件のまま残る。候補を選ぶと、選んだ地点で settings.update を 1 回出し、一覧は消える", async () => {
+    const { api } = await openSettings();
+    api.postal.reply.current = { ok: true, value: KIZU_NARA };
+    await searchPostal("6190001");
+    const before = candidateTexts();
+    api.emit.store(synced());
+    api.emit.store(withFraming(synced(), "chest"));
+    const after = candidateTexts();
+    candidateButtons()[1]?.click();
+    await flush();
+    expect({
+      before,
+      after,
+      saved: settingsUpdates(api.mutations).map((mutation) => mutation.op === "settings.update" && mutation.settings),
+      afterPick: candidateTexts(),
+    }).toEqual({
+      before: KIZU_NARA_LABELS,
+      after: KIZU_NARA_LABELS,
+      saved: [{ ...EMPTY_STORE.settings, display: { framing: "chest" }, weather: NARA }],
+      afterPick: [],
+    });
+  });
+
+  it("th-boot-postal-keep: 検索が失敗した後に保存データが変わっても、postal-status の文は残る", async () => {
+    const { api } = await openSettings();
+    api.postal.reply.current = { ok: false, code: "postal-network" };
+    await searchPostal("1000001");
+    const failed = text(UI_MARKS.postalStatus);
+    api.emit.store(synced());
+    expect({ failed, afterSync: text(UI_MARKS.postalStatus), candidates: candidateTexts() }).toEqual({
+      failed: UI_MESSAGES.postalFailed,
+      afterSync: UI_MESSAGES.postalFailed,
+      candidates: [],
+    });
+  });
+
+  it("th-boot-postal-keep: 設定のパネルを閉じて開き直すと、候補の一覧も postal-status の文も消える", async () => {
+    const { api } = await openSettings();
+    api.postal.reply.current = { ok: true, value: KIZU_NARA };
+    await searchPostal("6190001");
+    const before = candidateTexts();
+    click(UI_MARKS.panelClose);
+    click("launcher:settings");
+    await sleep(20);
+    expect({ before, candidates: candidateTexts(), status: text(UI_MARKS.postalStatus), disabled: searchDisabled() }).toEqual({
+      before: KIZU_NARA_LABELS,
+      candidates: [],
+      status: "",
+      disabled: false,
+    });
+  });
+
+  it.each([
+    { name: "候補", reply: { ok: true, value: KIZU_NARA } as const, status: "", candidates: KIZU_NARA_LABELS },
+    { name: "失敗", reply: { ok: false, code: "postal-timeout" } as const, status: UI_MESSAGES.postalFailed, candidates: [] },
+  ])(
+    "th-boot-postal-keep: 検索中に保存データが変わっても、検索中の表示と押せない検索のボタンは保たれ、結果（$name）は描き直した後の画面に出る",
+    async ({ reply, status, candidates }) => {
+      const pending = gate();
+      const { api } = await openSettings();
+      api.gates.set("place-lookup-postal", pending.promise);
+      api.postal.reply.current = reply;
+      fill(mark<HTMLInputElement>(UI_MARKS.postalInput), "6190001");
+      mark<HTMLInputElement>(UI_MARKS.postalInput)?.form?.requestSubmit();
+      await flush();
+      api.emit.store(synced());
+      const during = { status: text(UI_MARKS.postalStatus), disabled: searchDisabled(), candidates: candidateTexts() };
+      pending.open();
+      await flush();
+      expect({ during, after: { status: text(UI_MARKS.postalStatus), disabled: searchDisabled(), candidates: candidateTexts() } }).toEqual({
+        during: { status: UI_MESSAGES.postalSearching, disabled: true, candidates: [] },
+        after: { status, disabled: false, candidates },
+      });
+    },
+  );
+
+  it("th-boot-postal-keep: 検索中に設定のパネルを開き直すと、古い検索の結果は画面に出ず、1 件の結果でも保存しない", async () => {
+    const pending = gate();
+    const { api } = await openSettings();
+    api.gates.set("place-lookup-postal", pending.promise);
+    api.postal.reply.current = { ok: true, value: KIZU_NARA.slice(1) };
+    fill(mark<HTMLInputElement>(UI_MARKS.postalInput), "6190001");
+    mark<HTMLInputElement>(UI_MARKS.postalInput)?.form?.requestSubmit();
+    await flush();
+    click(UI_MARKS.panelClose);
+    click("launcher:settings");
+    await sleep(20);
+    pending.open();
+    await flush();
+    expect({ status: text(UI_MARKS.postalStatus), disabled: searchDisabled(), candidates: candidateTexts(), saves: settingsUpdates(api.mutations).length }).toEqual({
+      status: "",
+      disabled: false,
+      candidates: [],
+      saves: 0,
+    });
+  });
+
+  it("th-boot-postal-keep: 7 桁にならない入力は、外へ問い合わせず postal-invalid の文を出す。検索が例外で終わると、検索できなかった旨の文を出し、検索のボタンを押せる", async () => {
+    const { api } = await openSettings();
+    await searchPostal("12");
+    const invalid = { status: text(UI_MARKS.postalStatus), lookups: api.postal.lookups.length };
+    api.postal.broken.current = true;
+    await searchPostal("1000001");
+    expect({ invalid, thrown: { status: text(UI_MARKS.postalStatus), disabled: searchDisabled(), lookups: api.postal.lookups.length } }).toEqual({
+      invalid: { status: UI_MESSAGES.postalInvalid, lookups: 0 },
+      thrown: { status: UI_MESSAGES.postalFailed, disabled: false, lookups: 1 },
+    });
+  });
+
+  it("th-boot-postal-keep: 候補が出ている時に都道府県を選んで保存すると、候補の一覧は消える", async () => {
+    const { api } = await openSettings();
+    api.postal.reply.current = { ok: true, value: KIZU_NARA };
+    await searchPostal("6190001");
+    const hokkaido = PREFECTURES.find((prefecture) => prefecture.name === "北海道");
+    fill(mark<HTMLSelectElement>(UI_MARKS.prefectureSelect), hokkaido?.code ?? "", "change");
+    await flush();
+    api.emit.store(withWeather(hokkaido?.latitude ?? 0, hokkaido?.longitude ?? 0, "北海道"));
+    expect({ candidates: candidateTexts(), saves: settingsUpdates(api.mutations).length }).toEqual({ candidates: [], saves: 1 });
   });
 });

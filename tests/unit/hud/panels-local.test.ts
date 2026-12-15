@@ -28,8 +28,8 @@ import type {
   TodoItem,
   TtsInstallStatus,
 } from "../../../src/contract/types";
-import { refreshTtsInstall, renderLocalPanel } from "../../../src/renderer/hud/panels-local";
-import type { LocalPanelActions, LocalPanelView } from "../../../src/renderer/hud/panels-local";
+import { refreshTtsInstall, renderLocalPanel, settlePostal } from "../../../src/renderer/hud/panels-local";
+import type { LocalPanelActions, LocalPanelView, PostalSearch } from "../../../src/renderer/hud/panels-local";
 import { parseFeed } from "../../../src/renderer/hud/rss";
 import { isStoreMutation } from "../../../src/shared/guards/ipc";
 
@@ -162,6 +162,8 @@ const mount = (panel: PanelId, patch: Partial<LocalPanelView> = {}, override: Pa
   const speeches: SpeechTrigger[] = [];
   const copied: string[] = [];
   const sentTodos: OrcaSendTodoRequest[] = [];
+  const lookups: string[] = [];
+  const places: StoreData["settings"]["weather"][] = [];
   const hideWindow = vi.fn();
   const ttsInstallStart = vi.fn();
   const ttsInstallCancel = vi.fn();
@@ -183,7 +185,12 @@ const mount = (panel: PanelId, patch: Partial<LocalPanelView> = {}, override: Pa
       copied.push(text);
     },
     hideWindow,
-    lookupPostal: async () => ({ ok: false, code: "postal-network" }),
+    lookupPostal: (input) => {
+      lookups.push(input);
+    },
+    savePlace: (weather) => {
+      places.push(weather);
+    },
     ttsInstallStart,
     ttsInstallCancel,
     ttsInstallRemove,
@@ -197,12 +204,13 @@ const mount = (panel: PanelId, patch: Partial<LocalPanelView> = {}, override: Pa
     link: "connected",
     ttsInstall: ABSENT,
     ttsConsent: false,
+    postal: { phase: "idle" },
     ...patch,
   };
   const host = document.createElement("div");
   host.append(...renderLocalPanel(panel, view, actions));
   document.body.replaceChildren(host);
-  return { host, actions, mutations, speeches, copied, sentTodos, hideWindow, ttsInstallStart, ttsInstallCancel, ttsInstallRemove, setTtsConsent };
+  return { host, actions, mutations, speeches, copied, sentTodos, lookups, places, hideWindow, ttsInstallStart, ttsInstallCancel, ttsInstallRemove, setTtsConsent };
 };
 
 const mark = <T extends HTMLElement = HTMLElement>(host: ParentNode, name: string): T | null =>
@@ -506,26 +514,54 @@ const searchPostal = async (host: ParentNode, input: string): Promise<void> => {
   await settle();
 };
 
+describe("郵便番号の検索結果の判定", () => {
+  const CHIYODA = candidate("東京都", "千代田区千代田", 35.69, 139.75);
+  const KIZU = candidate("京都府", "木津川市", 34.74, 135.85);
+  const NARA = candidate("奈良県", "奈良市", 34.7, 135.8);
+
+  it("th-place-postal: 候補が 1 件なら、その地点を保存する対象にして、検索の状態は idle に戻る。2 件以上なら保存せず、候補から選ばせる状態になる", () => {
+    expect({
+      single: settlePostal({ ok: true, value: [CHIYODA] }),
+      several: settlePostal({ ok: true, value: [KIZU, NARA] }),
+    }).toEqual({
+      single: { search: { phase: "idle" }, save: { latitude: 35.69, longitude: 139.75, cityLabel: "千代田区千代田" } },
+      several: { search: { phase: "choose", candidates: [KIZU, NARA] }, save: null },
+    });
+  });
+
+  it("th-place-postal-errors: 失敗はそのコードの failed 状態になり、候補が 0 件なら postal-not-found になる。どれも保存しない", () => {
+    expect({
+      timeout: settlePostal({ ok: false, code: "postal-timeout" }),
+      forbidden: settlePostal({ ok: false, code: "ipc-forbidden-sender" }),
+      none: settlePostal({ ok: true, value: [] }),
+    }).toEqual({
+      timeout: { search: { phase: "failed", code: "postal-timeout" }, save: null },
+      forbidden: { search: { phase: "failed", code: "ipc-forbidden-sender" }, save: null },
+      none: { search: { phase: "failed", code: "postal-not-found" }, save: null },
+    });
+  });
+});
+
 describe("設定のパネル: 天気の地点", () => {
   it("th-place-prefecture: 都道府県のプルダウンは 先頭 + 47 件で、北海道を選ぶと緯度 43.0642・経度 141.3469・都市名 北海道 で設定を保存する。緯度と経度の入力は無い", () => {
-    const { host, mutations } = mount("settings", { store: SEARCH_STORE });
+    const { host, places, mutations } = mount("settings", { store: SEARCH_STORE });
     const select = mark<HTMLSelectElement>(host, UI_MARKS.prefectureSelect);
     fill(select, optionNamed(select, "北海道")?.value ?? "missing");
-    const saved = settingsUpdates(mutations)[0];
     expect({
       options: select?.options.length,
-      saved: saved?.weather,
+      saved: places,
+      mutations: mutations.length,
       latInput: control(host, "weather-latitude"),
       lonInput: control(host, "weather-longitude"),
       unnamed: select?.hasAttribute("name"),
     }).toEqual({
       options: 48,
-      saved: { latitude: 43.0642, longitude: 141.3469, cityLabel: "北海道" },
+      saved: [{ latitude: 43.0642, longitude: 141.3469, cityLabel: "北海道" }],
+      mutations: 0,
       latInput: null,
       lonInput: null,
       unnamed: false,
     });
-    expect({ ...saved, weather: DEFAULT_SETTINGS.weather }).toEqual(DEFAULT_SETTINGS);
   });
 
   it("th-place-selected: 設定の座標が PREFECTURES と一致すればその都道府県が選ばれ、一致しなければ先頭（都道府県を選ぶ）。先頭を選んでも保存しない", () => {
@@ -534,112 +570,71 @@ describe("設定のパネル: 天気の地点", () => {
     const unmatched = selectedName(afterPostal.host);
     const none = mount("settings", { store: weatherStore({ latitude: 43.0642, longitude: 141.3469, cityLabel: "札幌" }) });
     fill(mark<HTMLSelectElement>(none.host, UI_MARKS.prefectureSelect), "");
-    const savesOnNone = settingsUpdates(none.mutations).length;
+    const savesOnNone = none.places.length + settingsUpdates(none.mutations).length;
     expect([matched, unmatched, savesOnNone]).toEqual(["北海道", PREFECTURE_NONE, 0]);
   });
 
-  it("th-place-postal: 郵便番号の検索で、候補が 1 件ならその地点で保存し、2 件なら候補のボタンを出して、選んだ地点で保存する", async () => {
-    const single = mount(
-      "settings",
-      { store: SEARCH_STORE },
-      { lookupPostal: async () => ({ ok: true, value: [candidate("東京都", "千代田区千代田", 35.69, 139.75)] }) },
-    );
-    await searchPostal(single.host, "１００－０００１");
-    const savedSingle = settingsUpdates(single.mutations);
-
-    const lookupPostal = vi.fn(async () => ({
-      ok: true as const,
-      value: [candidate("京都府", "木津川市", 34.74, 135.85), candidate("奈良県", "奈良市", 34.7, 135.8)],
-    }));
-    const multi = mount("settings", { store: SEARCH_STORE }, { lookupPostal });
-    await searchPostal(multi.host, "6190001");
-    const buttons = Array.from(multi.host.querySelectorAll<HTMLButtonElement>(`[${UI_ATTRIBUTE}="${UI_MARKS.postalCandidates}"] button`));
-    const savesBeforePick = settingsUpdates(multi.mutations).length;
-    buttons[1]?.click();
-    const savedPicked = settingsUpdates(multi.mutations);
-    expect({
-      single: savedSingle[0]?.weather.cityLabel,
-      buttons: buttons.map((button) => button.textContent),
-      picked: savedPicked[0]?.weather,
-    }).toEqual({
-      single: "千代田区千代田",
-      buttons: ["京都府木津川市", "奈良県奈良市"],
-      picked: { latitude: 34.7, longitude: 135.8, cityLabel: "奈良市" },
-    });
-    expect({ requests: lookupPostal.mock.calls, savesBeforePick, singleSaves: savedSingle.length, pickedSaves: savedPicked.length }).toEqual({
-      requests: [[{ postal: "6190001" }]],
-      savesBeforePick: 0,
-      singleSaves: 1,
-      pickedSaves: 1,
-    });
+  it("th-place-postal: 検索のボタンは、入力した文字列のまま lookupPostal を 1 回呼び、設定を保存しない", async () => {
+    const { host, lookups, places, mutations } = mount("settings", { store: SEARCH_STORE });
+    await searchPostal(host, "１００－０００１");
+    expect({ lookups, places: places.length, mutations: mutations.length }).toEqual({ lookups: ["１００－０００１"], places: 0, mutations: 0 });
   });
 
-  it("th-place-postal: 検索中は文を出して検索のボタンを押せなくし、結果が返ると押せる", async () => {
-    const release: { current: () => void } = { current: () => undefined };
-    const pending = new Promise<{ ok: false; code: "postal-not-found" }>((resolve) => {
-      release.current = () => resolve({ ok: false, code: "postal-not-found" });
-    });
-    const { host, mutations } = mount("settings", { store: SEARCH_STORE }, { lookupPostal: () => pending });
-    fill(mark<HTMLInputElement>(host, UI_MARKS.postalInput), "1000001");
-    const search = mark<HTMLButtonElement>(host, UI_MARKS.postalSearch);
-    search?.click();
-    const during = { status: textOf(host, UI_MARKS.postalStatus), disabled: search?.disabled };
-    release.current();
-    await settle();
-    expect({ during, after: search?.disabled, saves: settingsUpdates(mutations).length }).toEqual({
-      during: { status: UI_MESSAGES.postalSearching, disabled: true },
-      after: false,
-      saves: 0,
-    });
-  });
-
-  it("th-place-postal-errors: postal-invalid・postal-not-found・postal-network は、それぞれの文を出して設定を変えない。出典の文は常に在る", async () => {
-    const run = async (input: string, code: "postal-invalid" | "postal-not-found" | "postal-network") => {
-      const lookupPostal = vi.fn(async () => ({ ok: false as const, code }));
-      const { host, mutations } = mount("settings", { store: SEARCH_STORE }, { lookupPostal });
-      await searchPostal(host, input);
-      return {
-        message: textOf(host, UI_MARKS.postalStatus),
-        saves: settingsUpdates(mutations).length,
-        credit: textOf(host, UI_MARKS.postalCredit),
-        lookups: lookupPostal.mock.calls.length,
-      };
+  it("th-place-postal: 候補の状態は候補のボタンを出し、選ぶと選んだ地点を savePlace に渡す。選ぶまで保存しない", () => {
+    const postal: PostalSearch = {
+      phase: "choose",
+      candidates: [candidate("京都府", "木津川市", 34.74, 135.85), candidate("奈良県", "奈良市", 34.7, 135.8)],
     };
-    const invalid = await run("12", "postal-invalid");
-    const notFound = await run("1000001", "postal-not-found");
-    const network = await run("1000001", "postal-network");
-    const results = [invalid, notFound, network];
-    expect({
-      messages: results.map((result) => result.message),
-      saves: results.map((result) => result.saves),
-      credits: results.map((result) => result.credit),
-    }).toEqual({
-      messages: [UI_MESSAGES.postalInvalid, UI_MESSAGES.postalNotFound, UI_MESSAGES.postalFailed],
-      saves: [0, 0, 0],
-      credits: [POSTAL.credit, POSTAL.credit, POSTAL.credit],
+    const { host, places, mutations } = mount("settings", { store: SEARCH_STORE, postal });
+    const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>(`[${UI_ATTRIBUTE}="${UI_MARKS.postalCandidates}"] button`));
+    const placesBeforePick = places.length;
+    buttons[1]?.click();
+    expect({ buttons: buttons.map((button) => button.textContent), placesBeforePick, picked: places, mutations: mutations.length }).toEqual({
+      buttons: ["京都府木津川市", "奈良県奈良市"],
+      placesBeforePick: 0,
+      picked: [{ latitude: 34.7, longitude: 135.8, cityLabel: "奈良市" }],
+      mutations: 0,
     });
-    expect(invalid.lookups).toBe(0);
   });
 
-  it.each(["postal-timeout", "postal-too-large", "postal-bad-response", "ipc-invalid-payload"] as const)(
-    "th-place-postal-errors: %s は検索できなかった旨の文を出し、設定を変えない",
-    async (code) => {
-      const { host, mutations } = mount("settings", { store: SEARCH_STORE }, { lookupPostal: async () => ({ ok: false, code }) });
-      await searchPostal(host, "1000001");
-      expect([textOf(host, UI_MARKS.postalStatus), settingsUpdates(mutations).length]).toEqual([UI_MESSAGES.postalFailed, 0]);
-    },
-  );
+  const STATES: readonly {
+    readonly name: string;
+    readonly postal: PostalSearch;
+    readonly status: string;
+    readonly disabled: boolean;
+    readonly buttons: number;
+  }[] = [
+    { name: "idle", postal: { phase: "idle" }, status: "", disabled: false, buttons: 0 },
+    { name: "searching", postal: { phase: "searching" }, status: UI_MESSAGES.postalSearching, disabled: true, buttons: 0 },
+    { name: "choose", postal: { phase: "choose", candidates: [candidate("東京都", "千代田区千代田", 35.69, 139.75)] }, status: "", disabled: false, buttons: 1 },
+  ];
 
-  it("th-place-postal-errors: 検索が例外で終わっても、検索中の表示は終わり、検索のボタンを押せる", async () => {
-    const lookupPostal = vi.fn(async () => {
-      throw new Error("ipc down");
-    });
-    const { host } = mount("settings", { store: SEARCH_STORE }, { lookupPostal });
-    await searchPostal(host, "1000001");
-    expect([textOf(host, UI_MARKS.postalStatus), mark<HTMLButtonElement>(host, UI_MARKS.postalSearch)?.disabled]).toEqual([
-      UI_MESSAGES.postalFailed,
-      false,
-    ]);
+  it.each(STATES)("th-place-postal: $name の状態は、postal-status の文・検索のボタンの押せる押せない・候補のボタンの数を、状態のとおりに出す", ({ postal, status, disabled, buttons }) => {
+    const { host } = mount("settings", { store: SEARCH_STORE, postal });
+    expect({
+      status: textOf(host, UI_MARKS.postalStatus),
+      disabled: mark<HTMLButtonElement>(host, UI_MARKS.postalSearch)?.disabled,
+      buttons: host.querySelectorAll(`[${UI_ATTRIBUTE}="${UI_MARKS.postalCandidates}"] button`).length,
+    }).toEqual({ status, disabled, buttons });
+  });
+
+  it.each([
+    ["postal-invalid", UI_MESSAGES.postalInvalid],
+    ["postal-not-found", UI_MESSAGES.postalNotFound],
+    ["postal-network", UI_MESSAGES.postalFailed],
+    ["postal-timeout", UI_MESSAGES.postalFailed],
+    ["postal-too-large", UI_MESSAGES.postalFailed],
+    ["postal-bad-response", UI_MESSAGES.postalFailed],
+    ["ipc-invalid-payload", UI_MESSAGES.postalFailed],
+    ["ipc-forbidden-sender", UI_MESSAGES.postalFailed],
+  ] as const)("th-place-postal-errors: 失敗の状態 %s は、コードごとの文を出し、設定を変えない。出典の文は常に在る", (code, message) => {
+    const { host, places, mutations } = mount("settings", { store: SEARCH_STORE, postal: { phase: "failed", code } });
+    expect({
+      status: textOf(host, UI_MARKS.postalStatus),
+      disabled: mark<HTMLButtonElement>(host, UI_MARKS.postalSearch)?.disabled,
+      saves: places.length + mutations.length,
+      credit: textOf(host, UI_MARKS.postalCredit),
+    }).toEqual({ status: message, disabled: false, saves: 0, credit: POSTAL.credit });
   });
 
   it("th-place-postal: 検索の入力と出典は、設定の保存の form の外の別の form に在り、現在の地点は都市名を出す。検索の submit は設定を保存しない", async () => {

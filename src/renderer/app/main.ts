@@ -5,10 +5,13 @@ import type {
   McpInfo,
   OrcaLinkState,
   PanelId,
+  PlaceCandidate,
+  PostalFailure,
   PresenceMode,
   PresenceNotice,
   PreloadApi,
   Result,
+  Settings,
   SpeechPayload,
   SpeechTrigger,
   StageBootFailure,
@@ -19,11 +22,12 @@ import type {
   TtsInstallStatus,
 } from "../../contract/types";
 import { APP_DISPLAY_NAME } from "../../shared/app-identity";
+import { normalizePostal } from "../../shared/postal";
 import { createChatBar } from "../hud/chat-bar";
 import { createItemStack } from "../hud/item-stack";
 import { createLauncher } from "../hud/launcher";
-import { refreshTtsInstall, renderLocalPanel } from "../hud/panels-local";
-import type { LocalPanelActions } from "../hud/panels-local";
+import { refreshTtsInstall, renderLocalPanel, settlePostal } from "../hud/panels-local";
+import type { LocalPanelActions, PostalSearch } from "../hud/panels-local";
 import { renderOrcaPanel } from "../hud/panels-orca";
 import type { OrcaPanelActions } from "../hud/panels-orca";
 import { parseFeed } from "../hud/rss";
@@ -57,6 +61,10 @@ const LABELS = {
 
 const STAGE_REJECTED: Result<StageHandles, StageBootFailure> = { ok: false, code: "asset-load-failed" };
 
+const POSTAL_IDLE: PostalSearch = { phase: "idle" };
+const POSTAL_SEARCHING: PostalSearch = { phase: "searching" };
+const POSTAL_LOOKUP_THREW: Result<readonly PlaceCandidate[], PostalFailure> = { ok: false, code: "postal-network" };
+
 const isOrcaPanel = (panel: PanelId): boolean => LAUNCHER_ITEMS[panel].group === "orca";
 
 const unreadNotices = (store: StoreData): number => store.orca.notices.filter((notice) => !notice.read).length;
@@ -79,6 +87,8 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const watchedChat: { current: string | null } = { current: null };
   const ttsInstall: { current: TtsInstallStatus } = { current: TTS_UNREAD };
   const ttsConsent = { current: false };
+  const postal: { current: PostalSearch } = { current: POSTAL_IDLE };
+  const postalTicket = { current: 0 };
   const character: { current: CharacterRuntime | null } = { current: null };
   const openTicket = { current: 0 };
   const redrawTicket = { current: 0 };
@@ -218,7 +228,12 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     hideWindow: () => {
       void api.windowHide();
     },
-    lookupPostal: (request) => api.placeLookupPostal(request),
+    lookupPostal: (input) => {
+      void lookupPostal(input);
+    },
+    savePlace: (weather) => {
+      void savePlace(weather);
+    },
     ttsInstallStart: () => {
       void api.ttsInstallStart().catch(() => undefined);
     },
@@ -258,6 +273,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
             link: link.current,
             ttsInstall: ttsInstall.current,
             ttsConsent: ttsConsent.current,
+            postal: postal.current,
           },
           localActions,
         );
@@ -296,6 +312,43 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     redrawOpenPanel();
   };
 
+  const redrawSettings = (): void => {
+    if (shell.openedPanel() === "settings") void redrawForStore(false);
+  };
+
+  const showPostal = (next: PostalSearch): void => {
+    postal.current = next;
+    redrawSettings();
+  };
+
+  const resetPostal = (): void => {
+    postalTicket.current += 1;
+    postal.current = POSTAL_IDLE;
+  };
+
+  const savePlace = async (weather: Settings["weather"]): Promise<void> => {
+    const reply = await send({ op: "settings.update", settings: { ...store.current.settings, weather } });
+    if (!reply.ok) return;
+    resetPostal();
+    redrawSettings();
+  };
+
+  const lookupPostal = async (input: string): Promise<void> => {
+    postalTicket.current += 1;
+    const mine = postalTicket.current;
+    const normalized = normalizePostal(input);
+    if (!normalized.ok) {
+      showPostal({ phase: "failed", code: normalized.code });
+      return;
+    }
+    showPostal(POSTAL_SEARCHING);
+    const result = await api.placeLookupPostal({ postal: normalized.value }).catch(() => POSTAL_LOOKUP_THREW);
+    if (mine !== postalTicket.current) return;
+    const outcome = settlePostal(result);
+    showPostal(outcome.search);
+    if (outcome.save !== null) void savePlace(outcome.save);
+  };
+
   const canOpen = (panel: PanelId): boolean => !isOrcaPanel(panel) || link.current === "connected";
 
   const openFromLauncher = async (panel: PanelId): Promise<void> => {
@@ -310,6 +363,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     if (mine !== openTicket.current || !canOpen(panel)) return;
     widget.closePopover();
     ttsConsent.current = false;
+    resetPostal();
     draw(panel, null);
     if (panel === "notices" && unreadNotices(store.current) > 0) mutate({ op: "notice.read-all" });
     requestSpeech({ kind: "panel-open", panel });
