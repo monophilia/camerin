@@ -15,6 +15,17 @@ const POPOVER = `[${UI_ATTRIBUTE}="${UI_MARKS.weatherPopover}"]`;
 const HANDLE = `[${UI_ATTRIBUTE}="${UI_MARKS.launcherHandle}"]`;
 const FAB_BADGE = `${HANDLE} [${UI_ATTRIBUTE}="${UI_MARKS.badge}"]`;
 const ITEM_BADGE = `.launcher-item-icon [${UI_ATTRIBUTE}="${UI_MARKS.badge}"]`;
+const MID_QUERY = `(min-width: ${HUD_LAYOUT.narrowBelowPx}px) and (max-width: ${HUD_LAYOUT.midBelowPx - 1}px)`;
+const CHAT_BAR = `[${UI_ATTRIBUTE}="${UI_MARKS.chatBar}"]`;
+const ITEM_STACK = `[${UI_ATTRIBUTE}="item-stack"]`;
+const MENU = `[${UI_ATTRIBUTE}="${UI_MARKS.launcherMenu}"]`;
+const PANEL = `[${UI_ATTRIBUTE}="${UI_MARKS.panel}"]`;
+const PANEL_BACKDROP = `[${UI_ATTRIBUTE}="${UI_MARKS.panelBackdrop}"]`;
+const FAB_DESKTOP_BOTTOM_PX = 18;
+const FAB_NARROW_BOTTOM_PX = 16;
+const STACK_EDGE_PX = 16;
+const STACK_MIN_WIDTH_PX = 320;
+const STACK_MAX_WIDTH_PX = 640;
 
 type Block = { readonly head: string; readonly body: string };
 type Rule = { readonly media: string | null; readonly selector: string; readonly declarations: Readonly<Record<string, string>> };
@@ -170,6 +181,88 @@ describe("hud css", () => {
       ],
     });
     expect([declaration(HANDLE, "height"), declaration(HANDLE, "border-radius")]).toEqual([`${HUD_LAYOUT.fab.desktopSizePx}px`, "50%"]);
+  });
+
+  it("th-css-bottom: チャット欄は高さ 44px、768px 以上で幅 min(640px, 100vw - 192px)、未満で left 10px・right 76px で HUD_LAYOUT.chatBar と合い、item スタックの bottom は --bar-inset を使う", () => {
+    const { heightPx, maxWidthPx, sideRailPx, narrowLeftPx, narrowRightPx, bottomPx } = HUD_LAYOUT.chatBar;
+    const height = declaration(CHAT_BAR, "height");
+    const wide = declaration(CHAT_BAR, "width");
+    const narrow = [declaration(CHAT_BAR, "left", NARROW_QUERY), declaration(CHAT_BAR, "right", NARROW_QUERY)];
+    const stackUsesBar = declaration(ITEM_STACK, "bottom")?.includes("var(--bar-inset)") === true;
+    expect({ height, wide, narrow, stackUsesBar }).toEqual({
+      height: `${heightPx}px`,
+      wide: `min(${maxWidthPx}px, 100vw - ${2 * sideRailPx}px)`,
+      narrow: [`${narrowLeftPx}px`, `${narrowRightPx}px`],
+      stackUsesBar: true,
+    });
+    expect([declaration(CHAT_BAR, "bottom"), declaration(CHAT_BAR, "backdrop-filter")?.startsWith("blur(")]).toEqual([
+      `max(${bottomPx}px, env(safe-area-inset-bottom))`,
+      true,
+    ]);
+  });
+
+  it("th-css-bottom: item スタックはチャット欄のすぐ上から始まり、1120px 以上は中央、768px 以上 1120px 未満は左 16px から右端がパネルの左端より 12px 以上左に収まる幅、768px 未満は左右いっぱい", () => {
+    const { widthPx, rightPx, clearancePx } = HUD_LAYOUT.panel;
+    const stack = (property: string, media: string | null = null): string | null => declaration(ITEM_STACK, property, media);
+    expect({
+      bottom: stack("bottom"),
+      centered: [stack("left"), stack("transform")],
+      centeredWidth: stack("width"),
+      mid: [stack("left", MID_QUERY), stack("width", MID_QUERY), stack("transform", MID_QUERY)],
+      narrowWidth: stack("width", NARROW_QUERY),
+    }).toEqual({
+      bottom: "max(12px, env(safe-area-inset-bottom), var(--bar-inset))",
+      centered: ["50%", "translateX(-50%)"],
+      centeredWidth: `min(${STACK_MAX_WIDTH_PX}px, max(${STACK_MIN_WIDTH_PX}px, 100vw - ${2 * (widthPx + rightPx + clearancePx)}px))`,
+      mid: [`${STACK_EDGE_PX}px`, `min(${STACK_MAX_WIDTH_PX}px, 100vw - ${STACK_EDGE_PX}px - ${widthPx}px - ${rightPx}px - ${clearancePx}px)`, "none"],
+      narrowWidth: "calc(100vw - 20px)",
+    });
+  });
+
+  it("th-css-bottom: 768px 未満では、右下のボタンとメニューが --fab-lift だけ上がり、--bar-inset と --fab-lift の初期値は 0px。これまでの --stack-inset は無い", () => {
+    const handleBottom = declaration(HANDLE, "bottom", NARROW_QUERY);
+    const menuBottom = declaration(MENU, "bottom", NARROW_QUERY);
+    const menuMaxHeight = declaration(MENU, "max-height", NARROW_QUERY);
+    expect({
+      handle: handleBottom?.includes("var(--fab-lift)"),
+      menu: [menuBottom?.includes("var(--fab-lift)"), menuMaxHeight?.includes("var(--fab-lift)")],
+      defaults: [declaration(":root", "--bar-inset"), declaration(":root", "--fab-lift")],
+      staleVariable: css.includes("--stack-inset"),
+    }).toEqual({ handle: true, menu: [true, true], defaults: ["0px", "0px"], staleVariable: false });
+    expect(declaration(HANDLE, "bottom")?.includes("--fab-lift")).toBe(false);
+  });
+
+  it("th-css-bottom: 768px 未満のシートは幕つきで下端がチャット欄の上に収まり、チャット欄はシートの幕より手前。768px 以上のパネルは右下のボタンとチャット欄の上に開く", () => {
+    const zOf = (selector: string, media: string | null): number => Number.parseInt(declaration(selector, "z-index", media) ?? "", 10);
+    const { heightPx, bottomPx } = HUD_LAYOUT.chatBar;
+    const desktopPanelBottom = Number.parseFloat(declaration(PANEL, "bottom") ?? "");
+    expect({
+      sheetBottomUsesBar: declaration(PANEL, "bottom", NARROW_QUERY)?.includes("var(--bar-inset)"),
+      sheetShowsBackdrop: declaration(PANEL_BACKDROP, "display", NARROW_QUERY),
+      barAboveBackdrop: zOf(CHAT_BAR, NARROW_QUERY) > zOf(PANEL_BACKDROP, NARROW_QUERY),
+      sheetAboveBackdrop: zOf(PANEL, NARROW_QUERY) > zOf(PANEL_BACKDROP, NARROW_QUERY),
+      panelAboveFab: desktopPanelBottom >= FAB_DESKTOP_BOTTOM_PX + HUD_LAYOUT.fab.desktopSizePx,
+      panelAboveBar: desktopPanelBottom >= bottomPx + heightPx,
+    }).toEqual({
+      sheetBottomUsesBar: true,
+      sheetShowsBackdrop: "block",
+      barAboveBackdrop: true,
+      sheetAboveBackdrop: true,
+      panelAboveFab: true,
+      panelAboveBar: true,
+    });
+  });
+
+  it("th-css-bottom: 768px 未満で、チャット欄の右の空きは右下のボタンの左端より右に収まり、ボタンの下端は --fab-lift の分だけ上がる", () => {
+    const fabRight = Number.parseFloat(declaration(HANDLE, "right", NARROW_QUERY) ?? "");
+    const railClearance = HUD_LAYOUT.chatBar.narrowRightPx - (fabRight + HUD_LAYOUT.fab.narrowSizePx);
+    expect({
+      barLeavesFab: railClearance > 0,
+      fabBottom: declaration(HANDLE, "bottom", NARROW_QUERY),
+    }).toEqual({
+      barLeavesFab: true,
+      fabBottom: `calc(max(${FAB_NARROW_BOTTOM_PX}px, env(safe-area-inset-bottom)) + var(--fab-lift))`,
+    });
   });
 
   it("th-css-stagger: メニューの時間と遅延は、契約の値（260ms と 20ms）と同じ", () => {

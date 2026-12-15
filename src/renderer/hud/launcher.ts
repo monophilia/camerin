@@ -1,4 +1,4 @@
-import { HUD_LAYOUT, LAUNCHER_ITEMS, LAUNCHER_SECTIONS, PANEL_GROUPS, PANEL_IDS, UI_ATTRIBUTE, UI_MARKS } from "../../contract/types";
+import { HUD_LAYOUT, LAUNCHER_ITEMS, LAUNCHER_PANEL_IDS, LAUNCHER_SECTIONS, PANEL_GROUPS, UI_ATTRIBUTE, UI_MARKS } from "../../contract/types";
 import type { OrcaLinkState, PanelGroup, PanelId } from "../../contract/types";
 import { createIcon } from "./icons";
 
@@ -93,7 +93,7 @@ export const createLauncher = (
 
   const createRows = (group: PanelGroup): readonly HTMLElement[] => [
     make(doc, "span", { class: "launcher-heading", "aria-hidden": "true" }, [doc.createTextNode(LAUNCHER_SECTIONS[group])]),
-    ...PANEL_IDS.filter((panel) => LAUNCHER_ITEMS[panel].group === group).map(createItem),
+    ...LAUNCHER_PANEL_IDS.filter((panel) => LAUNCHER_ITEMS[panel].group === group).map(createItem),
   ];
 
   const createBadge = (text: string): HTMLElement =>
