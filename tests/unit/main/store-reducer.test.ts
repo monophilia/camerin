@@ -12,6 +12,7 @@ import type {
   Result,
   RssNewsInput,
   ScheduleItem,
+  Settings,
   StoreData,
   StoreFailure,
   StoreMutation,
@@ -351,5 +352,21 @@ describe("store-reducer", () => {
       updated.settings.weather.cityLabel,
       applyMutation(EMPTY_STORE, { op: "settings.update", settings: broken }, now, newId),
     ]).toEqual(["大阪", { ok: false, code: "store-invalid-input" }]);
+  });
+
+  it("RSS の URL は上限ちょうどの件数なら更新でき、上限 + 1 件は store-limit-exceeded。件数が上限以内で形が誤っていれば store-invalid-input", () => {
+    const withFeeds = (count: number): Settings => ({
+      ...DEFAULT_SETTINGS,
+      news: { feedUrls: range(count).map((n) => `https://example.com/feed/${n}`) },
+    });
+    const update = (settings: Settings): Result<StoreData, StoreFailure> =>
+      applyMutation(EMPTY_STORE, { op: "settings.update", settings }, now, newId);
+    const broken: Settings = { ...withFeeds(STORE_LIMITS.feedUrls), voice: { ...DEFAULT_SETTINGS.voice, volume: Number.NaN } };
+
+    expect([
+      update(withFeeds(STORE_LIMITS.feedUrls)).ok,
+      update(withFeeds(STORE_LIMITS.feedUrls + 1)),
+      update(broken),
+    ]).toEqual([true, { ok: false, code: "store-limit-exceeded" }, { ok: false, code: "store-invalid-input" }]);
   });
 });

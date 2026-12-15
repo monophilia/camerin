@@ -20,7 +20,10 @@ export const messageBound = (chatId: string): Bound<ChatMessage> => ({
 
 export const withOrca = (store: StoreData, orca: Partial<OrcaData>): StoreData => ({ ...store, orca: { ...store.orca, ...orca } });
 
-export const appendBounded = <T>(list: readonly T[], item: T, bound: Bound<T>): Result<readonly T[], "store-limit-exceeded"> => {
+export const exceedsRejectBound = <T>(list: readonly T[], bound: Bound<T>): boolean =>
+  bound.policy === "reject" && list.length > bound.limit;
+
+export const appendBounded =<T>(list: readonly T[], item: T, bound: Bound<T>): Result<readonly T[], "store-limit-exceeded"> => {
   const { limit, policy, inScope = () => true, droppable = () => false } = bound;
   if (list.filter(inScope).length < limit) return { ok: true, value: [...list, item] };
   const victim =

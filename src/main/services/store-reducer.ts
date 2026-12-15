@@ -8,13 +8,14 @@ import type {
   Result,
   RssNewsInput,
   ScheduleItem,
+  Settings,
   StoreData,
   StoreFailure,
   StoreMutation,
 } from "../../contract/types";
 import { oneOf } from "../../shared/guards/primitives";
 import { isStoreData } from "../../shared/guards/store";
-import { type Bound, NEWS_BOUND, SCHEDULE_BOUND, appendBounded, messageBound, withOrca } from "./store-lists";
+import { type Bound, NEWS_BOUND, SCHEDULE_BOUND, appendBounded, exceedsRejectBound, messageBound, withOrca } from "./store-lists";
 
 type Applied = Result<StoreData, StoreFailure>;
 type Mutation<Op extends StoreMutation["op"]> = Extract<StoreMutation, { readonly op: Op }>;
@@ -24,6 +25,7 @@ const REQUEST_BOUND: Bound<RequestItem> = {
   policy: LIST_OVERFLOW.requests,
   droppable: (request) => request.status === "done",
 };
+const FEED_URL_BOUND: Bound<string> = { limit: STORE_LIMITS.feedUrls, policy: LIST_OVERFLOW.feedUrls };
 const OUTBOX_BOUND: Bound<OutboxEntry> = {
   limit: STORE_LIMITS.outbox,
   policy: LIST_OVERFLOW.outbox,
@@ -191,6 +193,9 @@ const ingestRss = (store: StoreData, mutation: Mutation<"news.ingest-rss">, newI
   return news.ok ? ok({ ...store, news: news.value }) : news;
 };
 
+const updateSettings = (store: StoreData, settings: Settings): Applied =>
+  exceedsRejectBound(settings.news.feedUrls, FEED_URL_BOUND) ? fail("store-limit-exceeded") : ok({ ...store, settings });
+
 const apply = (store: StoreData, mutation: StoreMutation, now: Date, newId: () => string): Applied => {
   switch (mutation.op) {
     case "schedule.add":
@@ -214,7 +219,7 @@ const apply = (store: StoreData, mutation: StoreMutation, now: Date, newId: () =
     case "news.ingest-rss":
       return ingestRss(store, mutation, newId);
     case "settings.update":
-      return ok({ ...store, settings: mutation.settings });
+      return updateSettings(store, mutation.settings);
   }
 };
 
