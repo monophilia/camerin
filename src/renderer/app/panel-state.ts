@@ -53,15 +53,17 @@ const writeDraft = (field: Field, draft: Draft): void => {
     for (const option of options) option.toggleAttribute("selected", option.value === draft.value);
     return;
   }
-  if (field instanceof HTMLTextAreaElement) {
-    field.replaceChildren(field.ownerDocument.createTextNode(draft.value));
-    return;
-  }
-  if (field.type === "checkbox" || field.type === "radio") {
+  if (field instanceof HTMLInputElement && (field.type === "checkbox" || field.type === "radio")) {
     field.toggleAttribute("checked", draft.checked);
     return;
   }
-  field.setAttribute("value", draft.value);
+  if (field.selectionStart === null) {
+    field.setAttribute("value", draft.value);
+    return;
+  }
+  if (field.value === draft.value) return;
+  field.setRangeText(draft.value, 0, field.value.length, "end");
+  field.dispatchEvent(new Event("input", { bubbles: true }));
 };
 
 const focusWith = (field: Field, draft: Draft): void => {
@@ -84,16 +86,7 @@ export const capturePanelState = (frame: HTMLElement): PanelState => {
   };
 };
 
-export const omitPanelFields = (state: PanelState, names: readonly string[]): PanelState => {
-  const omitted = (key: string): boolean => names.some((name) => key.startsWith(`${name}#`));
-  return {
-    fields: new Map(Array.from(state.fields).filter(([key]) => !omitted(key))),
-    focused: state.focused !== null && omitted(state.focused) ? null : state.focused,
-    scrolls: state.scrolls,
-  };
-};
-
-export const restorePanelState =(frame: HTMLElement, state: PanelState): void => {
+export const restorePanelState = (frame: HTMLElement, state: PanelState): void => {
   for (const [key, field] of keyedFields(frame)) {
     const draft = state.fields.get(key);
     if (draft === undefined) continue;

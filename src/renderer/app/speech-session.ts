@@ -34,8 +34,6 @@ const INTERRUPTS: Readonly<Record<SpeechTrigger["kind"], boolean>> = {
   "panel-open": true,
   "weather-open": true,
   "news-reaction": true,
-  "request-created": true,
-  "request-replied": false,
   notice: false,
   "question-asked": false,
   "chat-replied": false,
