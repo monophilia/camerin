@@ -1,22 +1,15 @@
-import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { readFile, rename, rm, writeFile } from "node:fs/promises";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { MCP } from "../../contract/types";
+import { replaceFileDurably } from "./durable-file";
 
 const BEARER_PREFIX = "Bearer ";
 
 const writeNewToken = async (dir: string): Promise<string> => {
-  const file = join(dir, MCP.tokenFile);
-  const temp = `${file}.${randomUUID()}.tmp`;
   const token = randomBytes(MCP.tokenBytes).toString("base64url");
-  try {
-    await writeFile(temp, token, { encoding: "utf8", mode: MCP.tokenFileMode });
-    await rename(temp, file);
-    return token;
-  } catch (error) {
-    await rm(temp, { force: true }).catch(() => undefined);
-    throw error;
-  }
+  await replaceFileDurably(join(dir, MCP.tokenFile), token, MCP.tokenFileMode);
+  return token;
 };
 
 export const loadOrCreateToken = async (dir: string): Promise<string> => {

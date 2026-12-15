@@ -5,6 +5,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { EMPTY_STORE } from "../../src/contract/types";
 import type { StoreData } from "../../src/contract/types";
 import { createFileStore } from "../../src/main/adapters/file-store";
+import { observeFileSyncs } from "../helpers/file-sync";
 
 const STORE_FILE = "store.json";
 
@@ -53,6 +54,20 @@ describe("createFileStore", () => {
     expect([result, backups.length]).toEqual([{ ok: true, value: null }, 1]);
     expect(kept).toEqual([content]);
     expect(names).not.toContain(STORE_FILE);
+  });
+
+  it("ts-file-store-durable: 保存は、一時ファイルを同期（fsync）してから store.json へ置き換える", async () => {
+    const dir = await makeDir();
+    const listings = await observeFileSyncs(dir);
+    const store = createFileStore(dir);
+
+    await store.write(saved);
+
+    expect(listings).toHaveLength(1);
+    expect(listings[0]?.some((name) => name.startsWith(`${STORE_FILE}.`) && name.endsWith(".tmp"))).toBe(true);
+    expect(listings[0]).not.toContain(STORE_FILE);
+    expect(await readdir(dir)).toEqual([STORE_FILE]);
+    expect(await store.read()).toEqual({ ok: true, value: saved });
   });
 
   it("ts-file-store-io: 書き込めないフォルダへの書き込みは store-io。元のファイルは読み戻せる", async () => {

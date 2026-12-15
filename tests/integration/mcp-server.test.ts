@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { request } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -11,6 +11,7 @@ import { MCP, ORCA_LINK, TTS } from "../../src/contract/types";
 import type { LogFields, Logger, McpToolFailure, McpToolName, McpToolOutputs, Result } from "../../src/contract/types";
 import { createMcpHttpServer } from "../../src/main/adapters/mcp-server";
 import { loadOrCreateToken, regenerateToken, tokenMatches } from "../../src/main/adapters/mcp-token";
+import { observeFileSyncs } from "../helpers/file-sync";
 
 type Handlers = Parameters<typeof createMcpHttpServer>[0]["handlers"];
 type Limits = Parameters<typeof createMcpHttpServer>[0]["limits"];
@@ -224,6 +225,24 @@ describe("mcp-token", () => {
 
     expect([again, regenerated === first, (await readFile(file, "utf8")).trim()]).toEqual([first, false, regenerated]);
     expect([(await stat(file)).mode & 0o777, await loadOrCreateToken(dir)]).toEqual([0o600, regenerated]);
+  });
+});
+
+describe("mcp-token durable", () => {
+  it.each([
+    { name: "初回の作成", write: loadOrCreateToken },
+    { name: "作り直し", write: regenerateToken },
+  ])("ts-mcp-token-durable: トークンの書き込み（$name）は、一時ファイルを同期（fsync）してからトークンのファイルへ置き換える", async ({ write }) => {
+    const dir = await makeDir();
+    const listings = await observeFileSyncs(dir);
+
+    const token = await write(dir);
+
+    expect(listings).toHaveLength(1);
+    expect(listings[0]?.some((name) => name.startsWith(`${MCP.tokenFile}.`) && name.endsWith(".tmp"))).toBe(true);
+    expect(listings[0]).not.toContain(MCP.tokenFile);
+    expect((await readFile(join(dir, MCP.tokenFile), "utf8")).trim()).toBe(token);
+    expect(await readdir(dir)).toEqual([MCP.tokenFile]);
   });
 });
 

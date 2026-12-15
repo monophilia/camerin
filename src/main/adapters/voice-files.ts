@@ -1,9 +1,10 @@
-import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, readFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { ASSET_PATHS } from "../../contract/types";
 import type { Json, VoiceFiles, VoiceManifest } from "../../contract/types";
 import { isVoiceManifest } from "../../shared/guards/layout";
+import { replaceFileDurably } from "./durable-file";
 
 const EMPTY_MANIFEST: VoiceManifest = { version: 1, engine: "aivis", entries: [] };
 
@@ -40,14 +41,11 @@ export const createVoiceFiles = (assetRoot: string, cacheDir: string): VoiceFile
     },
     readCache: (key) => readBytes(cacheFile(key)),
     writeCache: async (key, wav) => {
-      const file = cacheFile(key);
-      const temp = `${file}.${randomUUID()}.tmp`;
       try {
         await mkdir(cacheDir, { recursive: true });
-        await writeFile(temp, wav);
-        await rename(temp, file);
+        await replaceFileDurably(cacheFile(key), wav);
       } catch {
-        await rm(temp, { force: true }).catch(() => undefined);
+        return;
       }
     },
   };

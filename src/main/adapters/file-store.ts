@@ -1,8 +1,8 @@
-import { randomUUID } from "node:crypto";
-import { readFile, rename, rm, writeFile } from "node:fs/promises";
+import { readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import type { Json, Result, StoreData } from "../../contract/types";
 import { isStoreData } from "../../shared/guards/store";
+import { replaceFileDurably } from "./durable-file";
 
 type FileStore = {
   read(): Promise<Result<StoreData | null, "store-io">>;
@@ -37,13 +37,10 @@ export const createFileStore = (dir: string): FileStore => {
       }
     },
     write: async (store) => {
-      const temp = join(dir, `${STORE_FILE}.${randomUUID()}.tmp`);
       try {
-        await writeFile(temp, JSON.stringify(store), "utf8");
-        await rename(temp, file);
+        await replaceFileDurably(file, JSON.stringify(store));
         return { ok: true, value: true };
       } catch {
-        await rm(temp, { force: true }).catch(() => undefined);
         return { ok: false, code: "store-io" };
       }
     },

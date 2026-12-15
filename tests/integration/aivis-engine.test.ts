@@ -12,6 +12,7 @@ import { ASSET_PATHS, FIXED_LINES, TTS } from "../../src/contract/types";
 import { createAivisEngine } from "../../src/main/adapters/aivis-engine";
 import { spawnEngine } from "../../src/main/adapters/engine-process";
 import { createVoiceFiles } from "../../src/main/adapters/voice-files";
+import { observeFileSyncs } from "../helpers/file-sync";
 
 type AudioQueryMode = "ok" | "status-500" | "hang";
 
@@ -199,6 +200,23 @@ describe("createVoiceFiles", () => {
 
     expect([(await files.manifest()).entries.length, await files.readCache(key)]).toEqual([0, wav]);
     expect((await readdir(cacheDir)).toSorted()).toEqual([`${sha256(key)}.wav`, `${sha256("../../outside")}.wav`].toSorted());
+  });
+
+  it("ts-voice-files-durable: キャッシュの書き込みは、一時ファイルを同期（fsync）してから置き換える", async () => {
+    const cacheDir = join(await makeDir(), "voice-cache");
+    await mkdir(cacheDir);
+    const listings = await observeFileSyncs(cacheDir);
+    const files = createVoiceFiles(await makeDir(), cacheDir);
+    const key = "greet-morning:10";
+    const wav = Uint8Array.from([1, 2, 3, 4]);
+
+    await files.writeCache(key, wav);
+
+    expect(listings).toHaveLength(1);
+    expect(listings[0]?.some((name) => name.startsWith(`${sha256(key)}.wav.`) && name.endsWith(".tmp"))).toBe(true);
+    expect(listings[0]).not.toContain(`${sha256(key)}.wav`);
+    expect(await readdir(cacheDir)).toEqual([`${sha256(key)}.wav`]);
+    expect(await files.readCache(key)).toEqual(wav);
   });
 
   it.each([
