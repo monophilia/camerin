@@ -528,7 +528,7 @@ describe("store-reducer", () => {
   });
 
   it("tm-reducer-settings-display: settings.update は、display.framing を含めて設定を置き換える", () => {
-    const chest: Settings = { ...DEFAULT_SETTINGS, display: { framing: "chest" } };
+    const chest: Settings = { ...DEFAULT_SETTINGS, display: { ...DEFAULT_SETTINGS.display, framing: "chest" } };
 
     const next = unwrap(applyMutation(EMPTY_STORE, { op: "settings.update", settings: chest }, now, newId));
 

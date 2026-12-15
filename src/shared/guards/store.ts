@@ -5,6 +5,8 @@ import {
   FRAMING_PREFERENCES,
   ITEM_STATUSES,
   LEGACY_STORE_KEYS,
+  MODEL_NAME,
+  MODEL_SOURCES,
   NEWS_SOURCES,
   NOTICE_KINDS,
   OUTBOX_STATES,
@@ -15,6 +17,7 @@ import {
 import type {
   ChatMessage,
   Json,
+  ModelRef,
   NewsItem,
   OrcaChat,
   OrcaData,
@@ -84,6 +87,12 @@ const within =
   (value): value is number =>
     isFiniteNumber(value) && isWithinBounds(value, bounds);
 
+const MODEL_ID = new RegExp(MODEL_NAME.pattern);
+
+const isModelId: Guard<string> = (value): value is string => typeof value === "string" && MODEL_ID.test(value);
+
+const isModelRef = shape<ModelRef>({ source: oneOf(MODEL_SOURCES), id: isModelId });
+
 export const isSettings = shape<Settings>({
   voice: shape<Settings["voice"]>({
     enabled: isBoolean,
@@ -105,7 +114,7 @@ export const isSettings = shape<Settings>({
   news: shape<Settings["news"]>({ feedUrls: listOf(limited("feedUrls"), STORE_LIMITS.feedUrls) }),
   mcp: shape<Settings["mcp"]>({ enabled: isBoolean, port: within(PORT_BOUNDS) }),
   orca: shape<Settings["orca"]>({ appPath: limited("appPath"), botName: limited("botName") }),
-  display: shape<Settings["display"]>({ framing: oneOf(FRAMING_PREFERENCES) }),
+  display: shape<Settings["display"]>({ framing: oneOf(FRAMING_PREFERENCES), model: isModelRef }),
 });
 
 const isOrcaItem = shape<OrcaItem>({
@@ -249,6 +258,14 @@ const withoutRequestEntries = (outbox: Json): Json => (Array.isArray(outbox) ? o
 const COMPAT_STEPS: readonly CompatStep[] = [
   withoutLegacyKeys,
   (root) => withChild(root, "settings", whenObject((settings) => withMissingKey(settings, "display", DEFAULT_SETTINGS.display))),
+  (root) =>
+    withChild(
+      root,
+      "settings",
+      whenObject((settings) =>
+        withChild(settings, "display", whenObject((display) => withMissingKey(display, "model", DEFAULT_SETTINGS.display.model))),
+      ),
+    ),
   (root) => withMissingKey(root, "todos", []),
   (root) =>
     withChild(
