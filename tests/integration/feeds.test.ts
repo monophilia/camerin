@@ -145,6 +145,10 @@ const OK_URL = "https://example.com/ok.xml";
 const DOWN_URL = "https://example.com/down.xml";
 const MISSING_URL = "https://example.com/missing.xml";
 const HUGE_URL = "https://example.com/huge.xml";
+const OLD_URL = "https://example.com/old.xml";
+const MOVED_URL = "https://example.com/new.xml";
+
+const redirectTo = (location: string): Response => new Response(null, { status: 301, headers: { location } });
 
 const respondByUrl: Responder = (url) => {
   switch (url) {
@@ -178,7 +182,74 @@ describe("createRssFetcher", () => {
     const requested = stub.calls.map(({ url }) => url);
     expect(requested).toEqual(["https://example.com/feed.xml"]);
     expect(result).toEqual({ ok: true, value: [{ url: "https://example.com/feed.xml", xml: "<rss/>" }] });
-    expect(stub.calls.map(({ init }) => init)).toEqual([{ redirect: "error", signal: expect.any(AbortSignal) }]);
+    expect(stub.calls.map(({ init }) => init)).toEqual([{ redirect: "manual", signal: expect.any(AbortSignal) }]);
+  });
+
+  it("ts-rss-redirect: https への 301 を追い、リダイレクト先の本文を、設定した URL のフィードとして返す", async () => {
+    const stub = stubFetch((url) => (url === OLD_URL ? redirectTo(MOVED_URL) : new Response("<rss/>")));
+    const fetcher = rssFetcher([OLD_URL], stub.fetch);
+
+    const result = await fetcher.fetch();
+
+    expect(stub.calls.map(({ url }) => url)).toEqual([OLD_URL, MOVED_URL]);
+    expect(result).toEqual({ ok: true, value: [{ url: OLD_URL, xml: "<rss/>" }] });
+  });
+
+  it("ts-rss-redirect: 相対の Location は、要求した URL を基準に解決して追う", async () => {
+    const stub = stubFetch((url) => (url === OLD_URL ? redirectTo("/moved/feed.xml") : new Response("<rss/>")));
+    const fetcher = rssFetcher([OLD_URL], stub.fetch);
+
+    const result = await fetcher.fetch();
+
+    expect(stub.calls.map(({ url }) => url)).toEqual([OLD_URL, "https://example.com/moved/feed.xml"]);
+    expect(result.ok).toBe(true);
+  });
+
+  it.each([
+    { name: "http の URL", location: "http://example.com/moved.xml" },
+    { name: "https 以外の scheme", location: "ftp://example.com/moved.xml" },
+  ])("ts-rss-redirect: Location が $name なら、そのフィードは失敗し、https 以外へは要求しない", async ({ location }) => {
+    const stub = stubFetch((url) => (url === OLD_URL ? redirectTo(location) : new Response("<rss/>")));
+    const fetcher = rssFetcher([OLD_URL], stub.fetch);
+
+    const result = await fetcher.fetch();
+
+    expect(result).toEqual({ ok: false, code: "feed-network" });
+    expect(stub.calls.map(({ url }) => url)).toEqual([OLD_URL]);
+  });
+
+  it("ts-rss-redirect: Location の無いリダイレクトは、そのフィードの失敗", async () => {
+    const stub = stubFetch(() => new Response(null, { status: 301 }));
+    const fetcher = rssFetcher([OLD_URL], stub.fetch);
+
+    expect(await fetcher.fetch()).toEqual({ ok: false, code: "feed-network" });
+    expect(stub.calls).toHaveLength(1);
+  });
+
+  it("ts-rss-redirect: 3 回までは追い、4 回目のリダイレクトは追わずに、そのフィードの失敗", async () => {
+    const hops = (count: number): Responder => (url) => {
+      const index = Number(new URL(url).searchParams.get("hop") ?? 0);
+      return index < count ? redirectTo(`${OLD_URL}?hop=${index + 1}`) : new Response("<rss/>");
+    };
+    const withinLimit = stubFetch(hops(3));
+    const overLimit = stubFetch(hops(4));
+
+    const reached = await rssFetcher([OLD_URL], withinLimit.fetch).fetch();
+    const refused = await rssFetcher([OLD_URL], overLimit.fetch).fetch();
+
+    expect([reached.ok, withinLimit.calls.length]).toEqual([true, 4]);
+    expect([refused, overLimit.calls.length]).toEqual([{ ok: false, code: "feed-network" }, 4]);
+  });
+
+  it("ts-rss-redirect: タイムアウトはリダイレクトを含めた全体で 1 つの signal を共有する", async () => {
+    const stub = stubFetch((url) => (url === OLD_URL ? redirectTo(MOVED_URL) : new Response("<rss/>")));
+
+    await rssFetcher([OLD_URL], stub.fetch).fetch();
+
+    const signals = stub.calls.map(({ init }) => init?.signal);
+    expect(signals).toHaveLength(2);
+    expect(signals[0]).toBeInstanceOf(AbortSignal);
+    expect(signals[1]).toBe(signals[0]);
   });
 
   it("ts-rss-network: 設定した RSS のすべてが失敗すると feed-network。1 つでも取れれば、取れたものだけを返す", async () => {

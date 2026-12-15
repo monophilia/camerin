@@ -4,11 +4,30 @@ import { readBoundedText } from "./bounded-body";
 
 type Deps = { settings(): Settings["news"]; fetch: typeof fetch };
 
+const MAX_REDIRECTS = 3;
+const REDIRECT_STATUSES: readonly number[] = [301, 302, 303, 307, 308];
+
 const isHttps = (url: string): boolean => URL.canParse(url) && new URL(url).protocol === "https:";
+
+const redirectTarget = (response: Response, from: string): string | null => {
+  const location = response.headers.get("location");
+  if (location === null || !URL.canParse(location, from)) return null;
+  const target = new URL(location, from).href;
+  return isHttps(target) ? target : null;
+};
+
+const requestFollowing = async (deps: Deps, url: string, signal: AbortSignal, redirectsLeft: number): Promise<Response | null> => {
+  const response = await deps.fetch(url, { signal, redirect: "manual" });
+  if (!REDIRECT_STATUSES.includes(response.status)) return response;
+  await response.body?.cancel();
+  const target = redirectTarget(response, url);
+  return target === null || redirectsLeft === 0 ? null : requestFollowing(deps, target, signal, redirectsLeft - 1);
+};
 
 const loadFeed = async (deps: Deps, url: string): Promise<RawFeed | null> => {
   try {
-    const response = await deps.fetch(url, { signal: AbortSignal.timeout(NEWS_FEED.fetchTimeoutMs), redirect: "error" });
+    const response = await requestFollowing(deps, url, AbortSignal.timeout(NEWS_FEED.fetchTimeoutMs), MAX_REDIRECTS);
+    if (response === null) return null;
     if (!response.ok) {
       await response.body?.cancel();
       return null;
