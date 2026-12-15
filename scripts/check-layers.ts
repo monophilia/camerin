@@ -195,8 +195,16 @@ const listTsFiles = (root: string): readonly string[] =>
       : [],
   );
 
-const checkLayers = (root: string): readonly Violation[] =>
-  listTsFiles(root).flatMap((file) => checkFile(root, file));
+const emptyRootViolation = (root: string): Violation => ({
+  file: root,
+  line: 1,
+  message: existsSync(root) ? "src/ と scripts/ に検査する .ts ファイルが無い" : "--root が存在しない",
+});
+
+const checkLayers = (root: string): readonly Violation[] => {
+  const files = listTsFiles(root);
+  return files.length === 0 ? [emptyRootViolation(root)] : files.flatMap((file) => checkFile(root, file));
+};
 
 const { values } = parseArgs({ args: process.argv.slice(2), options: { root: { type: "string" } } });
 const violations = checkLayers(resolve(values.root ?? join(import.meta.dirname, "..")));

@@ -133,4 +133,14 @@ describe("層の向きと import の検査", () => {
     expect(result.output).toContain("scripts/tool.ts:1");
     expect(result.output).toContain("scripts/tool.ts:2");
   });
+
+  it.each([
+    { name: "存在しない --root", target: () => join(makeRoot({}), "missing") },
+    { name: ".ts ファイルが 1 つも無い --root", target: () => makeRoot({ "README.md": ["# readme"] }) },
+  ])("g-layers: $name は理由を出して exit 1", ({ target }) => {
+    const result = run(target());
+
+    expect(result.exitCode).toBe(1);
+    expect(result.output).not.toBe("");
+  });
 });
