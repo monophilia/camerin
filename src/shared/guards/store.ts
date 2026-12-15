@@ -8,9 +8,6 @@ import {
   NEWS_SOURCES,
   NOTICE_KINDS,
   OUTBOX_STATES,
-  REQUEST_KINDS,
-  REQUEST_PRIORITIES,
-  REQUEST_STATUSES,
   STORE_LIMITS,
   TASK_STATES,
   TTS_ENGINE_IDS,
@@ -27,11 +24,10 @@ import type {
   OrcaQuestionOption,
   OrcaTask,
   OutboxEntry,
-  RequestItem,
-  RequestReply,
   ScheduleItem,
   Settings,
   StoreData,
+  TodoItem,
 } from "../../contract/types";
 import {
   type Bounds,
@@ -74,18 +70,13 @@ const isNewsItem = shape<NewsItem>({
   reactionText: nullable(limited("reactionText")),
 });
 
-const isRequestReply = shape<RequestReply>({ at: limited("at"), text: limited("text") });
-
-const isRequestItem = shape<RequestItem>({
+const isTodoItem = shape<TodoItem>({
   id: limited("id"),
   title: limited("title"),
-  kind: oneOf(REQUEST_KINDS),
-  priority: oneOf(REQUEST_PRIORITIES),
-  detail: limited("detail"),
+  memo: limited("memo"),
+  done: isBoolean,
   createdAt: limited("createdAt"),
-  status: oneOf(REQUEST_STATUSES),
-  claimedBy: nullable(limited("claimedBy")),
-  replies: listOf(isRequestReply, STORE_LIMITS.repliesPerRequest),
+  sentAt: nullable(limited("sentAt")),
 });
 
 const within =
@@ -100,6 +91,11 @@ export const isSettings = shape<Settings>({
     engine: oneOf(TTS_ENGINE_IDS),
     enginePath: limited("enginePath"),
     speakerStyleId: nullable(within(STYLE_BOUNDS)),
+    irodori: shape<Settings["voice"]["irodori"]>({
+      binaryPath: limited("binaryPath"),
+      modelPath: limited("modelPath"),
+      voiceFilePath: limited("voiceFilePath"),
+    }),
   }),
   weather: shape<Settings["weather"]>({
     latitude: within(LATITUDE_BOUNDS),
@@ -108,7 +104,7 @@ export const isSettings = shape<Settings>({
   }),
   news: shape<Settings["news"]>({ feedUrls: listOf(limited("feedUrls"), STORE_LIMITS.feedUrls) }),
   mcp: shape<Settings["mcp"]>({ enabled: isBoolean, port: within(PORT_BOUNDS) }),
-  orca: shape<Settings["orca"]>({ appPath: limited("appPath") }),
+  orca: shape<Settings["orca"]>({ appPath: limited("appPath"), botName: limited("botName") }),
   display: shape<Settings["display"]>({ framing: oneOf(FRAMING_PREFERENCES) }),
 });
 
@@ -178,18 +174,6 @@ const isChatMessage = shape<ChatMessage>({
 type OutboxOf<K extends OutboxEntry["kind"]> = Extract<OutboxEntry, { readonly kind: K }>;
 
 const OUTBOX_GUARDS: { readonly [K in OutboxEntry["kind"]]: Guard<OutboxOf<K>> } = {
-  request: shape<OutboxOf<"request">>({
-    id: limited("id"),
-    kind: literal("request"),
-    state: oneOf(OUTBOX_STATES),
-    createdAt: limited("createdAt"),
-    requestId: limited("requestId"),
-    chatId: nullable(limited("chatId")),
-    title: limited("title"),
-    requestKind: oneOf(REQUEST_KINDS),
-    priority: oneOf(REQUEST_PRIORITIES),
-    detail: limited("detail"),
-  }),
   answer: shape<OutboxOf<"answer">>({
     id: limited("id"),
     kind: literal("answer"),
@@ -241,26 +225,58 @@ const isJsonObject = (value: Json): value is JsonObject => typeof value === "obj
 
 const legacyKeys: readonly string[] = LEGACY_STORE_KEYS;
 
-const withDefaultDisplay = (settings: Json): Json =>
-  isJsonObject(settings) && !Object.hasOwn(settings, "display") ? { ...settings, display: DEFAULT_SETTINGS.display } : settings;
+type CompatStep = (root: JsonObject) => JsonObject;
 
-const normalizeEntry = ([key, entry]: readonly [string, Json]): readonly [string, Json] =>
-  key === "settings" ? [key, withDefaultDisplay(entry)] : [key, entry];
+const withoutLegacyKeys: CompatStep = (root) => Object.fromEntries(Object.entries(root).filter(([key]) => !legacyKeys.includes(key)));
+
+const withMissingKey = (target: JsonObject, key: string, fallback: Json): JsonObject =>
+  Object.hasOwn(target, key) ? target : { ...target, [key]: fallback };
+
+const withChild = (target: JsonObject, key: string, change: (child: Json) => Json): JsonObject => {
+  const child = Object.hasOwn(target, key) ? target[key] : undefined;
+  return child === undefined ? target : { ...target, [key]: change(child) };
+};
+
+const whenObject =
+  (change: (child: JsonObject) => Json) =>
+  (child: Json): Json =>
+    isJsonObject(child) ? change(child) : child;
+
+const isRequestEntry = (entry: Json): boolean => isJsonObject(entry) && entry["kind"] === "request";
+
+const withoutRequestEntries = (outbox: Json): Json => (Array.isArray(outbox) ? outbox.filter((entry) => !isRequestEntry(entry)) : outbox);
+
+const COMPAT_STEPS: readonly CompatStep[] = [
+  withoutLegacyKeys,
+  (root) => withChild(root, "settings", whenObject((settings) => withMissingKey(settings, "display", DEFAULT_SETTINGS.display))),
+  (root) => withMissingKey(root, "todos", []),
+  (root) =>
+    withChild(
+      root,
+      "settings",
+      whenObject((settings) =>
+        withChild(settings, "orca", whenObject((orca) => withMissingKey(orca, "botName", DEFAULT_SETTINGS.orca.botName))),
+      ),
+    ),
+  (root) => withChild(root, "orca", whenObject((orca) => withChild(orca, "outbox", withoutRequestEntries))),
+  (root) =>
+    withChild(
+      root,
+      "settings",
+      whenObject((settings) =>
+        withChild(settings, "voice", whenObject((voice) => withMissingKey(voice, "irodori", DEFAULT_SETTINGS.voice.irodori))),
+      ),
+    ),
+];
 
 export const normalizeStoreJson = (value: Json): Json =>
-  isJsonObject(value)
-    ? Object.fromEntries(
-        Object.entries(value)
-          .filter(([key]) => !legacyKeys.includes(key))
-          .map(normalizeEntry),
-      )
-    : value;
+  isJsonObject(value) ? COMPAT_STEPS.reduce((root, step) => step(root), value) : value;
 
 export const isStoreData = shape<StoreData>({
   version: literal(1),
   schedule: listOf(isScheduleItem, STORE_LIMITS.schedule),
   news: listOf(isNewsItem, STORE_LIMITS.news),
-  requests: listOf(isRequestItem, STORE_LIMITS.requests),
+  todos: listOf(isTodoItem, STORE_LIMITS.todos),
   settings: isSettings,
   orca: isOrcaData,
 });
