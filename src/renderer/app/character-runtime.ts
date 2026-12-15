@@ -79,9 +79,19 @@ export const createCharacterRuntime = (scene: SceneHandles, deps: RuntimeDeps): 
     executor.current = applyClick(executor.current, envOf());
   };
 
+  const onVisibilityChange = (): void => {
+    if (deps.canvas.ownerDocument.visibilityState === "hidden") {
+      session.hold();
+      return;
+    }
+    session.release();
+  };
+
   return {
     start: () => {
       deps.canvas.addEventListener("click", onCanvasClick);
+      deps.canvas.ownerDocument.addEventListener("visibilitychange", onVisibilityChange);
+      onVisibilityChange();
       scene.run(frame);
     },
     applyPresence: (notice) => {

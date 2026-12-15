@@ -23,6 +23,8 @@ export type SpeechSession = {
   tick(dtMs: number): void;
   speaking(): boolean;
   discard(): void;
+  hold(): void;
+  release(): void;
 };
 
 const INTERRUPTS: Readonly<Record<SpeechTrigger["kind"], boolean>> = {
@@ -43,6 +45,7 @@ export const createSpeechSession = (deps: SessionDeps): SpeechSession => {
   const current: { current: Slot | null } = { current: null };
   const playing: { current: Slot | null } = { current: null };
   const waiting: { current: readonly Entry[] } = { current: [] };
+  const held = { current: false };
 
   const settle = (slot: Slot): void => {
     if (current.current !== slot) return;
@@ -71,7 +74,7 @@ export const createSpeechSession = (deps: SessionDeps): SpeechSession => {
   };
 
   const pump = (): void => {
-    if (current.current !== null) return;
+    if (held.current || current.current !== null) return;
     const [next, ...rest] = waiting.current;
     if (next === undefined) return;
     waiting.current = rest;
@@ -83,11 +86,17 @@ export const createSpeechSession = (deps: SessionDeps): SpeechSession => {
     pump();
   };
 
-  const interrupt = (entry: Entry): void => {
+  const displace = (): void => {
     const displaced = current.current;
     const requeued = displaced !== null && playing.current !== displaced && !displaced.entry.interrupts;
     if (requeued) waiting.current = [displaced.entry, ...waiting.current];
+    current.current = null;
+    playing.current = null;
     deps.player.stop();
+  };
+
+  const interrupt = (entry: Entry): void => {
+    displace();
     begin(entry);
   };
 
@@ -95,8 +104,16 @@ export const createSpeechSession = (deps: SessionDeps): SpeechSession => {
     request: (trigger) => {
       if (!deps.canSpeak()) return;
       const interrupts = INTERRUPTS[trigger.kind];
-      const place = interrupts ? interrupt : enqueue;
+      const place = interrupts && !held.current ? interrupt : enqueue;
       place({ payload: deps.fetchSpeech(trigger), interrupts });
+    },
+    hold: () => {
+      held.current = true;
+      displace();
+    },
+    release: () => {
+      held.current = false;
+      pump();
     },
     push: (payload) => {
       if (!deps.canSpeak()) return;

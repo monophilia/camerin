@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_ROOM_LAYOUT,
   EMPTY_ORCA,
@@ -154,6 +154,7 @@ const createStudio = () => {
     payloadOf,
     clock,
     audioStops: (): number => playbacks.filter((playback) => playback.stoppedMs !== null).length,
+    startedTexts: (): readonly string[] => playbacks.map((playback) => playback.text),
     finishedTexts: (): readonly string[] =>
       playbacks
         .filter((playback) => playback.stoppedMs !== null && playback.stoppedMs - playback.startedMs >= LINE_MS)
@@ -487,6 +488,41 @@ describe("renderer の組み立て: セリフの再生", () => {
     clickCanvas();
     await advance(5000);
     expect(studio.finishedTexts().slice(-2)).toEqual([FIXED_LINES["tap-1"].text, "二つ目"]);
+  });
+});
+
+describe("renderer の組み立て: ページの表示状態とセリフ", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const setVisibility = (state: "hidden" | "visible"): void => {
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+
+  it("ページが非表示（最小化など）になると、再生中のセリフを止める。待っていたセリフは残り、表示に戻ると続きが流れる", async () => {
+    const { studio, api, advance } = await boot({ presence: AUTO });
+    api.emit.push(studio.payloadOf("一つ目"));
+    api.emit.push(studio.payloadOf("二つ目"));
+    await advance(300);
+    setVisibility("hidden");
+    await flush();
+    const whileHidden = [studio.audioStops(), studio.finishedTexts()];
+    setVisibility("visible");
+    await advance(3000);
+    expect([whileHidden, studio.finishedTexts()]).toEqual([[1, []], ["二つ目"]]);
+  });
+
+  it("ページが非表示の間に届いたセリフは、表示に戻るまで再生されない", async () => {
+    const { studio, api, advance } = await boot({ presence: AUTO });
+    setVisibility("hidden");
+    api.emit.push(studio.payloadOf("非表示の間の知らせ"));
+    await flush();
+    const whileHidden = studio.startedTexts();
+    setVisibility("visible");
+    await advance(3000);
+    expect([whileHidden, studio.finishedTexts()]).toEqual([[], ["非表示の間の知らせ"]]);
   });
 });
 
