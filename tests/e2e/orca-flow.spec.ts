@@ -1,5 +1,6 @@
 import { LAUNCHER_ITEMS, MCP, ORCA_ONLY_UI, UI_MARKS } from "../../src/contract/types";
-import type { OrcaItem, McpToolInputs } from "../../src/contract/types";
+import type { McpToolInputs, OrcaItem } from "../../src/contract/types";
+import { captureLayouts } from "./helpers/layout-shots";
 import { expect, freePort, test, ui } from "./helpers/room";
 
 const ITEM: OrcaItem = {
@@ -28,19 +29,26 @@ const QUESTION: McpToolInputs["ask_question"] = {
 const ORCA_LAUNCHERS = ORCA_ONLY_UI.filter((mark) => mark.startsWith(UI_MARKS.launcherItemPrefix));
 const READY_WAIT_MS = 15000;
 
-test("te-orca-flow: MCP を有効にすると接続した bot の item と質問がスタックに出て、カードで回答すると bot が回収して受領できる", async ({ launchRoom, connectBot }) => {
-  const { page, openManually, windowVisible, readToken, problems } = await launchRoom();
+test("te-orca-flow: 未接続では Orca の UI が 0 件で、設定から MCP を有効にして接続すると Orca の項目と質問カードが出て、回答できる", async ({
+  launchRoom,
+  connectBot,
+}) => {
+  const room = await launchRoom();
+  const { page, openManually, windowVisible, readToken, problems } = room;
+  const handle = page.locator(ui(UI_MARKS.launcherHandle));
   const panel = page.locator(ui(UI_MARKS.panel));
   const stack = page.locator(ui("item-stack"));
   const questionCard = page.locator(ui("question-card"));
+  const orcaUiCount = async (): Promise<number> =>
+    (await Promise.all(ORCA_ONLY_UI.map((mark) => page.locator(ui(mark)).count()))).reduce((sum, count) => sum + count, 0);
   const port = await freePort();
 
   await openManually();
   await expect.poll(windowVisible).toBe(true);
-  await expect(page.locator(ui(UI_MARKS.launcherHandle))).toBeVisible();
-  for (const mark of ORCA_ONLY_UI) await expect(page.locator(ui(mark))).toHaveCount(0);
+  await expect(handle).toBeVisible();
+  expect(await orcaUiCount()).toBe(0);
 
-  await page.locator(ui(UI_MARKS.launcherHandle)).click();
+  await handle.click();
   await page.locator(ui(`${UI_MARKS.launcherItemPrefix}settings`)).click();
   await expect(panel).toHaveAccessibleName(LAUNCHER_ITEMS.settings.title);
   await panel.locator('input[name="mcp-enabled"]').check();
@@ -50,15 +58,23 @@ test("te-orca-flow: MCP を有効にすると接続した bot の item と質問
     .poll(() => fetch(`http://${MCP.host}:${port}${MCP.path}`).then((response) => response.status, () => 0), { timeout: READY_WAIT_MS })
     .toBe(401);
   await page.locator(ui(UI_MARKS.panelClose)).click();
-  for (const mark of ORCA_ONLY_UI) await expect(page.locator(ui(mark))).toHaveCount(0);
+  await expect(panel).toHaveCount(0);
+  const before = await orcaUiCount();
 
   const bot = await connectBot(port, await readToken());
+  await handle.click();
   for (const mark of ORCA_LAUNCHERS) await expect(page.locator(ui(mark))).toBeVisible();
+  const launchersShown = (await Promise.all(ORCA_LAUNCHERS.map((mark) => page.locator(ui(mark)).isVisible()))).every(Boolean);
+  await handle.click();
+  await expect(handle).toHaveAttribute("aria-expanded", "false");
 
   await bot.call("sync_items", { items: [ITEM] });
   await bot.call("ask_question", QUESTION);
   await expect(stack).toBeVisible();
   await expect(questionCard).toContainText(QUESTION.text);
+  const cardShown = (await stack.isVisible()) && ((await questionCard.textContent()) ?? "").includes(QUESTION.text);
+
+  await captureLayouts(room, "orca");
 
   await questionCard.locator('input[name="option"][value="0"]').check();
   await questionCard.locator('button[name="answer"]').click();
@@ -67,11 +83,18 @@ test("te-orca-flow: MCP を有効にすると接続した bot の item と質問
     .poll(async () => (await bot.call("pull_outbox", { limit: MCP.pullOutboxMax })).entries.length, { timeout: READY_WAIT_MS })
     .toBe(1);
   const pulled = await bot.call("pull_outbox", { limit: MCP.pullOutboxMax });
-  expect(pulled.entries.map((e) => (e.kind === "answer" ? [e.kind, e.questionId, e.selected] : [e.kind]))).toEqual([["answer", "q1", [0]]]);
+  const pulledAnswers = pulled.entries.map((entry) => (entry.kind === "answer" ? [entry.kind, entry.questionId, entry.selected] : [entry.kind]));
+  expect(pulledAnswers).toEqual([["answer", "q1", [0]]]);
 
-  expect(await bot.call("ack_outbox", { ids: pulled.entries.map((e) => e.id) })).toEqual({ acked: 1 });
+  expect(await bot.call("ack_outbox", { ids: pulled.entries.map((entry) => entry.id) })).toEqual({ acked: 1 });
   await expect(questionCard).toHaveCount(0);
-  expect((await bot.call("pull_outbox", { limit: MCP.pullOutboxMax })).entries).toEqual([]);
+  const remaining = (await bot.call("pull_outbox", { limit: MCP.pullOutboxMax })).entries;
+  expect(remaining).toEqual([]);
 
-  expect(problems).toEqual([]);
+  expect({ before, afterConnect: launchersShown && cardShown, answered: pulledAnswers.length === 1 && remaining.length === 0, problems }).toEqual({
+    before: 0,
+    afterConnect: true,
+    answered: true,
+    problems: [],
+  });
 });
