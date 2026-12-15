@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { LIPSYNC } from "../../../src/contract/types";
-import type { AudioPlayback, AudioPort, Expression, SpeechPayload, VisemeWeights } from "../../../src/contract/types";
+import type { AudioPlayback, AudioPort, Expression, PhonemeTimeline, SpeechPayload, VisemeWeights } from "../../../src/contract/types";
 import { createSpeechPlayer } from "../../../src/renderer/speech/player";
 import { bandEnergy, rmsOf } from "../../../src/renderer/speech/web-audio";
 
@@ -131,6 +131,21 @@ describe("セリフの再生: 音声", () => {
     await player.play(payloadOf({ wav: WAV }));
     advance(player, 1000);
     expect([mouth.some(isOpen), player.speaking()]).toEqual([true, false]);
+  });
+
+  it("音声を鳴らせない時は、時刻表があっても文字からの口パクに切り替えて最後まで進む", async () => {
+    const timeline: PhonemeTimeline = { cues: [{ startSec: 0, endSec: 0.05, viseme: "viseme_ee" }] };
+    const { player, mouth } = createHarness(createFakeAudio(null).audio);
+    await player.play(payloadOf({ wav: WAV, timeline }));
+    advance(player, 100);
+    const midway = player.speaking();
+    advance(player, 1000);
+    expect([midway, mouth.some((weights) => weights.viseme_ee > 0), mouth.some((weights) => weights.viseme_oh > 0), player.speaking()]).toEqual([
+      true,
+      false,
+      true,
+      false,
+    ]);
   });
 });
 

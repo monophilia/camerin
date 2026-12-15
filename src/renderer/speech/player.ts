@@ -27,9 +27,9 @@ type Line = {
 const CLOSED: VisemeWeights = { viseme_aa: 0, viseme_ih: 0, viseme_ou: 0, viseme_ee: 0, viseme_oh: 0 };
 
 const driverOf = (payload: SpeechPayload, playback: AudioPlayback | null): LipSyncDriver => {
+  if (playback === null) return createTextDriver(payload.text);
   if (payload.timeline !== null) return createTimelineDriver(payload.timeline);
-  if (playback !== null) return createAnalyserDriver(() => playback.read());
-  return createTextDriver(payload.text);
+  return createAnalyserDriver(() => playback.read());
 };
 
 const isFinished = (line: Line, elapsedSec: number): boolean =>
