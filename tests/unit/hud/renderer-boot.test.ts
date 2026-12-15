@@ -597,6 +597,32 @@ describe("renderer の組み立て: 「Orca を開く」", () => {
   });
 });
 
+describe("renderer の組み立て: 通知のパネルの既読", () => {
+  const readAllCount = (mutations: readonly StoreMutation[]): number =>
+    mutations.filter((mutation) => mutation.op === "notice.read-all").length;
+
+  it("ランチャーから通知のパネルを開くと、未読があれば notice.read-all を 1 回だけ渡し、未読が無ければ渡さない", async () => {
+    const unread = await boot({ store: storeWith({ notices: [notice("n1", false), notice("n2", true)] }), link: "connected" });
+    click("launcher:notices");
+    await flush();
+    const whenUnread = readAllCount(unread.api.mutations);
+    const allRead = await boot({ store: storeWith({ notices: [notice("n1", true)] }), link: "connected" });
+    click("launcher:notices");
+    await flush();
+    expect([whenUnread, readAllCount(allRead.api.mutations)]).toEqual([1, 0]);
+  });
+
+  it("通知のパネルを開いたまま非表示になった後に届いた未読の通知は、既読にならない", async () => {
+    const { api } = await boot({ link: "connected", presence: MANUAL });
+    click("launcher:notices");
+    await flush();
+    api.emit.presence(HIDDEN);
+    api.emit.store(storeWith({ notices: [notice("n1", false)] }));
+    await flush();
+    expect(readAllCount(api.mutations)).toBe(0);
+  });
+});
+
 describe("renderer の組み立て: 開いているパネルの描き直し", () => {
   const CHAT_STORE = storeWith({ chats: [chat("c1", true), chat("c2", false)], messages: [] });
 

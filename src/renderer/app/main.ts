@@ -196,6 +196,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     await prepare(panel);
     if (mine !== openTicket.current || !canOpen(panel)) return;
     draw(panel, null);
+    if (panel === "notices" && unreadNotices(store.current) > 0) mutate({ op: "notice.read-all" });
     requestSpeech({ kind: "panel-open", panel });
     if (panel === "news") await refreshNews();
   };

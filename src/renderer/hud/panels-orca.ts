@@ -140,7 +140,6 @@ const noticeRow = (entry: OrcaNotice): HTMLElement =>
   ]);
 
 const noticesPanel = (notices: readonly OrcaNotice[], actions: OrcaPanelActions): readonly HTMLElement[] => {
-  if (notices.some((entry) => !entry.read)) actions.mutate({ op: "notice.read-all" });
   const rows = notices.toReversed().map(noticeRow);
   return [rows.length === 0 ? empty(LABELS.noticesEmpty) : make("ul", { class: "panel-list" }, rows), openButton(actions)];
 };
