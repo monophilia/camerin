@@ -46,6 +46,8 @@ type ModelFolderCheck = {
   readonly hasBackground: boolean;
 };
 
+type BackgroundCheck = { readonly present: boolean; readonly violations: readonly ModelViolation[] };
+
 type RangeName = keyof typeof RIG_PARAM_RANGES;
 
 type Slot = { readonly name: string; readonly range: RangeName; readonly value: number };
@@ -392,11 +394,11 @@ const checkImages = async (model: RigModel, port: ModelFolderPort): Promise<read
   return (await scanImages(paths, 0, port, { violations: [], total: 0 })).violations;
 };
 
-const checkBackground = async (port: ModelFolderPort): Promise<{ readonly present: boolean; readonly violations: readonly ModelViolation[] }> => {
+export const checkBackgroundFile = async (port: ModelFolderPort, file: string): Promise<BackgroundCheck> => {
   const limits = RIG_ASSET.background;
-  const read = await readBounded(port, MODEL_FILES.background, limits.maxBytes);
+  const read = await readBounded(port, file, limits.maxBytes);
   if (read.kind === "missing") return { present: false, violations: [] };
-  const invalid = (detail: string) => ({ present: true, violations: [violation(MODEL_FILES.background, "background-invalid", detail)] });
+  const invalid = (detail: string) => ({ present: true, violations: [violation(file, "background-invalid", detail)] });
   if (read.kind === "too-large") return invalid(`${read.size} バイトは上限 ${limits.maxBytes} バイトを超える`);
   const header = headerOf(read.bytes);
   if (header?.kind !== "jpeg") return invalid("JPEG でない");
@@ -404,6 +406,8 @@ const checkBackground = async (port: ModelFolderPort): Promise<{ readonly presen
     ? invalid(`${header.width}×${header.height} は上限 ${limits.maxWidthPx}×${limits.maxHeightPx} を超える`)
     : { present: true, violations: [] };
 };
+
+const checkBackground = (port: ModelFolderPort): Promise<BackgroundCheck> => checkBackgroundFile(port, MODEL_FILES.background);
 
 const stopped = (reason: ModelViolation): ModelFolderCheck => ({ violations: [reason], meta: null, hasBackground: false });
 

@@ -2,11 +2,9 @@ import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import type { Stats } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ASSET_PATHS, MODEL_CATALOG, MODEL_FILES, RIG_ASSET } from "../src/contract/types";
+import { ASSET_PATHS, MODEL_CATALOG, MODEL_FILES } from "../src/contract/types";
 import type { ModelViolation } from "../src/contract/types";
-import { readImageHeader } from "../src/shared/image-header";
-import type { ImageHeader } from "../src/shared/image-header";
-import { checkModelFolder } from "../src/shared/model/check";
+import { checkBackgroundFile, checkModelFolder } from "../src/shared/model/check";
 import type { ModelFileRead, ModelFolderPort } from "../src/shared/model/check";
 
 type Finding = { readonly model: string; readonly violation: ModelViolation };
@@ -45,28 +43,10 @@ const checkModel = async (modelsRoot: string, name: string): Promise<readonly Fi
   return violations.map((violation) => ({ model: name, violation }));
 };
 
-const headerOf = (bytes: Uint8Array): ImageHeader | null => {
-  try {
-    return readImageHeader(bytes);
-  } catch {
-    return null;
-  }
-};
-
-const backgroundInvalid = (detail: string): readonly ModelViolation[] => [
-  { file: ASSET_PATHS.defaultBackground, kind: "background-invalid", detail },
-];
-
 const checkDefaultBackground = async (assetRoot: string): Promise<readonly ModelViolation[]> => {
-  const limits = RIG_ASSET.background;
-  const read = await attempt(() => readLimited(join(assetRoot, ASSET_PATHS.defaultBackground), limits.maxBytes), MISSING);
-  if (read.kind === "missing") return backgroundInvalid("ファイルが無い");
-  if (read.kind === "too-large") return backgroundInvalid(`${read.size} バイトは上限 ${limits.maxBytes} バイトを超える`);
-  const header = headerOf(read.bytes);
-  if (header?.kind !== "jpeg") return backgroundInvalid("JPEG でない");
-  return header.width > limits.maxWidthPx || header.height > limits.maxHeightPx
-    ? backgroundInvalid(`${header.width}×${header.height} は上限 ${limits.maxWidthPx}×${limits.maxHeightPx} を超える`)
-    : [];
+  const realRoot = await attempt(() => realpath(assetRoot), assetRoot);
+  const { present, violations } = await checkBackgroundFile(folderPort(dirname(realRoot), basename(realRoot)), ASSET_PATHS.defaultBackground);
+  return present ? violations : [{ file: ASSET_PATHS.defaultBackground, kind: "background-invalid", detail: "ファイルが無い" }];
 };
 
 const listModels = async (modelsRoot: string): Promise<readonly string[]> => {
