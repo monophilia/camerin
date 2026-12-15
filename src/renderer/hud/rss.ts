@@ -1,17 +1,8 @@
 import { FIELD_CHAR_LIMITS, NEWS_FEED } from "../../contract/types";
 import type { RawFeed, RssNewsInput } from "../../contract/types";
+import { truncateTail } from "../../shared/lines";
 
 const WEB_PROTOCOLS: readonly string[] = ["https:", "http:"];
-
-const isHighSurrogate = (unit: number): boolean => unit >= 0xd800 && unit <= 0xdbff;
-
-const isLowSurrogate = (unit: number): boolean => unit >= 0xdc00 && unit <= 0xdfff;
-
-const truncateTail = (text: string, max: number): string => {
-  if (text.length <= max) return text;
-  const splitsPair = isHighSurrogate(text.charCodeAt(max - 1)) && isLowSurrogate(text.charCodeAt(max));
-  return text.slice(0, splitsPair ? max - 1 : max);
-};
 
 const childrenNamed = (parent: Element, name: string): readonly Element[] =>
   Array.from(parent.children).filter((child) => child.tagName === name);
