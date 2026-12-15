@@ -1,6 +1,7 @@
 import { EMPTY_STORE, LAUNCHER_ITEMS, UI_ATTRIBUTE, UI_MARKS, UI_MESSAGES } from "../../contract/types";
 import type {
   AudioPort,
+  IpcFailure,
   McpInfo,
   OrcaLinkState,
   PanelId,
@@ -11,6 +12,7 @@ import type {
   SpeechPayload,
   SpeechTrigger,
   StoreData,
+  StoreFailure,
   StoreMutation,
   WeatherView,
 } from "../../contract/types";
@@ -42,6 +44,7 @@ const NO_MCP: McpInfo = { state: "disabled", url: "", token: "" };
 
 const LABELS = {
   orcaMissing: "Orca.app が見つかりませんでした。設定でパスを確かめてください。",
+  storeFailed: "保存できませんでした。",
 } as const;
 
 const CHAT_BOUND_FIELDS: readonly string[] = ["chat-text", "request-chat"];
@@ -80,16 +83,22 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     character.current?.requestSpeech(trigger);
   };
 
+  const send = async (mutation: StoreMutation): Promise<Result<StoreData, StoreFailure | IpcFailure>> => {
+    const reply = await api.storeMutate(mutation);
+    if (!reply.ok && reply.code === "store-io") shell.setBubble(LABELS.storeFailed, false);
+    return reply;
+  };
+
   const createRequest = async (mutation: StoreMutation): Promise<void> => {
     const known = new Set(store.current.requests.map((request) => request.id));
-    const reply = await api.storeMutate(mutation);
+    const reply = await send(mutation);
     if (!reply.ok) return;
     const created = reply.value.requests.find((request) => !known.has(request.id));
     if (created !== undefined) requestSpeech({ kind: "request-created", requestId: created.id });
   };
 
   const mutate = (mutation: StoreMutation): void => {
-    void (mutation.op === "request.create" ? createRequest(mutation) : api.storeMutate(mutation));
+    void (mutation.op === "request.create" ? createRequest(mutation) : send(mutation));
   };
 
   const fetchSpeech = async (trigger: SpeechTrigger): Promise<SpeechPayload | null> => {

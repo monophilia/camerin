@@ -721,6 +721,30 @@ describe("renderer の組み立て: 依頼の作成", () => {
   });
 });
 
+describe("renderer の組み立て: 保存の失敗", () => {
+  const addSchedule = async (code: StoreFailure | IpcFailure) => {
+    const harness = await boot();
+    harness.api.mutateReply.current = () => ({ ok: false, code });
+    click("launcher:schedule");
+    await flush();
+    const title = field("title");
+    if (title !== null) title.value = "会議";
+    document.querySelector<HTMLElement>('[name="add"]')?.click();
+    await flush();
+    return harness;
+  };
+
+  it("予定の追加が store-io で失敗すると、吹き出しに保存できなかった旨が出る", async () => {
+    const { api } = await addSchedule("store-io");
+    expect([api.mutations.map((mutation) => mutation.op), text("bubble")]).toEqual([["schedule.add"], "保存できませんでした。"]);
+  });
+
+  it("予定の追加がほかの失敗コード（store-limit-exceeded）で失敗した時は、吹き出しに出さない", async () => {
+    await addSchedule("store-limit-exceeded");
+    expect(text("bubble")).toBe("");
+  });
+});
+
 describe("renderer の組み立て: 「Orca を開く」", () => {
   it("開く操作が orca-app-missing を返すと、吹き出しに見つからなかった旨が出る。成功した時は出ない", async () => {
     const { api } = await boot({ store: ORCA_STORE, link: "connected" });
