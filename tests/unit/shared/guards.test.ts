@@ -319,6 +319,16 @@ describe("保存データの型ガード", () => {
   it("ts-settings-framing: display.framing が 3 つの値のどれでもない設定は型ガードを通らない", () => {
     expect(isSettings({ ...DEFAULT_SETTINGS, display: { framing: "full" } })).toBe(false);
   });
+
+  it("tsh-store-model-guard: display.model は、id が MODEL_NAME.pattern に合い source が builtin か user の時だけ型ガードを通る", () => {
+    const withModel = (model: object): unknown => ({ ...DEFAULT_SETTINGS, display: { framing: "auto", model } });
+    const valid = (id: string, source = "builtin"): boolean => isSettings(withModel({ source, id }));
+    const id64 = "a".repeat(64);
+    const id65 = "a".repeat(65);
+    expect([valid(id64), valid(id65), valid("../x")]).toEqual([true, false, false]);
+    expect([valid(id64, "user"), valid(""), valid("violet-gothic", "remote")]).toEqual([true, false, false]);
+    expect(isSettings({ ...DEFAULT_SETTINGS, display: { framing: "auto" } })).toBe(false);
+  });
 });
 
 describe("保存データの正規化", () => {
@@ -330,6 +340,22 @@ describe("保存データの正規化", () => {
   it("ts-store-normalize-display: settings に display が無い古い保存データは、正規化で既定の画角（auto）が入る", () => {
     const normalized = normalizeStoreJson({ ...fullStore, settings: settingsWithoutDisplay });
     expect(normalized).toHaveProperty(["settings", "display"], DEFAULT_SETTINGS.display);
+  });
+
+  it("tsh-store-compat-model: display に model の無い古い保存データは、model が DEFAULT_MODEL になり、framing と version は変わらない", () => {
+    const legacy: Json = { ...fullStore, settings: { ...fullStore.settings, display: { framing: "chest" } } };
+    const normalized = storeOrNull(normalizeStoreJson(legacy));
+    expect(normalized?.settings.display).toEqual({ framing: "chest", model: DEFAULT_MODEL });
+    expect(normalized?.version).toBe(1);
+    const withoutDisplay = storeOrNull(normalizeStoreJson({ ...fullStore, settings: settingsWithoutDisplay }));
+    expect(withoutDisplay?.settings.display.model).toEqual(DEFAULT_MODEL);
+  });
+
+  it("tsh-store-compat-model: display に model が在る保存データは、補いで変わらず、形が合わない model は補わずに型ガードを通らない", () => {
+    const userModel = { source: "user", id: "my-model" };
+    const withModel = (model: Json): Json => ({ ...fullStore, settings: { ...fullStore.settings, display: { framing: "chest", model } } });
+    expect(storeOrNull(normalizeStoreJson(withModel(userModel)))?.settings.display.model).toEqual(userModel);
+    expect(isStoreData(normalizeStoreJson(withModel({ source: "user", id: "../x" })))).toBe(false);
   });
 
   it("ts-store-normalize-keep: 正規化は、いまの形の保存データを変えず、引数を書き換えない", () => {
