@@ -1,17 +1,18 @@
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LAUNCHER, ORCA_ONLY_UI, UI_ATTRIBUTE, UI_MARKS } from "../../../src/contract/types";
+import { LAUNCHER_SECTIONS, ORCA_ONLY_UI, PANEL_IDS, UI_ATTRIBUTE, UI_MARKS, WEATHER_ICONS } from "../../../src/contract/types";
 import type { PanelId } from "../../../src/contract/types";
+import { createIcon } from "../../../src/renderer/hud/icons";
 import { createLauncher } from "../../../src/renderer/hud/launcher";
 import { createHudShell } from "../../../src/renderer/hud/shell";
 
-const CSS_PATH = resolve(dirname(fileURLToPath(import.meta.url)), "../../../src/renderer/hud/hud.css");
-
 const selectorOf = (mark: string): string => `[${UI_ATTRIBUTE}="${mark}"]`;
 
+const itemMark = (panel: PanelId): string => `${UI_MARKS.launcherItemPrefix}${panel}`;
+
 const textOf = (scope: ParentNode, mark: string): string | null => scope.querySelector(selectorOf(mark))?.textContent ?? null;
+
+const textsOf = (scope: ParentNode, mark: string): readonly (string | null)[] =>
+  Array.from(scope.querySelectorAll(selectorOf(mark)), (element) => element.textContent);
 
 const itemMarks = (scope: ParentNode): readonly (string | null)[] =>
   Array.from(scope.querySelectorAll(`[${UI_ATTRIBUTE}^="${UI_MARKS.launcherItemPrefix}"]`), (element) =>
@@ -24,16 +25,19 @@ const paragraph = (text: string): HTMLElement => {
   return element;
 };
 
-const pressEscape = (): void => {
-  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+const pressKey = (init: KeyboardEventInit): void => {
+  document.dispatchEvent(new KeyboardEvent("keydown", init));
 };
 
-const transitionProperties = (css: string): readonly string[] =>
-  Array.from(css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/(?<![\w-])transition(-property)?\s*:\s*([^;}]+)/g)).flatMap((match) =>
-    (match[2] ?? "")
-      .split(/,(?![^(]*\))/)
-      .map((part) => (match[1] === undefined ? (part.trim().split(/\s+/)[0] ?? "") : part.trim())),
-  );
+const pressEscape = (): void => {
+  pressKey({ key: "Escape" });
+};
+
+const click = (scope: ParentNode, mark: string): void => {
+  scope.querySelector<HTMLElement>(selectorOf(mark))?.click();
+};
+
+const focusedMark = (): string | null => document.activeElement?.getAttribute(UI_ATTRIBUTE) ?? null;
 
 const newRoot = (): HTMLElement => {
   const root = document.createElement("div");
@@ -66,6 +70,13 @@ describe("hud shell", () => {
     expect([textOf(root, UI_MARKS.clock), textOf(root, UI_MARKS.date)]).toEqual(["09:06", "2026年12月16日（水）"]);
   });
 
+  it("時計・日付・吹き出しは、上部の HUD の 1 つの入れ物の中に在る", () => {
+    const root = newRoot();
+    createHudShell(root, () => new Date());
+    const parts = [UI_MARKS.clock, UI_MARKS.date, UI_MARKS.bubble].map((mark) => root.querySelector(selectorOf(mark)));
+    expect(parts.every((element) => element?.closest(".top-hud") instanceof HTMLElement)).toBe(true);
+  });
+
   it("パネルは同時に 1 つだけ開き、Escape で閉じる", () => {
     const root = newRoot();
     const shell = createHudShell(root, () => new Date());
@@ -87,9 +98,31 @@ describe("hud shell", () => {
     const shell = createHudShell(root, () => new Date());
     const onClosed = vi.fn();
     shell.onPanelClosed(onClosed);
-    shell.openPanel("weather", [paragraph("天気の中身")]);
+    shell.openPanel("settings", [paragraph("設定の中身")]);
     root.querySelector<HTMLElement>(selectorOf(UI_MARKS.panelClose))?.click();
     expect([shell.openedPanel(), onClosed.mock.calls.length]).toEqual([null, 1]);
+  });
+
+  it("パネルを開いている間だけパネルの幕が在り、幕を押すとパネルが閉じる", () => {
+    const root = newRoot();
+    const shell = createHudShell(root, () => new Date());
+    const backdrops = (): number => root.querySelectorAll(selectorOf(UI_MARKS.panelBackdrop)).length;
+    shell.openPanel("schedule", [paragraph("予定の中身")]);
+    const whileOpen = backdrops();
+    click(root, UI_MARKS.panelBackdrop);
+    const afterClick = shell.openedPanel();
+    const afterClose = backdrops();
+    expect({ whileOpen, afterClick, afterClose }).toEqual({ whileOpen: 1, afterClick: null, afterClose: 0 });
+  });
+
+  it("IME の変換中の Esc では、メニューもパネルも閉じない", () => {
+    const root = newRoot();
+    const shell = createHudShell(root, () => new Date());
+    const launcher = createLauncher(root, { onSelect: vi.fn(), onOpen: vi.fn() });
+    click(root, UI_MARKS.launcherHandle);
+    shell.openPanel("schedule", [paragraph("予定の中身")]);
+    pressKey({ key: "Escape", isComposing: true });
+    expect([launcher.isOpen(), shell.openedPanel()]).toEqual([true, "schedule"]);
   });
 
   it("吹き出しに渡した HTML の文字列は、要素にならず文字として出る", () => {
@@ -104,61 +137,118 @@ describe("hud launcher", () => {
   const makeLauncher = () => {
     const root = newRoot();
     const onSelect = vi.fn<(panel: PanelId) => void>();
-    const onHide = vi.fn<() => void>();
-    const launcher = createLauncher(root, { onSelect, onHide });
-    return { root, onSelect, onHide, launcher };
+    const onOpen = vi.fn<() => void>();
+    const launcher = createLauncher(root, { onSelect, onOpen });
+    return { root, onSelect, onOpen, launcher };
   };
 
-  it("取っ手を押すとランチャーが開き、もう一度押すと閉じる。項目を押すとそのパネルが選ばれる", () => {
-    const { root, onSelect } = makeLauncher();
-    const handle = root.querySelector<HTMLElement>(selectorOf(UI_MARKS.launcherHandle));
-    handle?.click();
-    const expandedAfterFirst = handle?.getAttribute("aria-expanded");
-    root.querySelector<HTMLElement>(selectorOf(`${UI_MARKS.launcherItemPrefix}schedule`))?.click();
-    const selected = onSelect.mock.calls.map(([panel]) => panel);
-    handle?.click();
-    const expandedAfterSecond = handle?.getAttribute("aria-expanded");
-    expect([expandedAfterFirst, expandedAfterSecond, selected]).toEqual(["true", "false", ["schedule"]]);
+  const menuOf = (root: ParentNode): HTMLElement | null => root.querySelector<HTMLElement>(selectorOf(UI_MARKS.launcherMenu));
+
+  const handleOf = (root: ParentNode): HTMLElement | null => root.querySelector<HTMLElement>(selectorOf(UI_MARKS.launcherHandle));
+
+  it("未接続では 予定・ニュース・設定 の 3 項目、接続中は タスク・通知・依頼チャット を足した 6 項目で、天気とログインと「閉じる」は無い", () => {
+    const { root, launcher } = makeLauncher();
+    const disconnected = itemMarks(root);
+    launcher.setLink("connected");
+    const connected = itemMarks(root).length;
+    const removed = ["launcher:weather", "launcher:login", "launcher-hide"].flatMap((mark) => [...root.querySelectorAll(selectorOf(mark))]).length;
+    expect({ disconnected, connected, removed }).toEqual({
+      disconnected: ["launcher:schedule", "launcher:news", "launcher:settings"],
+      connected: 6,
+      removed: 0,
+    });
   });
 
-  it("未接続ではローカルの 5 項目だけ、接続中は Orca の 3 項目も出る", () => {
+  it("接続中に未読が在っても、未接続にすると Orca の見出し・項目・バッジが DOM から無くなる", () => {
     const { root, launcher } = makeLauncher();
+    launcher.setLink("connected");
+    launcher.setBadge(3);
     launcher.setLink("disconnected");
-    const marksWhenDisconnected = itemMarks(root);
-    const orcaMarksWhenDisconnected = ORCA_ONLY_UI.filter((mark) => root.querySelector(selectorOf(mark)) !== null);
-    launcher.setLink("connected");
-    const marksWhenConnected = itemMarks(root);
-    expect([marksWhenDisconnected, marksWhenConnected.length]).toEqual([
-      ["launcher:schedule", "launcher:news", "launcher:weather", "launcher:login", "launcher:settings"],
-      8,
-    ]);
-    expect(orcaMarksWhenDisconnected).toEqual([]);
+    const badges = root.querySelectorAll(selectorOf(UI_MARKS.badge)).length;
+    expect(ORCA_ONLY_UI.flatMap((mark) => [...root.querySelectorAll(selectorOf(mark))]).length + badges).toBe(0);
+    expect(root.textContent).not.toContain(LAUNCHER_SECTIONS.orca);
   });
 
-  it("通知の項目のバッジは、未読 0 件では出ず、3 件では 3 と出る", () => {
+  it("ボタンを押すとメニューが開き、aria-expanded が true になり、行にボタンに近い順の番号が入る", () => {
+    const { root, onOpen } = makeLauncher();
+    click(root, UI_MARKS.launcherHandle);
+    const menu = menuOf(root);
+    const rows = Array.from(root.querySelectorAll<HTMLElement>(`[${UI_ATTRIBUTE}^="${UI_MARKS.launcherItemPrefix}"]`), (item) =>
+      item.style.getPropertyValue("--row"),
+    );
+    expect({ expanded: handleOf(root)?.getAttribute("aria-expanded"), inert: menu?.inert, rows }).toEqual({
+      expanded: "true",
+      inert: false,
+      rows: ["2", "1", "0"],
+    });
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("幕のクリック、Esc、項目の選択、ボタンの再クリックのどれでも閉じる", () => {
+    const closedAfter = (action: (root: HTMLElement) => void): boolean => {
+      const { root } = makeLauncher();
+      click(root, UI_MARKS.launcherHandle);
+      action(root);
+      return handleOf(root)?.getAttribute("aria-expanded") === "false" && menuOf(root)?.inert === true;
+    };
+    const closedBy = {
+      backdrop: closedAfter((root) => click(root, UI_MARKS.launcherBackdrop)),
+      escape: closedAfter(() => pressEscape()),
+      select: closedAfter((root) => click(root, itemMark("schedule"))),
+      toggle: closedAfter((root) => click(root, UI_MARKS.launcherHandle)),
+    };
+    expect(closedBy).toEqual({ backdrop: true, escape: true, select: true, toggle: true });
+  });
+
+  it("閉じている間はメニューが inert で、開くと先頭の項目へ、Esc で閉じるとボタンへフォーカスが移る", () => {
+    const { root } = makeLauncher();
+    const inertWhenClosed = menuOf(root)?.inert;
+    click(root, UI_MARKS.launcherHandle);
+    const focusOnOpen = focusedMark();
+    pressEscape();
+    const focusOnEscape = focusedMark();
+    expect({ inertWhenClosed, focusOnOpen, focusOnEscape }).toEqual({
+      inertWhenClosed: true,
+      focusOnOpen: "launcher:schedule",
+      focusOnEscape: "launcher-handle",
+    });
+  });
+
+  it("未読が 0 件ならバッジは無く、3 件ならボタンに 3 と通知の項目に点、10 件ならボタンに 9+。未接続にすると消える", () => {
     const { root, launcher } = makeLauncher();
     launcher.setLink("connected");
-    const notices = root.querySelector(selectorOf(`${UI_MARKS.launcherItemPrefix}notices`));
-    launcher.setBadge("notices", 0);
-    const badgeAtZero = notices ? textOf(notices, UI_MARKS.badge) : "項目が無い";
-    launcher.setBadge("notices", 3);
-    const badgeAtThree = notices ? textOf(notices, UI_MARKS.badge) : "項目が無い";
-    expect([badgeAtZero, badgeAtThree]).toEqual([null, "3"]);
+    const badges = (): readonly (string | null)[] => {
+      const handle = handleOf(root);
+      const notices = root.querySelector(selectorOf(itemMark("notices")));
+      return [...(handle ? textsOf(handle, UI_MARKS.badge) : []), ...(notices ? textsOf(notices, UI_MARKS.badge) : [])];
+    };
+    launcher.setBadge(0);
+    const zero = badges();
+    launcher.setBadge(3);
+    const three = badges();
+    launcher.setBadge(10);
+    const ten = badges();
+    launcher.setLink("disconnected");
+    const afterDisconnect = badges();
+    expect([zero, three, ten, afterDisconnect]).toEqual([[], ["3", ""], ["9+", ""], []]);
   });
 
-  it("ランチャーの「閉じる」を押すと、閉じる操作が呼ばれる", () => {
-    const { root, onHide } = makeLauncher();
-    root.querySelector<HTMLElement>(selectorOf(UI_MARKS.launcherHide))?.click();
-    const hideCalls = onHide.mock.calls.length;
-    expect(hideCalls).toBe(1);
+  it("項目を選ぶと、そのパネルの id を知らせる", () => {
+    const { root, onSelect } = makeLauncher();
+    click(root, UI_MARKS.launcherHandle);
+    click(root, itemMark("news"));
+    const selected = onSelect.mock.calls.map(([panel]) => panel);
+    expect(selected).toEqual(["news"]);
   });
 });
 
-describe("hud css", () => {
-  it("スタイルシートの transition が掛かる属性は transform と opacity だけ", () => {
-    const allowed: readonly string[] = LAUNCHER.animatedProperties;
-    const properties = transitionProperties(readFileSync(CSS_PATH, "utf8"));
-    expect(properties.filter((property) => !allowed.includes(property))).toEqual([]);
-    expect(properties).toEqual(expect.arrayContaining([...LAUNCHER.animatedProperties]));
+describe("hud icons", () => {
+  it("6 つのパネルと 12 個の天気のアイコンは、どれも図形を 1 つ以上持つ SVG になる", () => {
+    const names = [...PANEL_IDS, ...WEATHER_ICONS, "menu", "close", "refresh"] as const;
+    const icons = names.map((name) => ({ name, svg: createIcon(document, name) }));
+    const empty = icons.filter(({ svg }) => svg.querySelectorAll("path, circle, line").length === 0).map(({ name }) => name);
+    const styled = icons.filter(({ svg }) => svg.hasAttribute("style") || svg.querySelector("[style]") !== null).map(({ name }) => name);
+    expect(empty).toEqual([]);
+    expect(styled).toEqual([]);
   });
 });

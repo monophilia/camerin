@@ -22,9 +22,11 @@ const setText = (element: HTMLElement, text: string): void => {
   if (element.textContent !== text) element.replaceChildren(element.ownerDocument.createTextNode(text));
 };
 
+type OpenedPanel = { readonly panel: PanelId; readonly frame: HTMLElement; readonly backdrop: HTMLElement };
+
 export const createHudShell = (root: HTMLElement, clock: () => Date) => {
   const doc = root.ownerDocument;
-  const opened: { current: { readonly panel: PanelId; readonly frame: HTMLElement } | null } = { current: null };
+  const opened: { current: OpenedPanel | null } = { current: null };
   const closedListeners: (() => void)[] = [];
 
   const clockBox = doc.createElement("div");
@@ -37,16 +39,25 @@ export const createHudShell = (root: HTMLElement, clock: () => Date) => {
   bubble.setAttribute("role", "status");
   bubble.setAttribute("data-speaking", "false");
 
+  const topHud = doc.createElement("div");
+  topHud.classList.add("top-hud");
+  topHud.append(clockBox, bubble);
+
   const tick = (): void => {
     const now = clock();
     setText(clockElement, timeText(now));
     setText(dateElement, dateText(now));
   };
 
+  const removeOpened = (current: OpenedPanel): void => {
+    current.frame.remove();
+    current.backdrop.remove();
+  };
+
   const closePanel = (): void => {
     const current = opened.current;
     if (current === null) return;
-    current.frame.remove();
+    removeOpened(current);
     opened.current = null;
     for (const listener of closedListeners) listener();
   };
@@ -77,10 +88,10 @@ export const createHudShell = (root: HTMLElement, clock: () => Date) => {
   };
 
   doc.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") closePanel();
+    if (event.key === "Escape" && !event.isComposing) closePanel();
   });
   setInterval(tick, CLOCK_REFRESH_MS);
-  root.append(clockBox, bubble);
+  root.append(topHud);
   tick();
 
   return {
@@ -90,10 +101,13 @@ export const createHudShell = (root: HTMLElement, clock: () => Date) => {
       bubble.setAttribute("data-speaking", String(speaking));
     },
     openPanel(panel: PanelId, content: readonly HTMLElement[]): void {
-      opened.current?.frame.remove();
+      if (opened.current !== null) removeOpened(opened.current);
       const frame = createFrame(panel, content);
-      root.append(frame);
-      opened.current = { panel, frame };
+      const backdrop = markedElement(doc, "div", UI_MARKS.panelBackdrop);
+      backdrop.setAttribute("aria-hidden", "true");
+      backdrop.addEventListener("click", closePanel);
+      root.append(backdrop, frame);
+      opened.current = { panel, frame, backdrop };
     },
     closePanel,
     openedPanel(): PanelId | null {
