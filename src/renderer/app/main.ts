@@ -1,20 +1,21 @@
-import { EMPTY_STORE, LAUNCHER_ITEMS, UI_ATTRIBUTE, UI_MARKS, UI_MESSAGES } from "../../contract/types";
+import { EMPTY_STORE, HUD_LAYOUT, LAUNCHER_ITEMS, STAGE_STATE, UI_ATTRIBUTE, UI_MARKS, UI_MESSAGES } from "../../contract/types";
 import type {
   AudioPort,
   IpcFailure,
   McpInfo,
   OrcaLinkState,
   PanelId,
+  PresenceMode,
+  PresenceNotice,
   PreloadApi,
   Result,
-  SceneBootFailure,
-  SceneHandles,
   SpeechPayload,
   SpeechTrigger,
+  StageBootFailure,
+  StageHandles,
   StoreData,
   StoreFailure,
   StoreMutation,
-  WeatherView,
 } from "../../contract/types";
 import { APP_DISPLAY_NAME } from "../../shared/app-identity";
 import { createItemStack } from "../hud/item-stack";
@@ -25,10 +26,12 @@ import { renderOrcaPanel } from "../hud/panels-orca";
 import type { OrcaPanelActions } from "../hud/panels-orca";
 import { parseFeed } from "../hud/rss";
 import { createHudShell } from "../hud/shell";
+import { createWeatherWidget } from "../hud/weather-widget";
 import { createCharacterRuntime } from "./character-runtime";
 import type { CharacterRuntime } from "./character-runtime";
 import { capturePanelState, omitPanelFields, restorePanelState } from "./panel-state";
 import type { PanelState } from "./panel-state";
+import { createWeatherSession } from "./weather-session";
 
 export type BootDeps = {
   readonly api: PreloadApi;
@@ -37,7 +40,8 @@ export type BootDeps = {
   readonly audio: AudioPort;
   readonly rng: () => number;
   readonly clock: () => Date;
-  bootScene(): Promise<Result<SceneHandles, SceneBootFailure>>;
+  readonly timers: { set(callback: () => void, ms: number): number; clear(handle: number): void };
+  bootStage(): Promise<Result<StageHandles, StageBootFailure>>;
 };
 
 const NO_MCP: McpInfo = { state: "disabled", url: "", token: "" };
@@ -49,7 +53,7 @@ const LABELS = {
 
 const CHAT_BOUND_FIELDS: readonly string[] = ["chat-text", "request-chat"];
 
-const SCENE_REJECTED: Result<SceneHandles, SceneBootFailure> = { ok: false, code: "asset-load-failed" };
+const STAGE_REJECTED: Result<StageHandles, StageBootFailure> = { ok: false, code: "asset-load-failed" };
 
 const isOrcaPanel = (panel: PanelId): boolean => LAUNCHER_ITEMS[panel].group === "orca";
 
@@ -68,7 +72,6 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   showAppTitle(deps.hudRoot.ownerDocument);
   const store: { current: StoreData } = { current: EMPTY_STORE };
   const link: { current: OrcaLinkState } = { current: "disconnected" };
-  const weather: { current: WeatherView | null } = { current: null };
   const mcp: { current: McpInfo } = { current: NO_MCP };
   const selectedChat: { current: string | null } = { current: null };
   const character: { current: CharacterRuntime | null } = { current: null };
@@ -76,6 +79,12 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const redrawTicket = { current: 0 };
   const composing: { current: HTMLElement | null } = { current: null };
   const redrawDeferred = { current: false };
+  const stage: { current: StageHandles | null } = { current: null };
+  const bottomInset = { current: 0 };
+  const presenceMode: { current: PresenceMode } = { current: "hidden" };
+  const hudReady = { current: false };
+  const live = { current: false };
+  const earlyPushes: { current: readonly SpeechPayload[] } = { current: [] };
 
   const shell = createHudShell(deps.hudRoot, deps.clock);
 
@@ -119,15 +128,6 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     }
   };
 
-  const loadWeather = async (): Promise<void> => {
-    try {
-      const reply = await api.weatherGet();
-      weather.current = reply.ok ? reply.value : null;
-    } catch {
-      weather.current = null;
-    }
-  };
-
   const loadMcp = async (): Promise<void> => {
     try {
       mcp.current = await api.mcpInfo();
@@ -156,7 +156,6 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   };
 
   const prepare = (panel: PanelId): Promise<void> => {
-    if (panel === "weather") return loadWeather();
     if (panel === "settings") return loadMcp();
     return Promise.resolve();
   };
@@ -175,6 +174,9 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     copyText: (text) => {
       void navigator.clipboard.writeText(text);
     },
+    hideWindow: () => {
+      void api.windowHide();
+    },
   };
 
   const orcaActions: OrcaPanelActions = {
@@ -191,7 +193,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const contentOf = (panel: PanelId): readonly HTMLElement[] =>
     isOrcaPanel(panel)
       ? renderOrcaPanel(panel, { store: store.current, selectedChatId: selectedChat.current }, orcaActions)
-      : renderLocalPanel(panel, { store: store.current, now: deps.clock(), weather: weather.current, mcp: mcp.current }, localActions);
+      : renderLocalPanel(panel, { store: store.current, now: deps.clock(), mcp: mcp.current }, localActions);
 
   const isComposing = (): boolean => {
     const field = composing.current;
@@ -238,6 +240,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     }
     await prepare(panel);
     if (mine !== openTicket.current || !canOpen(panel)) return;
+    widget.closePopover();
     draw(panel, null);
     if (panel === "notices" && unreadNotices(store.current) > 0) mutate({ op: "notice.read-all" });
     requestSpeech({ kind: "panel-open", panel });
@@ -257,27 +260,20 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     void redrawForStore(false);
   });
 
-  const launcher = createLauncher(deps.hudRoot, {
-    onSelect: (panel) => {
-      void openFromLauncher(panel);
-    },
-    onHide: () => {
-      void api.windowHide();
-    },
-  });
-
-  const itemStack = createItemStack(deps.hudRoot, {
-    answer: (questionId, selected, freeText) => {
-      mutate({ op: "question.answer", questionId, selected, freeText });
-    },
-    openOrca: orcaActions.openOrca,
-  });
+  const applyStackHeight = (px: number): void => {
+    const inset = px > 0 ? px + HUD_LAYOUT.fab.stackGapPx : 0;
+    deps.hudRoot.style.setProperty("--stack-inset", `${inset}px`);
+    bottomInset.current = inset;
+    stage.current?.setBottomInset(inset);
+  };
 
   const applyStore = (next: StoreData): void => {
     const previous = store.current;
     store.current = next;
+    weatherSession.setPlace(next.settings.weather);
+    stage.current?.setFraming(next.settings.display.framing);
     itemStack.render(next.orca, link.current);
-    launcher.setBadge("notices", unreadNotices(next));
+    launcher.setBadge(unreadNotices(next));
     void redrawForStore(mcpSettingsChanged(previous, next));
   };
 
@@ -289,8 +285,80 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     if (state === "disconnected" && opened !== null && isOrcaPanel(opened)) shell.closePanel();
   };
 
-  const scene = await deps.bootScene().catch(() => SCENE_REJECTED);
-  character.current = createCharacterRuntime(scene.ok ? scene.value : null, {
+  const syncWeatherVisibility = (): void => {
+    weatherSession.setVisible(presenceMode.current !== "hidden" && deps.hudRoot.ownerDocument.visibilityState === "visible");
+  };
+
+  const applyPresence = (notice: PresenceNotice): void => {
+    presenceMode.current = notice.mode;
+    character.current?.applyPresence(notice);
+    syncWeatherVisibility();
+  };
+
+  api.onLinkChanged((state) => {
+    if (live.current) applyLink(state);
+  });
+  api.onPresenceChanged((notice) => {
+    if (live.current) applyPresence(notice);
+  });
+  api.onStoreChanged((next) => {
+    if (hudReady.current) applyStore(next);
+  });
+  api.onSpeechPush((payload) => {
+    if (live.current) {
+      character.current?.pushSpeech(payload);
+      return;
+    }
+    earlyPushes.current = [...earlyPushes.current, payload];
+  });
+
+  store.current = await api.storeSnapshot();
+
+  const launcher = createLauncher(deps.hudRoot, {
+    onSelect: (panel) => {
+      void openFromLauncher(panel);
+    },
+    onOpen: () => widget.closePopover(),
+  });
+
+  const itemStack = createItemStack(deps.hudRoot, {
+    answer: (questionId, selected, freeText) => {
+      mutate({ op: "question.answer", questionId, selected, freeText });
+    },
+    openOrca: orcaActions.openOrca,
+    onHeight: applyStackHeight,
+  });
+
+  const widget = createWeatherWidget(deps.hudRoot, {
+    onRefresh: () => weatherSession.refresh(),
+    onRetry: () => weatherSession.retry(),
+    onPopoverOpen: () => {
+      launcher.close();
+      if (weatherSession.current().state !== "loading") requestSpeech({ kind: "weather-open" });
+    },
+  });
+
+  const weatherSession = createWeatherSession({
+    fetch: (refresh) => api.weatherGet(refresh),
+    now: () => deps.clock().getTime(),
+    setTimer: (callback, ms) => deps.timers.set(callback, ms),
+    clearTimer: (handle) => deps.timers.clear(handle),
+    onChange: (view) => widget.render(view),
+  });
+
+  deps.hudRoot.ownerDocument.addEventListener("visibilitychange", syncWeatherVisibility);
+  hudReady.current = true;
+  applyStore(store.current);
+
+  const booted = await deps.bootStage().catch(() => STAGE_REJECTED);
+  const handles = booted.ok ? booted.value : null;
+  stage.current = handles;
+  if (handles !== null) {
+    handles.setFraming(store.current.settings.display.framing);
+    handles.setBottomInset(bottomInset.current);
+  }
+
+  const runtime = createCharacterRuntime(handles, {
     canvas: deps.canvas,
     audio: deps.audio,
     rng: deps.rng,
@@ -298,16 +366,17 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     volume: () => store.current.settings.voice.volume,
     fetchSpeech,
   });
-  if (!scene.ok) shell.setBubble(UI_MESSAGES.sceneFailed, false);
+  character.current = runtime;
+  if (handles === null) {
+    deps.canvas.setAttribute(STAGE_STATE.attribute, STAGE_STATE.failed);
+    shell.setBubble(UI_MESSAGES.sceneFailed, false);
+  }
 
-  api.onLinkChanged(applyLink);
-  api.onPresenceChanged((notice) => character.current?.applyPresence(notice));
-  api.onStoreChanged(applyStore);
-  api.onSpeechPush((payload) => character.current?.pushSpeech(payload));
-
-  applyStore(await api.storeSnapshot());
   const ready = await api.rendererReady();
   applyLink(ready.link);
-  character.current?.applyPresence(ready.presence);
-  character.current?.start();
+  applyPresence(ready.presence);
+  runtime.start();
+  live.current = true;
+  for (const payload of earlyPushes.current) runtime.pushSpeech(payload);
+  earlyPushes.current = [];
 };

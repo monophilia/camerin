@@ -1,9 +1,8 @@
-import { APP_PROTOCOL, ASSET_PATHS, DEFAULT_RENDER_BACKEND, UI_ATTRIBUTE, UI_MARKS } from "../../contract/types";
+import { APP_PROTOCOL, ASSET_PATHS, UI_ATTRIBUTE, UI_MARKS } from "../../contract/types";
 import type { Json } from "../../contract/types";
 import { createRng } from "../../shared/rng";
 import { getPreloadApi } from "../bridge/api";
-import { webgl2EngineFactory } from "../scene/engine";
-import { bootScene } from "../scene/scene-boot";
+import { bootStage } from "../rig/stage";
 import { createWebAudioPort } from "../speech/web-audio";
 import { bootRenderer } from "./main";
 
@@ -16,10 +15,21 @@ const requireElement = <T extends Element>(element: T | null, name: string): T =
   return element;
 };
 
-const loadLayout = async (): Promise<Json> => {
+const loadJson = async (path: string): Promise<Json> => {
   try {
-    const response = await fetch(`${ASSET_BASE}${ASSET_PATHS.layout}`);
+    const response = await fetch(`${ASSET_BASE}${path}`);
     return response.ok ? await response.json() : null;
+  } catch {
+    return null;
+  }
+};
+
+const loadImage = async (path: string): Promise<TexImageSource | null> => {
+  const image = new Image();
+  image.setAttribute("src", `${ASSET_BASE}${path}`);
+  try {
+    await image.decode();
+    return image;
   } catch {
     return null;
   }
@@ -30,7 +40,12 @@ export const start = async (): Promise<void> => {
     document.querySelector<HTMLCanvasElement>(`[${UI_ATTRIBUTE}="${UI_MARKS.canvas}"]`),
     UI_MARKS.canvas,
   );
+  const background = requireElement(
+    document.querySelector<HTMLImageElement>(`[${UI_ATTRIBUTE}="${UI_MARKS.roomBackground}"]`),
+    UI_MARKS.roomBackground,
+  );
   const hudRoot = requireElement(document.getElementById(HUD_ROOT_ID), HUD_ROOT_ID);
+  background.setAttribute("src", `${ASSET_BASE}${ASSET_PATHS.roomBackground}`);
   await bootRenderer({
     api: getPreloadApi(),
     canvas,
@@ -38,11 +53,23 @@ export const start = async (): Promise<void> => {
     audio: createWebAudioPort(),
     rng: createRng(Date.now()),
     clock: () => new Date(),
-    bootScene: () =>
-      bootScene({
-        createEngine: () => webgl2EngineFactory.create(canvas, DEFAULT_RENDER_BACKEND),
-        assetBase: ASSET_BASE,
-        loadLayout,
+    timers: {
+      set: (callback, ms) => window.setTimeout(callback, ms),
+      clear: (handle) => window.clearTimeout(handle),
+    },
+    bootStage: () =>
+      bootStage({
+        canvas,
+        getContext: () => canvas.getContext("webgl2", { alpha: true, antialias: true, stencil: true, premultipliedAlpha: true }),
+        assets: { loadJson, loadImage },
+        frames: {
+          requestFrame: (callback) => requestAnimationFrame(callback),
+          cancelFrame: (handle) => cancelAnimationFrame(handle),
+          pageVisible: () => document.visibilityState === "visible",
+          onPageVisibility: (listener) => document.addEventListener("visibilitychange", listener),
+        },
+        devicePixelRatio: () => window.devicePixelRatio,
+        onResize: (listener) => window.addEventListener("resize", listener),
       }),
   });
 };

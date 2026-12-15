@@ -1,17 +1,14 @@
 import type {
-  ExecutorEnv,
-  ExecutorPorts,
-  ExecutorState,
   Expression,
   PresenceNotice,
-  RenderLoad,
-  SceneHandles,
   SpeechTrigger,
+  StageFrame,
+  StageHandles,
   VisemeWeights,
 } from "../../contract/types";
+import { applyBehaviorIntent, clickBehavior, initialBehavior, renderLoadOf, stepBehavior } from "../character/behavior";
+import type { BehaviorModel } from "../character/behavior";
 import { initialBlink, stepBlink } from "../character/blink";
-import { applyClick, applyIntent, initialExecutorState, renderLoadOf, stepExecutor } from "../character/executor";
-import { buildGrid } from "../navigation/grid";
 
 export type Face = {
   mouth(weights: VisemeWeights): void;
@@ -19,7 +16,7 @@ export type Face = {
 };
 
 export type CharacterBody = {
-  step(dtMs: number): RenderLoad;
+  step(dtMs: number): StageFrame;
   click(x: number, y: number): void;
   applyPresence(notice: PresenceNotice): void;
 };
@@ -34,51 +31,45 @@ type BodyDeps = {
   readonly speech: SpeechPorts;
 };
 
+const MS_PER_SECOND = 1000;
+
 const SILENT_FACE: Face = { mouth: () => undefined, expression: () => undefined };
 
-const NO_BODY: CharacterBody = { step: () => "idle", click: () => undefined, applyPresence: () => undefined };
+const RESTING_FRAME: StageFrame = { load: "idle", pose: stepBehavior(initialBehavior(), 0).pose };
 
-export const faceOf = (scene: SceneHandles | null): Face =>
-  scene === null
+const NO_BODY: CharacterBody = { step: () => RESTING_FRAME, click: () => undefined, applyPresence: () => undefined };
+
+export const faceOf = (stage: StageHandles | null): Face =>
+  stage === null
     ? SILENT_FACE
-    : { mouth: (weights) => scene.rig.setVisemes(weights), expression: (value) => scene.rig.setExpression(value) };
+    : { mouth: (weights) => stage.rig.setMouth(weights), expression: (value) => stage.rig.setExpression(value) };
 
-const createSceneBody = (scene: SceneHandles, deps: BodyDeps): CharacterBody => {
-  const grid = buildGrid(scene.layout);
-  const executor: { current: ExecutorState } = { current: initialExecutorState(scene.layout) };
+const createStageBody = (stage: StageHandles, deps: BodyDeps): CharacterBody => {
+  const behavior: { current: BehaviorModel } = { current: initialBehavior() };
   const blink = { current: initialBlink(deps.rng) };
-
-  const ports: ExecutorPorts = {
-    setPose: (pose) => scene.rig.setPose(pose),
-    playLoop: (clip) => scene.rig.playLoop(clip),
-    playOnce: (clip) => scene.rig.playOnce(clip),
-    clipFinished: (clip) => scene.rig.clipFinished(clip),
-    playNodeClip: (nodeId, clip) => scene.playNodeClip(nodeId, clip),
-    requestSpeech: (trigger) => deps.speech.request(trigger),
-    speaking: () => deps.speech.speaking(),
-  };
-
-  const envOf = (): ExecutorEnv => ({ ports, layout: scene.layout, grid, aspect: scene.aspect(), rng: deps.rng });
 
   return {
     step: (dtMs) => {
-      executor.current = stepExecutor(executor.current, dtMs, envOf());
+      const stepped = stepBehavior(behavior.current, dtMs / MS_PER_SECOND);
+      behavior.current = stepped.model;
+      if (stepped.arrivedByClick) deps.speech.request({ kind: "tap" });
       const blinked = stepBlink(blink.current, dtMs, deps.rng);
       blink.current = blinked.state;
-      scene.rig.setBlink(blinked.closed);
-      return renderLoadOf(executor.current, deps.speech.speaking());
+      stage.rig.setBlink(blinked.closed);
+      return { load: renderLoadOf(behavior.current, deps.speech.speaking()), pose: stepped.pose };
     },
     click: (x, y) => {
-      if (!scene.isCharacterHit(x, y)) return;
-      executor.current = applyClick(executor.current, envOf());
+      const clicked = clickBehavior(behavior.current, stage.isCharacterHit(x, y));
+      behavior.current = clicked.model;
+      if (clicked.outcome === "tap") deps.speech.request({ kind: "tap" });
     },
     applyPresence: (notice) => {
-      scene.setVisible(notice.mode !== "hidden");
-      scene.setOnBattery(notice.onBattery);
-      executor.current = applyIntent(executor.current, notice.intent, envOf());
+      stage.setVisible(notice.mode !== "hidden");
+      stage.setOnBattery(notice.onBattery);
+      behavior.current = applyBehaviorIntent(behavior.current, notice.intent);
     },
   };
 };
 
-export const bodyOf = (scene: SceneHandles | null, deps: BodyDeps): CharacterBody =>
-  scene === null ? NO_BODY : createSceneBody(scene, deps);
+export const bodyOf = (stage: StageHandles | null, deps: BodyDeps): CharacterBody =>
+  stage === null ? NO_BODY : createStageBody(stage, deps);

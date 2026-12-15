@@ -2,10 +2,10 @@ import type {
   AudioPort,
   PresenceMode,
   PresenceNotice,
-  RenderLoad,
-  SceneHandles,
   SpeechPayload,
   SpeechTrigger,
+  StageFrame,
+  StageHandles,
 } from "../../contract/types";
 import { createSpeechPlayer } from "../speech/player";
 import { bodyOf, faceOf } from "./character-body";
@@ -28,7 +28,7 @@ export type CharacterRuntime = {
   announce(text: string): void;
 };
 
-type Frame = (dtMs: number) => RenderLoad;
+type Frame = (dtMs: number) => StageFrame;
 
 const runOnAnimationFrames = (frame: Frame): void => {
   const lastMs: { current: number | null } = { current: null };
@@ -40,9 +40,9 @@ const runOnAnimationFrames = (frame: Frame): void => {
   requestAnimationFrame(step);
 };
 
-export const createCharacterRuntime = (scene: SceneHandles | null, deps: RuntimeDeps): CharacterRuntime => {
+export const createCharacterRuntime = (stage: StageHandles | null, deps: RuntimeDeps): CharacterRuntime => {
   const mode: { current: PresenceMode | null } = { current: null };
-  const face = faceOf(scene);
+  const face = faceOf(stage);
 
   const player = createSpeechPlayer({
     mouth: face.mouth,
@@ -56,8 +56,8 @@ export const createCharacterRuntime = (scene: SceneHandles | null, deps: Runtime
     fetchSpeech: deps.fetchSpeech,
     canSpeak: () => mode.current !== "hidden",
   });
-  const body = bodyOf(scene, { rng: deps.rng, speech: session });
-  const drive = scene === null ? runOnAnimationFrames : (frame: Frame): void => scene.run(frame);
+  const body = bodyOf(stage, { rng: deps.rng, speech: session });
+  const drive = stage === null ? runOnAnimationFrames : (frame: Frame): void => stage.run(frame);
 
   const frame: Frame = (dtMs) => {
     session.tick(dtMs);
@@ -68,6 +68,16 @@ export const createCharacterRuntime = (scene: SceneHandles | null, deps: Runtime
     if (mode.current !== "manual") return;
     const bounds = deps.canvas.getBoundingClientRect();
     body.click(event.clientX - bounds.left, event.clientY - bounds.top);
+  };
+
+  const onPointerMove = (event: PointerEvent): void => {
+    if (stage === null || mode.current === "hidden") return;
+    const bounds = deps.canvas.getBoundingClientRect();
+    if (bounds.width <= 0 || bounds.height <= 0) return;
+    stage.rig.setPointer(
+      ((event.clientX - bounds.left) / bounds.width) * 2 - 1,
+      ((event.clientY - bounds.top) / bounds.height) * 2 - 1,
+    );
   };
 
   const onVisibilityChange = (): void => {
@@ -81,6 +91,7 @@ export const createCharacterRuntime = (scene: SceneHandles | null, deps: Runtime
   return {
     start: () => {
       deps.canvas.addEventListener("click", onCanvasClick);
+      window.addEventListener("pointermove", onPointerMove);
       deps.canvas.ownerDocument.addEventListener("visibilitychange", onVisibilityChange);
       onVisibilityChange();
       drive(frame);

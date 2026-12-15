@@ -31,12 +31,11 @@ export type SpeechSession = {
 const INTERRUPTS: Readonly<Record<SpeechTrigger["kind"], boolean>> = {
   greeting: false,
   tap: true,
-  fall: true,
   "panel-open": true,
+  "weather-open": true,
   "news-reaction": true,
   "request-created": true,
   "request-replied": false,
-  "login-claimed": true,
   notice: false,
   "question-asked": false,
   "chat-replied": false,
