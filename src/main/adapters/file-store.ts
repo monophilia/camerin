@@ -1,7 +1,7 @@
 import { readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import type { Json, Result, StoreData } from "../../contract/types";
-import { isStoreData } from "../../shared/guards/store";
+import { isStoreData, normalizeStoreJson } from "../../shared/guards/store";
 import { replaceFileDurably } from "./durable-file";
 
 type FileStore = {
@@ -17,7 +17,8 @@ const isMissingFile = (error: unknown): error is { readonly code: "ENOENT" } =>
 const parseStore = (text: string): StoreData | null => {
   try {
     const parsed: Json = JSON.parse(text);
-    return isStoreData(parsed) ? parsed : null;
+    const normalized = normalizeStoreJson(parsed);
+    return isStoreData(normalized) ? normalized : null;
   } catch {
     return null;
   }

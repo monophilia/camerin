@@ -2,7 +2,7 @@ import { chmod, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { EMPTY_STORE } from "../../src/contract/types";
+import { DEFAULT_SETTINGS, EMPTY_STORE } from "../../src/contract/types";
 import type { StoreData } from "../../src/contract/types";
 import { createFileStore } from "../../src/main/adapters/file-store";
 import { observeFileSyncs } from "../helpers/file-sync";
@@ -12,8 +12,21 @@ const STORE_FILE = "store.json";
 const saved: StoreData = {
   ...EMPTY_STORE,
   schedule: [{ id: "s1", date: "2026-12-15", time: "09:00", title: "歯医者", category: "私用", done: false }],
-  login: { streakDays: 3, lastClaimDate: "2026-12-14" },
 };
+
+const LEGACY_SETTINGS = Object.fromEntries(Object.entries(DEFAULT_SETTINGS).filter(([key]) => key !== "display"));
+
+const LEGACY_LOGIN = { streakDays: 3, lastClaimDate: "2026-12-14" };
+
+const LEGACY_STORE = { ...saved, settings: LEGACY_SETTINGS, login: LEGACY_LOGIN };
+
+const LEGACY_BROKEN_STORE = { ...LEGACY_STORE, schedule: [{ id: "s1" }] };
+
+type ReadResult = Awaited<ReturnType<ReturnType<typeof createFileStore>["read"]>>;
+
+const loadedStore = (result: ReadResult): StoreData | null => (result.ok ? result.value : null);
+
+const startingStore = (result: ReadResult): StoreData | "store-io" => (result.ok ? (result.value ?? EMPTY_STORE) : result.code);
 
 const makeDir = async (): Promise<string> => {
   const dir = await mkdtemp(join(tmpdir(), "character-room-file-store-"));
@@ -54,6 +67,34 @@ describe("createFileStore", () => {
     expect([result, backups.length]).toEqual([{ ok: true, value: null }, 1]);
     expect(kept).toEqual([content]);
     expect(names).not.toContain(STORE_FILE);
+  });
+
+  it("ti-file-store-legacy: login の欄を持ち display の無い store.json は、退避せずに読み込み、次の保存で login が消える", async () => {
+    const dir = await makeDir();
+    await writeFile(join(dir, STORE_FILE), JSON.stringify(LEGACY_STORE), "utf8");
+    const store = createFileStore(dir);
+
+    const loaded = loadedStore(await store.read());
+    await store.write(loaded ?? EMPTY_STORE);
+    const corruptFiles = (await readdir(dir)).filter(isBackup);
+    const savedKeys = Object.keys(JSON.parse(await readFile(join(dir, STORE_FILE), "utf8")));
+
+    expect({ corruptFiles, loadedSchedule: loaded?.schedule.length, savedHasLogin: savedKeys.includes("login") }).toEqual({
+      corruptFiles: [],
+      loadedSchedule: 1,
+      savedHasLogin: false,
+    });
+  });
+
+  it("ti-file-store-corrupt: 正規化しても形の合わない store.json は、store.corrupt-<ms>.json へ退避して空の保存データで始まる", async () => {
+    const dir = await makeDir();
+    await writeFile(join(dir, STORE_FILE), JSON.stringify(LEGACY_BROKEN_STORE), "utf8");
+    const store = createFileStore(dir);
+
+    const starting = startingStore(await store.read());
+    const corruptFiles = (await readdir(dir)).filter(isBackup);
+
+    expect({ corruptCount: corruptFiles.length, store: starting }).toEqual({ corruptCount: 1, store: EMPTY_STORE });
   });
 
   it("ts-file-store-durable: 保存は、一時ファイルを同期（fsync）してから store.json へ置き換える", async () => {

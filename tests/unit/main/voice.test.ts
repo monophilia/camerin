@@ -1,7 +1,11 @@
-import { describe, expect, it } from "vitest";
-import { DEFAULT_SETTINGS, FIXED_LINES } from "../../../src/contract/types";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { ASSET_PATHS, DEFAULT_SETTINGS, FIXED_LINES } from "../../../src/contract/types";
 import type {
   EngineOwnership,
+  Json,
   PhonemeTimeline,
   ResolvedLine,
   Result,
@@ -12,6 +16,7 @@ import type {
   VoiceFiles,
   VoiceManifestEntry,
 } from "../../../src/contract/types";
+import { createVoiceFiles } from "../../../src/main/adapters/voice-files";
 import type { EngineLifecycle } from "../../../src/main/services/engine-lifecycle";
 import { createVoiceService } from "../../../src/main/services/voice";
 
@@ -71,7 +76,7 @@ const BASE_SCENARIO: Scenario = {
   synthesis: { ok: true, value: { wav: SYNTH_WAV, timeline: TIMELINE } },
 };
 
-const setup = (overrides: Partial<Scenario> = {}) => {
+const setup = (overrides: Partial<Scenario> = {}, realFiles: VoiceFiles | null = null) => {
   const scenario: Scenario = { ...BASE_SCENARIO, ...overrides };
   const calls = { ensure: 0, noteUse: 0, synth: 0, cacheWrites: 0, listStyleIds: 0 };
   const synthRequests: { readonly text: string; readonly speakerStyleId: number }[] = [];
@@ -101,7 +106,7 @@ const setup = (overrides: Partial<Scenario> = {}) => {
     shutdown: async () => undefined,
     ownership: () => "owned",
   };
-  const files: VoiceFiles = {
+  const files: VoiceFiles = realFiles ?? {
     manifest: async () => ({ version: 1, engine: "aivis", entries: scenario.manifest }),
     readPrebuilt: async (file) => scenario.prebuiltFiles[file] ?? null,
     readCache: async (key) => cache.get(key) ?? null,
@@ -114,7 +119,31 @@ const setup = (overrides: Partial<Scenario> = {}) => {
   return { service: createVoiceService({ engine, lifecycle, files, sha256 }), calls, synthRequests };
 };
 
+const makeAssetRoot = async (manifest: Json): Promise<string> => {
+  const root = await mkdtemp(join(tmpdir(), "character-room-voice-"));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, ASSET_PATHS.voiceDir), { recursive: true });
+  await writeFile(join(root, ASSET_PATHS.voiceManifest), JSON.stringify(manifest), "utf8");
+  await writeFile(join(root, PREBUILT_FILE), PREBUILT_WAV);
+  return root;
+};
+
 describe("voice", () => {
+  it("tm-voice-partial-manifest: 一覧に台帳に無い lineId が混ざっていても、残りのセリフの事前音声が使われる", async () => {
+    const unlisted = { ...entryFor(FIXED, STYLE), lineId: "login-bonus", file: "voice/login-bonus.wav" };
+    const assetRoot = await makeAssetRoot({ version: 1, engine: "aivis", entries: [unlisted, entryFor(FIXED, STYLE)] });
+    const { service, calls } = setup({}, createVoiceFiles(assetRoot, join(assetRoot, "cache")));
+
+    const result = await service.obtain(FIXED, settingsWith());
+
+    expect({ voiceStatus: result.voiceStatus, wav: result.wav, ensureCalls: calls.ensure, synthCalls: calls.synth }).toEqual({
+      voiceStatus: "audio",
+      wav: PREBUILT_WAV,
+      ensureCalls: 0,
+      synthCalls: 0,
+    });
+  });
+
   it("ts-voice-prebuilt: 事前生成の音声がある定型セリフは、エンジンを起動せずにその音声を返す", async () => {
     const { service, calls } = setup({
       manifest: [entryFor(FIXED, STYLE)],

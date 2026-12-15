@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SETTINGS, NEWS_FEED, WEATHER } from "../../src/contract/types";
-import type { Json } from "../../src/contract/types";
+import type { Json, WeatherView } from "../../src/contract/types";
 import { createOpenMeteoProvider } from "../../src/main/adapters/open-meteo";
 import { createRssFetcher } from "../../src/main/adapters/rss-fetch";
 
@@ -55,10 +55,23 @@ const FORECAST = {
   },
 } satisfies Json;
 
+const ICON_CODES: Readonly<Record<number, number>> = { 9: 0, 12: 3, 15: 61, 18: 65, 21: 3 };
+
+const ICON_FORECAST = {
+  current: { ...FORECAST.current, weather_code: 2 },
+  hourly: { ...FORECAST.hourly, weather_code: HOURS.map((hour) => ICON_CODES[hour] ?? 1) },
+} satisfies Json;
+
 const DEFAULT_LIMITS = { timeoutMs: WEATHER.timeoutMs, maxBytes: WEATHER.maxBytes };
 
 const weatherProvider = (fetchFn: typeof fetch, limits: { readonly timeoutMs: number; readonly maxBytes: number } = DEFAULT_LIMITS) =>
   createOpenMeteoProvider({ settings: () => DEFAULT_SETTINGS.weather, fetch: fetchFn, ...limits });
+
+const weatherViewOf = async (provider: ReturnType<typeof weatherProvider>): Promise<WeatherView> => {
+  const result = await provider.fetch();
+  if (!result.ok) throw new Error(result.code);
+  return result.value;
+};
 
 describe("createOpenMeteoProvider", () => {
   it("ts-open-meteo-map: 天気の応答を、地点名・日本語の天気・気温・湿度・時間ごとの 5 件に写す", async () => {
@@ -69,27 +82,36 @@ describe("createOpenMeteoProvider", () => {
       value: {
         city: "東京",
         condition: "晴れ",
+        icon: "mostly-clear",
         tempC: 12.3,
         humidityPct: 74,
         hourly: [
-          { hour: 9, condition: "晴れ", tempC: 9.5, precipPct: 18 },
-          { hour: 12, condition: "雨", tempC: 12.5, precipPct: 24 },
-          { hour: 15, condition: "晴れ", tempC: 15.5, precipPct: 30 },
-          { hour: 18, condition: "晴れ", tempC: 18.5, precipPct: 36 },
-          { hour: 21, condition: "晴れ", tempC: 21.5, precipPct: 42 },
+          { hour: 9, condition: "晴れ", icon: "mostly-clear", tempC: 9.5, precipPct: 18 },
+          { hour: 12, condition: "雨", icon: "rain", tempC: 12.5, precipPct: 24 },
+          { hour: 15, condition: "晴れ", icon: "mostly-clear", tempC: 15.5, precipPct: 30 },
+          { hour: 18, condition: "晴れ", icon: "mostly-clear", tempC: 18.5, precipPct: 36 },
+          { hour: 21, condition: "晴れ", icon: "mostly-clear", tempC: 21.5, precipPct: 42 },
         ],
         fetchedAt: expect.any(String),
       },
     });
   });
 
-  it("ts-open-meteo-unknown-code: 表に無い天気コードは「不明」", async () => {
+  it("ti-open-meteo-icon: 天気の応答の写像は、現在と時間ごとの予報に、天気コードに対応するアイコンを入れる", async () => {
+    const provider = weatherProvider(stubFetch(() => jsonResponse(ICON_FORECAST)).fetch);
+
+    const view = await weatherViewOf(provider);
+
+    expect([view.icon, view.hourly.map((hour) => hour.icon)]).toEqual(["partly-cloudy", ["clear", "cloudy", "rain", "rain", "cloudy"]]);
+  });
+
+  it("ti-open-meteo-unknown: 表に無い天気コードは、不明のラベルと不明のアイコンになる", async () => {
     const unknownCode = { ...FORECAST, current: { ...FORECAST.current, weather_code: 4 } };
     const provider = weatherProvider(stubFetch(() => jsonResponse(unknownCode)).fetch);
 
-    const view = await provider.fetch();
+    const view = await weatherViewOf(provider);
 
-    expect(view.ok && view.value.condition).toBe("不明");
+    expect([view.condition, view.icon]).toEqual(["不明", "unknown"]);
   });
 
   it.each([
