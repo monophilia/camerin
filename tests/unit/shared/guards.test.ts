@@ -17,7 +17,15 @@ import type {
   StoreMutation,
   VoiceManifest,
 } from "../../../src/contract/types";
-import { isSpeechTrigger, isStoreMutation } from "../../../src/shared/guards/ipc";
+import {
+  isOrcaAnswerRequest,
+  isOrcaSendChatRequest,
+  isOrcaSendTodoRequest,
+  isOrcaWatchChatRequest,
+  isPostalLookupRequest,
+  isSpeechTrigger,
+  isStoreMutation,
+} from "../../../src/shared/guards/ipc";
 import { isRigManifest, isSideRigManifest } from "../../../src/shared/guards/rig";
 import { isSettings, isStoreData, normalizeStoreJson } from "../../../src/shared/guards/store";
 import { parseVoiceManifest } from "../../../src/shared/guards/voice";
@@ -60,26 +68,23 @@ const fullStore: StoreData = {
     { id: "n1", source: "rss", title: "見出し", summary: null, url: null, tag: "tech", publishedAt: AT, reactionText: null },
     { id: "n2", source: "injected", title: "見出し", summary: "要約", url: "https://example.com/a", tag: "tech", publishedAt: AT, reactionText: "へえ" },
   ],
-  requests: [
-    { id: "r1", title: "依頼", kind: "実装", priority: "高", detail: "詳細", createdAt: AT, status: "open", claimedBy: null, replies: [] },
-    {
-      id: "r2",
-      title: "依頼",
-      kind: "調査",
-      priority: "低",
-      detail: "詳細",
-      createdAt: AT,
-      status: "claimed",
-      claimedBy: "bot",
-      replies: [{ at: AT, text: "了解" }],
-    },
+  todos: [
+    { id: "td1", title: "牛乳を買う", memo: "", done: false, createdAt: AT, sentAt: null },
+    { id: "td2", title: "資料を送る", memo: "宛先は後で確認", done: true, createdAt: AT, sentAt: AT },
   ],
   settings: {
-    voice: { enabled: false, volume: 0.5, engine: "aivis", enginePath: "/path/to/run", speakerStyleId: 3 },
+    voice: {
+      enabled: false,
+      volume: 0.5,
+      engine: "irodori",
+      enginePath: "/path/to/run",
+      speakerStyleId: 3,
+      irodori: { binaryPath: "/path/to/speech", modelPath: "/path/to/model.gguf", voiceFilePath: "/path/to/room.voice.gguf" },
+    },
     weather: { latitude: 35.68, longitude: 139.76, cityLabel: "東京" },
     news: { feedUrls: ["https://example.com/feed.xml"] },
     mcp: { enabled: true, port: 47821 },
-    orca: { appPath: "/Applications/Orca.app" },
+    orca: { appPath: "/Applications/Orca.app", botName: "room-bot" },
     display: { framing: "waist" },
   },
   orca: {
@@ -112,8 +117,6 @@ const fullStore: StoreData = {
     chats: [chat("c1"), { ...chat("c2"), summary: "要約", state: "closed", isHome: true }],
     messages: [message(1, "c1"), { ...message(2, "c2"), role: "bot" }],
     outbox: [
-      { id: "o1", kind: "request", state: "queued", createdAt: AT, requestId: "r1", chatId: null, title: "依頼", requestKind: "デザイン", priority: "中", detail: "詳細" },
-      { id: "o2", kind: "request", state: "pulled", createdAt: AT, requestId: "r2", chatId: "c1", title: "依頼", requestKind: "その他", priority: "中", detail: "詳細" },
       { id: "o3", kind: "answer", state: "acked", createdAt: AT, questionId: "q1", askedAt: AT, itemNumber: null, selected: [0, 1], freeText: "補足" },
       { id: "o4", kind: "answer", state: "queued", createdAt: AT, questionId: "q2", askedAt: AT, itemNumber: 1, selected: [], freeText: null },
       { id: "o5", kind: "message", state: "queued", createdAt: AT, chatId: "c1", messageId: "m1", text: "こんにちは" },
@@ -125,11 +128,10 @@ const validMutations: readonly StoreMutation[] = [
   { op: "schedule.add", date: "2026-12-15", time: "09:00", title: "歯医者", category: "私用" },
   { op: "schedule.toggle", id: "s1" },
   { op: "schedule.delete", id: "s1" },
-  { op: "request.create", title: "依頼", kind: "実装", priority: "中", detail: "詳細", chatId: null },
-  { op: "request.create", title: "依頼", kind: "調査", priority: "低", detail: "詳細", chatId: "c1" },
-  { op: "question.answer", questionId: "q1", selected: [0], freeText: null },
-  { op: "question.answer", questionId: "q1", selected: [], freeText: "自由記述" },
-  { op: "chat.send", chatId: "c1", text: "こんにちは" },
+  { op: "todo.add", title: "牛乳を買う", memo: "" },
+  { op: "todo.add", title: "資料を送る", memo: "宛先は後で確認" },
+  { op: "todo.toggle", id: "td1" },
+  { op: "todo.delete", id: "td1" },
   { op: "notice.read", id: "no1" },
   { op: "notice.read-all" },
   { op: "news.ingest-rss", items: [{ title: "見出し", url: "https://example.com/a", publishedAt: AT, tag: "tech" }] },
@@ -142,14 +144,31 @@ const validTriggers: readonly SpeechTrigger[] = [
   { kind: "panel-open", panel: "schedule" },
   { kind: "weather-open" },
   { kind: "news-reaction", newsId: "n1" },
-  { kind: "request-created", requestId: "r1" },
-  { kind: "request-replied", requestId: "r1" },
   { kind: "notice", noticeId: "no1" },
   { kind: "question-asked", questionId: "q1" },
   { kind: "chat-replied", chatId: "c1" },
 ];
 
 const legacyLogin = { streakDays: 3, lastClaimDate: "2026-12-14" };
+
+const legacyRequests = [
+  { id: "r1", title: "依頼", kind: "実装", priority: "高", detail: "詳細", createdAt: AT, status: "open", claimedBy: null, replies: [] },
+];
+
+const legacyRequestEntry = {
+  id: "o1",
+  kind: "request",
+  state: "queued",
+  createdAt: AT,
+  requestId: "r1",
+  chatId: null,
+  title: "依頼",
+  requestKind: "デザイン",
+  priority: "中",
+  detail: "詳細",
+};
+
+const omitKey = (record: object, key: string) => Object.fromEntries(Object.entries(record).filter(([name]) => name !== key));
 
 const settingsWithoutDisplay = {
   voice: fullStore.settings.voice,
@@ -159,7 +178,23 @@ const settingsWithoutDisplay = {
   orca: fullStore.settings.orca,
 };
 
+const settingsWithoutOrcaAdditions = {
+  ...fullStore.settings,
+  voice: omitKey(fullStore.settings.voice, "irodori"),
+  orca: omitKey(fullStore.settings.orca, "botName"),
+};
+
+const legacyStore = {
+  ...omitKey(fullStore, "todos"),
+  login: legacyLogin,
+  requests: legacyRequests,
+  settings: omitKey(settingsWithoutOrcaAdditions, "display"),
+  orca: { ...fullStore.orca, outbox: [legacyRequestEntry, ...fullStore.orca.outbox] },
+};
+
 const hasKey = (value: Json, key: string): boolean => typeof value === "object" && value !== null && Object.hasOwn(value, key);
+
+const storeOrNull = (value: Json): StoreData | null => (isStoreData(value) ? value : null);
 
 describe("保存データの型ガード", () => {
   it("ts-guard-store-limit: 予定が上限ちょうどは通り、上限より 1 件多いと通らない", () => {
@@ -210,10 +245,46 @@ describe("保存データの型ガード", () => {
     expect([isSettings(DEFAULT_SETTINGS), isSettings(wrongType)]).toEqual([true, false]);
   });
 
-  const settingsWith = (section: "voice" | "weather" | "mcp", patch: object): unknown => ({
+  it("todos は上限ちょうどまで通り、1 件多いと通らない", () => {
+    const withTodos = (count: number): StoreData => ({
+      ...EMPTY_STORE,
+      todos: Array.from({ length: count }, (_, n) => ({ id: `td${n}`, title: "牛乳を買う", memo: "", done: false, createdAt: AT, sentAt: null })),
+    });
+    expect([isStoreData(withTodos(STORE_LIMITS.todos)), isStoreData(withTodos(STORE_LIMITS.todos + 1))]).toEqual([true, false]);
+  });
+
+  const settingsWith = (section: "voice" | "weather" | "mcp" | "orca", patch: object): unknown => ({
     ...DEFAULT_SETTINGS,
     [section]: { ...DEFAULT_SETTINGS[section], ...patch },
   });
+
+  it("orca.botName と voice.irodori の 3 つのパスは、無いか文字列でない設定を通さない", () => {
+    const withIrodori = (irodori: unknown): unknown => settingsWith("voice", { irodori });
+    const rejected = [
+      { ...DEFAULT_SETTINGS, orca: omitKey(DEFAULT_SETTINGS.orca, "botName") },
+      settingsWith("orca", { botName: 1 }),
+      { ...DEFAULT_SETTINGS, voice: omitKey(DEFAULT_SETTINGS.voice, "irodori") },
+      withIrodori({ ...DEFAULT_SETTINGS.voice.irodori, binaryPath: 1 }),
+      withIrodori({ ...DEFAULT_SETTINGS.voice.irodori, modelPath: null }),
+      withIrodori(omitKey(DEFAULT_SETTINGS.voice.irodori, "voiceFilePath")),
+    ];
+    expect([isSettings(DEFAULT_SETTINGS), ...rejected.map(isSettings)]).toEqual([true, ...rejected.map(() => false)]);
+  });
+
+  it("設定の orca.botName は FIELD_CHAR_LIMITS.botName の文字数ちょうどまで通り、1 文字多いと通らない", () => {
+    const withBotName = (length: number): unknown => settingsWith("orca", { botName: "a".repeat(length) });
+    expect([isSettings(withBotName(FIELD_CHAR_LIMITS.botName)), isSettings(withBotName(FIELD_CHAR_LIMITS.botName + 1))]).toEqual([true, false]);
+  });
+
+  it.each(["binaryPath", "modelPath", "voiceFilePath"] as const)(
+    "設定の voice.irodori.%s は enginePath と同じ上限で、ちょうどまで通り、1 文字多いと通らない",
+    (key) => {
+      const withPath = (length: number): unknown =>
+        settingsWith("voice", { irodori: { ...DEFAULT_SETTINGS.voice.irodori, [key]: "a".repeat(length) } });
+      expect(FIELD_CHAR_LIMITS[key]).toBe(FIELD_CHAR_LIMITS.enginePath);
+      expect([isSettings(withPath(FIELD_CHAR_LIMITS[key])), isSettings(withPath(FIELD_CHAR_LIMITS[key] + 1))]).toEqual([true, false]);
+    },
+  );
 
   it.each([
     { field: "mcp.port", section: "mcp", key: "port", accepted: [1, 65535], rejected: [0, 65536, 47821.5] },
@@ -252,10 +323,45 @@ describe("保存データの正規化", () => {
   });
 
   it("ts-store-normalize-keep: 正規化は、いまの形の保存データを変えず、引数を書き換えない", () => {
-    const legacy = { ...fullStore, login: legacyLogin, settings: settingsWithoutDisplay };
-    const legacyBefore = structuredClone(legacy);
-    normalizeStoreJson(legacy);
-    expect([normalizeStoreJson(fullStore), legacy]).toEqual([fullStore, legacyBefore]);
+    const legacyBefore = structuredClone(legacyStore);
+    normalizeStoreJson(legacyStore);
+    expect([normalizeStoreJson(fullStore), legacyStore]).toEqual([fullStore, legacyBefore]);
+  });
+
+  it("ts-store-todos-missing: todos の鍵が無い保存データは、空の todos を補って型ガードを通る", () => {
+    const withoutTodos = omitKey(fullStore, "todos");
+    const normalized = normalizeStoreJson(withoutTodos);
+    expect(isStoreData(normalized)).toBe(true);
+    expect(storeOrNull(normalized)?.todos).toEqual([]);
+  });
+
+  it("ts-store-requests-left: requests の鍵と回収キューの request のエントリは取り除かれ、answer と message のエントリは残る", () => {
+    const withRequests = {
+      ...fullStore,
+      requests: legacyRequests,
+      orca: { ...fullStore.orca, outbox: [legacyRequestEntry, ...fullStore.orca.outbox] },
+    };
+    const normalized = normalizeStoreJson(withRequests);
+    const outbox = storeOrNull(normalized)?.orca.outbox;
+    expect(outbox?.map((entry) => entry.kind)).toEqual(["answer", "answer", "message"]);
+    expect(hasKey(normalized, "requests")).toBe(false);
+  });
+
+  it("ts-store-settings-fill: botName と irodori が無い設定は既定値を補って型ガードを通り、ほかの設定の値は変わらない", () => {
+    const old = { ...fullStore, settings: settingsWithoutOrcaAdditions };
+    const normalized = normalizeStoreJson(old);
+    expect(storeOrNull(normalized)?.settings).toEqual({
+      ...old.settings,
+      orca: { ...old.settings.orca, botName: "" },
+      voice: { ...old.settings.voice, irodori: DEFAULT_SETTINGS.voice.irodori },
+    });
+  });
+
+  it("ts-store-still-corrupt: 補いを当てても形が合わない保存データ（todos が配列でない・todo の sentAt の型が違う）は型ガードを通らない", () => {
+    const brokenTodos = { ...fullStore, todos: "none" };
+    const brokenSentAt = { ...fullStore, todos: [{ ...fullStore.todos[0], sentAt: 1 }] };
+    const verdicts = [fullStore, brokenTodos, brokenSentAt].map((store) => isStoreData(normalizeStoreJson(store)));
+    expect(verdicts).toEqual([true, false, false]);
   });
 });
 
@@ -291,6 +397,113 @@ describe("IPC の引数の型ガード", () => {
       false,
       false,
     ]);
+  });
+
+  it("ts-ipc-todo-guards: todo.add・todo.toggle・todo.delete の引数は型ガードを通る", () => {
+    const accepted = [
+      isStoreMutation({ op: "todo.add", title: "牛乳を買う", memo: "" }),
+      isStoreMutation({ op: "todo.toggle", id: "td1" }),
+      isStoreMutation({ op: "todo.delete", id: "td1" }),
+    ];
+    expect(accepted).toEqual([true, true, true]);
+  });
+
+  it("todo.add の題と todo.toggle・todo.delete の id は、欄が欠けるか型が違えば通らない", () => {
+    const rejected = [
+      { op: "todo.add", memo: "" },
+      { op: "todo.add", title: "牛乳を買う" },
+      { op: "todo.add", title: 1, memo: "" },
+      { op: "todo.toggle" },
+      { op: "todo.delete", id: 1 },
+    ];
+    expect(rejected.map(isStoreMutation)).toEqual(rejected.map(() => false));
+  });
+
+  it("todo.add の題は FIELD_CHAR_LIMITS.title、メモは FIELD_CHAR_LIMITS.memo の文字数ちょうどまで通り、1 文字多いと通らない", () => {
+    const add = (titleLength: number, memoLength: number) => ({
+      op: "todo.add",
+      title: "あ".repeat(titleLength),
+      memo: "あ".repeat(memoLength),
+    });
+    const verdicts = [
+      add(FIELD_CHAR_LIMITS.title, FIELD_CHAR_LIMITS.memo),
+      add(FIELD_CHAR_LIMITS.title + 1, FIELD_CHAR_LIMITS.memo),
+      add(FIELD_CHAR_LIMITS.title, FIELD_CHAR_LIMITS.memo + 1),
+    ].map(isStoreMutation);
+    expect(verdicts).toEqual([true, false, false]);
+  });
+
+  it("ts-ipc-internal-rejected: 内部の操作と、消した操作は、画面からの変更として型ガードを通らない", () => {
+    const internalOps = [
+      { op: "outbox.chat", chatId: "c1", text: "こんにちは" },
+      { op: "outbox.answer", questionId: "q1", selected: [0], freeText: null },
+      { op: "question.mark-answered", questionId: "q1" },
+      { op: "todo.mark-sent", id: "td1" },
+      { op: "orca.mirror", mirror: { items: [], questions: [], tasks: null, chats: null, transcripts: [] } },
+    ];
+    const removedOps = [
+      { op: "request.create", title: "依頼", kind: "実装", priority: "中", detail: "詳細", chatId: null },
+      { op: "question.answer", questionId: "q1", selected: [0], freeText: null },
+      { op: "chat.send", chatId: "c1", text: "こんにちは" },
+    ];
+    const passed = [...internalOps, ...removedOps].filter((mutation) => isStoreMutation(mutation));
+    expect(passed).toEqual([]);
+  });
+
+  it("ts-ipc-request-limits: orca:send-chat の本文は FIELD_CHAR_LIMITS.text で、place:lookup-postal は FIELD_CHAR_LIMITS.postal で、ちょうどまで通り 1 文字多いと通らない", () => {
+    const sendChat = (length: number) => ({ chatId: "c1", text: "あ".repeat(length) });
+    const lookup = (length: number) => ({ postal: "1".repeat(length) });
+    expect([
+      isOrcaSendChatRequest(sendChat(FIELD_CHAR_LIMITS.text)),
+      isOrcaSendChatRequest(sendChat(FIELD_CHAR_LIMITS.text + 1)),
+      isPostalLookupRequest(lookup(FIELD_CHAR_LIMITS.postal)),
+      isPostalLookupRequest(lookup(FIELD_CHAR_LIMITS.postal + 1)),
+    ]).toEqual([true, false, true, false]);
+  });
+
+  const requestGuardCases: readonly {
+    readonly name: string;
+    readonly guard: (value: unknown) => boolean;
+    readonly valid: readonly unknown[];
+    readonly invalid: readonly unknown[];
+  }[] = [
+    {
+      name: "isOrcaSendChatRequest",
+      guard: isOrcaSendChatRequest,
+      valid: [{ chatId: "c1", text: "こんにちは" }],
+      invalid: [{ chatId: "c1" }, { text: "こんにちは" }, { chatId: 1, text: "こんにちは" }, null],
+    },
+    {
+      name: "isOrcaAnswerRequest",
+      guard: isOrcaAnswerRequest,
+      valid: [
+        { questionId: "q1", selected: [0], freeText: null },
+        { questionId: "q1", selected: [], freeText: "自由記述" },
+      ],
+      invalid: [{ questionId: "q1", selected: [0] }, { questionId: "q1", selected: "0", freeText: null }, { questionId: "q1", selected: [0], freeText: 1 }],
+    },
+    {
+      name: "isOrcaSendTodoRequest",
+      guard: isOrcaSendTodoRequest,
+      valid: [{ todoId: "td1" }],
+      invalid: [{}, { todoId: 1 }, { id: "td1" }],
+    },
+    {
+      name: "isOrcaWatchChatRequest",
+      guard: isOrcaWatchChatRequest,
+      valid: [{ chatId: "c1" }, { chatId: null }],
+      invalid: [{}, { chatId: 1 }],
+    },
+    {
+      name: "isPostalLookupRequest",
+      guard: isPostalLookupRequest,
+      valid: [{ postal: "100-0001" }],
+      invalid: [{}, { postal: 1000001 }],
+    },
+  ];
+
+  it.each(requestGuardCases)("$name は契約の型どおりの引数を通し、欄が欠けるか型が違う引数を通さない", ({ guard, valid, invalid }) => {
+    expect([valid.map((value) => guard(value)), invalid.map((value) => guard(value))]).toEqual([valid.map(() => true), invalid.map(() => false)]);
   });
 
   it("tm-ipc-no-login: login.claim の操作と、fall・login-claimed のきっかけは型ガードを通らない", () => {
@@ -343,8 +556,6 @@ describe("リグの定義の型ガード", () => {
 
   const front: RigManifest = readRigJson(ASSET_PATHS.rig);
   const side: SideRigManifest = readRigJson(ASSET_PATHS.sideRig);
-
-  const omitKey = (record: object, key: string) => Object.fromEntries(Object.entries(record).filter(([name]) => name !== key));
 
   const withFirstPart = (change: (part: RigPartSpec) => unknown) => ({
     ...front,

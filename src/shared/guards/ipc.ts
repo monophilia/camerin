@@ -1,5 +1,14 @@
-import { PANEL_IDS, REQUEST_KINDS, REQUEST_PRIORITIES } from "../../contract/types";
-import type { RssNewsInput, SpeechTrigger, StoreMutation } from "../../contract/types";
+import { PANEL_IDS } from "../../contract/types";
+import type {
+  OrcaAnswerRequest,
+  OrcaSendChatRequest,
+  OrcaSendTodoRequest,
+  OrcaWatchChatRequest,
+  PostalLookupRequest,
+  RssNewsInput,
+  SpeechTrigger,
+  StoreMutation,
+} from "../../contract/types";
 import { type Guard, isFiniteNumber, limited, listOf, literal, nullable, oneOf, shape } from "./primitives";
 import { isSettings } from "./store";
 
@@ -24,21 +33,9 @@ const MUTATION_GUARDS: { readonly [Op in StoreMutation["op"]]: Guard<MutationOf<
   }),
   "schedule.toggle": shape<MutationOf<"schedule.toggle">>({ op: literal("schedule.toggle"), id: limited("id") }),
   "schedule.delete": shape<MutationOf<"schedule.delete">>({ op: literal("schedule.delete"), id: limited("id") }),
-  "request.create": shape<MutationOf<"request.create">>({
-    op: literal("request.create"),
-    title: limited("title"),
-    kind: oneOf(REQUEST_KINDS),
-    priority: oneOf(REQUEST_PRIORITIES),
-    detail: limited("detail"),
-    chatId: nullable(limited("chatId")),
-  }),
-  "question.answer": shape<MutationOf<"question.answer">>({
-    op: literal("question.answer"),
-    questionId: limited("questionId"),
-    selected: listOf(isFiniteNumber),
-    freeText: nullable(limited("freeText")),
-  }),
-  "chat.send": shape<MutationOf<"chat.send">>({ op: literal("chat.send"), chatId: limited("chatId"), text: limited("text") }),
+  "todo.add": shape<MutationOf<"todo.add">>({ op: literal("todo.add"), title: limited("title"), memo: limited("memo") }),
+  "todo.toggle": shape<MutationOf<"todo.toggle">>({ op: literal("todo.toggle"), id: limited("id") }),
+  "todo.delete": shape<MutationOf<"todo.delete">>({ op: literal("todo.delete"), id: limited("id") }),
   "notice.read": shape<MutationOf<"notice.read">>({ op: literal("notice.read"), id: limited("id") }),
   "notice.read-all": shape<MutationOf<"notice.read-all">>({ op: literal("notice.read-all") }),
   "news.ingest-rss": shape<MutationOf<"news.ingest-rss">>({ op: literal("news.ingest-rss"), items: listOf(isRssNewsInput) }),
@@ -51,8 +48,6 @@ const TRIGGER_GUARDS: { readonly [Kind in SpeechTrigger["kind"]]: Guard<TriggerO
   "panel-open": shape<TriggerOf<"panel-open">>({ kind: literal("panel-open"), panel: oneOf(PANEL_IDS) }),
   "weather-open": shape<TriggerOf<"weather-open">>({ kind: literal("weather-open") }),
   "news-reaction": shape<TriggerOf<"news-reaction">>({ kind: literal("news-reaction"), newsId: limited("newsId") }),
-  "request-created": shape<TriggerOf<"request-created">>({ kind: literal("request-created"), requestId: limited("requestId") }),
-  "request-replied": shape<TriggerOf<"request-replied">>({ kind: literal("request-replied"), requestId: limited("requestId") }),
   notice: shape<TriggerOf<"notice">>({ kind: literal("notice"), noticeId: limited("noticeId") }),
   "question-asked": shape<TriggerOf<"question-asked">>({ kind: literal("question-asked"), questionId: limited("questionId") }),
   "chat-replied": shape<TriggerOf<"chat-replied">>({ kind: literal("chat-replied"), chatId: limited("chatId") }),
@@ -61,3 +56,17 @@ const TRIGGER_GUARDS: { readonly [Kind in SpeechTrigger["kind"]]: Guard<TriggerO
 export const isStoreMutation = (value: unknown): value is StoreMutation => Object.values(MUTATION_GUARDS).some((guard) => guard(value));
 
 export const isSpeechTrigger = (value: unknown): value is SpeechTrigger => Object.values(TRIGGER_GUARDS).some((guard) => guard(value));
+
+export const isOrcaSendChatRequest = shape<OrcaSendChatRequest>({ chatId: limited("chatId"), text: limited("text") });
+
+export const isOrcaAnswerRequest = shape<OrcaAnswerRequest>({
+  questionId: limited("questionId"),
+  selected: listOf(isFiniteNumber),
+  freeText: nullable(limited("freeText")),
+});
+
+export const isOrcaSendTodoRequest = shape<OrcaSendTodoRequest>({ todoId: limited("todoId") });
+
+export const isOrcaWatchChatRequest = shape<OrcaWatchChatRequest>({ chatId: nullable(limited("chatId")) });
+
+export const isPostalLookupRequest = shape<PostalLookupRequest>({ postal: limited("postal") });
