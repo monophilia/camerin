@@ -2,7 +2,6 @@ import { LIST_OVERFLOW, QUESTION_STATES, QUESTION_TRANSITIONS, STORE_LIMITS } fr
 import type {
   ChatMessage,
   NewsItem,
-  OrcaData,
   OrcaQuestion,
   OutboxEntry,
   RequestItem,
@@ -15,19 +14,11 @@ import type {
 } from "../../contract/types";
 import { oneOf } from "../../shared/guards/primitives";
 import { isStoreData } from "../../shared/guards/store";
+import { type Bound, NEWS_BOUND, SCHEDULE_BOUND, appendBounded, messageBound, withOrca } from "./store-lists";
 
 type Applied = Result<StoreData, StoreFailure>;
 type Mutation<Op extends StoreMutation["op"]> = Extract<StoreMutation, { readonly op: Op }>;
-type Overflow = (typeof LIST_OVERFLOW)[keyof typeof LIST_OVERFLOW];
-type Bound<T> = {
-  readonly limit: number;
-  readonly policy: Overflow;
-  readonly inScope?: (entry: T) => boolean;
-  readonly droppable?: (entry: T) => boolean;
-};
 
-const SCHEDULE_BOUND: Bound<ScheduleItem> = { limit: STORE_LIMITS.schedule, policy: LIST_OVERFLOW.schedule };
-const NEWS_BOUND: Bound<NewsItem> = { limit: STORE_LIMITS.news, policy: LIST_OVERFLOW.news };
 const REQUEST_BOUND: Bound<RequestItem> = {
   limit: STORE_LIMITS.requests,
   policy: LIST_OVERFLOW.requests,
@@ -38,28 +29,11 @@ const OUTBOX_BOUND: Bound<OutboxEntry> = {
   policy: LIST_OVERFLOW.outbox,
   droppable: (entry) => entry.state === "acked",
 };
-const messageBound = (chatId: string): Bound<ChatMessage> => ({
-  limit: STORE_LIMITS.messagesPerChat,
-  policy: LIST_OVERFLOW.messagesPerChat,
-  inScope: (message) => message.chatId === chatId,
-});
 
 const isQuestionState = oneOf(QUESTION_STATES);
 
 const ok = (value: StoreData): Applied => ({ ok: true, value });
 const fail = (code: StoreFailure): Applied => ({ ok: false, code });
-
-const withOrca = (store: StoreData, orca: Partial<OrcaData>): StoreData => ({ ...store, orca: { ...store.orca, ...orca } });
-
-const appendBounded = <T>(list: readonly T[], item: T, bound: Bound<T>): Result<readonly T[], "store-limit-exceeded"> => {
-  const { limit, policy, inScope = () => true, droppable = () => false } = bound;
-  if (list.filter(inScope).length < limit) return { ok: true, value: [...list, item] };
-  const victim =
-    policy === "reject" ? -1 : list.findIndex((entry) => inScope(entry) && (policy === "drop-oldest" || droppable(entry)));
-  return victim < 0
-    ? { ok: false, code: "store-limit-exceeded" }
-    : { ok: true, value: [...list.filter((_, index) => index !== victim), item] };
-};
 
 const enqueue = (store: StoreData, entry: OutboxEntry): Applied => {
   const outbox = appendBounded(store.orca.outbox, entry, OUTBOX_BOUND);
