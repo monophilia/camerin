@@ -1,5 +1,5 @@
 import { RIG_LAYOUT } from "../../contract/types";
-import type { Framing, FramingPreference, PartBounds, RigManifest, RigPose, SideRigManifest } from "../../contract/types";
+import type { Framing, FramingPreference, ModelLayout, PartBounds, RigModel, RigPose } from "../../contract/types";
 import { clamp } from "./math";
 
 export type StageView = { readonly width: number; readonly height: number; readonly bottomInset: number };
@@ -13,7 +13,7 @@ export type StageTransform = {
   readonly sideBodyHeight: number;
 };
 
-type Rigs = { readonly front: RigManifest; readonly side: SideRigManifest };
+type FramedModel = Pick<RigModel, "front" | "side" | "layout">;
 type Placement = Pick<StageTransform, "scale" | "pivot" | "anchor">;
 type LayoutKind = "front" | "peek" | "side";
 
@@ -43,12 +43,13 @@ export const stageRotationRad = (pose: RigPose): number => {
   }
 };
 
-const frontPlacement = (pose: RigPose, framing: Framing, view: StageView, front: RigManifest): Placement => {
-  const layout = RIG_LAYOUT.front[framing];
-  const fit = Math.min((view.height * layout.heightRatio) / layout.refHeight, (view.width * layout.widthRatio) / layout.refWidth);
+const frontPlacement = (pose: RigPose, framing: Framing, view: StageView, { front, layout }: FramedModel): Placement => {
+  const { heightRatio, widthRatio } = RIG_LAYOUT.front[framing];
+  const { refHeight, refWidth, bottomY } = layout.front[framing];
+  const fit = Math.min((view.height * heightRatio) / refHeight, (view.width * widthRatio) / refWidth);
   return {
     scale: Math.max(RIG_LAYOUT.front.minScale, fit * pose.scaleMul),
-    pivot: [front.canvasWidth * 0.5, layout.bottomY],
+    pivot: [front.canvasWidth * 0.5, bottomY],
     anchor: [view.width * pose.anchorXRatio, view.height + pose.offsetYPx],
   };
 };
@@ -69,8 +70,9 @@ const peekAnchor = (pose: RigPose, view: StageView): readonly [number, number] =
   }
 };
 
-const peekPlacement = (pose: RigPose, view: StageView, front: RigManifest): Placement => {
-  const { bottom, side, headRefSpan, clipY } = RIG_LAYOUT.peek;
+const peekPlacement = (pose: RigPose, view: StageView, { front, layout }: FramedModel): Placement => {
+  const { bottom, side } = RIG_LAYOUT.peek;
+  const { headRefSpan, clipY } = layout.peek;
   const headSpanPx =
     pose.peekEdge === "bottom"
       ? clamp(view.width * bottom.widthRatio, bottom.minPx, bottom.maxPx)
@@ -82,33 +84,32 @@ const peekPlacement = (pose: RigPose, view: StageView, front: RigManifest): Plac
   };
 };
 
-const sidePlacement = (pose: RigPose, framing: Framing, view: StageView, side: SideRigManifest): Placement => {
-  const layout = RIG_LAYOUT.side;
-  const floorMargin = view.bottomInset > 0 ? Math.max(layout.minFloorInsetPx, view.bottomInset) : layout.floorMarginPx;
+const sidePlacement = (pose: RigPose, framing: Framing, view: StageView, { side, layout }: FramedModel): Placement => {
+  const { minScale, maxScale, floorMarginPx, minFloorInsetPx } = RIG_LAYOUT.side;
+  const floorMargin = view.bottomInset > 0 ? Math.max(minFloorInsetPx, view.bottomInset) : floorMarginPx;
   return {
-    scale:
-      clamp((view.height * layout.heightRatio[framing]) / side.bodyHeight, layout.minScale, layout.maxScale) * pose.scaleMul,
+    scale: clamp((view.height * layout.side.heightRatio[framing]) / side.bodyHeight, minScale, maxScale) * pose.scaleMul,
     pivot: [side.canvasWidth * 0.5, side.floorY],
     anchor: [view.width * pose.anchorXRatio, view.height - floorMargin + pose.offsetYPx],
   };
 };
 
-const placementOf = (pose: RigPose, framing: Framing, view: StageView, rigs: Rigs): Placement => {
+const placementOf = (pose: RigPose, framing: Framing, view: StageView, model: FramedModel): Placement => {
   switch (layoutKindOf(pose)) {
     case "front":
-      return frontPlacement(pose, framing, view, rigs.front);
+      return frontPlacement(pose, framing, view, model);
     case "peek":
-      return peekPlacement(pose, view, rigs.front);
+      return peekPlacement(pose, view, model);
     case "side":
-      return sidePlacement(pose, framing, view, rigs.side);
+      return sidePlacement(pose, framing, view, model);
   }
 };
 
-export const stageTransform = (pose: RigPose, framing: Framing, view: StageView, rigs: Rigs): StageTransform => ({
-  ...placementOf(pose, framing, view, rigs),
+export const stageTransform = (pose: RigPose, framing: Framing, view: StageView, model: FramedModel): StageTransform => ({
+  ...placementOf(pose, framing, view, model),
   rotationRad: stageRotationRad(pose),
   flipX: pose.view === "side_left" ? -1 : 1,
-  sideBodyHeight: rigs.side.bodyHeight,
+  sideBodyHeight: model.side.bodyHeight,
 });
 
 const toScreen = (transform: StageTransform, x: number, y: number): readonly [number, number] => {
@@ -124,13 +125,11 @@ const toScreen = (transform: StageTransform, x: number, y: number): readonly [nu
 
 type RigHitArea = { readonly minX: number; readonly maxX: number; readonly minY: number; readonly maxY: number };
 
-const rigHitArea = (kind: "front" | "peek", framing: Framing): RigHitArea => {
-  const { front, peek } = RIG_LAYOUT.hit;
-  return kind === "peek" ? peek : { ...front, maxY: front.maxY[framing] };
-};
+const rigHitArea = (kind: "front" | "peek", framing: Framing, { front, peek }: ModelLayout["hit"]): RigHitArea =>
+  kind === "peek" ? peek : { ...front, maxY: front.maxY[framing] };
 
-const paddedFrontHit = (kind: "front" | "peek", framing: Framing, transform: StageTransform): PartBounds => {
-  const { minX, maxX, minY, maxY } = rigHitArea(kind, framing);
+const paddedFrontHit = (kind: "front" | "peek", framing: Framing, transform: StageTransform, layout: ModelLayout): PartBounds => {
+  const { minX, maxX, minY, maxY } = rigHitArea(kind, framing, layout.hit);
   const corners = [
     toScreen(transform, minX, minY),
     toScreen(transform, maxX, minY),
@@ -148,8 +147,8 @@ const paddedFrontHit = (kind: "front" | "peek", framing: Framing, transform: Sta
   };
 };
 
-const sideHit = (transform: StageTransform): PartBounds => {
-  const halfWidth = transform.pivot[0] * 2 * RIG_LAYOUT.hit.sideHalfWidthRatio * transform.scale;
+const sideHit = (transform: StageTransform, layout: ModelLayout): PartBounds => {
+  const halfWidth = transform.pivot[0] * 2 * layout.hit.sideHalfWidthRatio * transform.scale;
   const top = transform.anchor[1] - transform.sideBodyHeight * transform.scale - RIG_LAYOUT.hit.padYPx;
   return {
     x: transform.anchor[0] - halfWidth,
@@ -159,8 +158,8 @@ const sideHit = (transform: StageTransform): PartBounds => {
   };
 };
 
-export const hitRect = (pose: RigPose, framing: Framing, transform: StageTransform): PartBounds | null => {
+export const hitRect = (pose: RigPose, framing: Framing, transform: StageTransform, layout: ModelLayout): PartBounds | null => {
   if (!pose.visible) return null;
   const kind = layoutKindOf(pose);
-  return kind === "side" ? sideHit(transform) : paddedFrontHit(kind, framing, transform);
+  return kind === "side" ? sideHit(transform, layout) : paddedFrontHit(kind, framing, transform, layout);
 };
