@@ -61,12 +61,20 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
 
   const shell = createHudShell(deps.hudRoot, deps.clock);
 
-  const mutate = (mutation: StoreMutation): void => {
-    void api.storeMutate(mutation);
-  };
-
   const requestSpeech = (trigger: SpeechTrigger): void => {
     character.current?.requestSpeech(trigger);
+  };
+
+  const createRequest = async (mutation: StoreMutation): Promise<void> => {
+    const known = new Set(store.current.requests.map((request) => request.id));
+    const reply = await api.storeMutate(mutation);
+    if (!reply.ok) return;
+    const created = reply.value.requests.find((request) => !known.has(request.id));
+    if (created !== undefined) requestSpeech({ kind: "request-created", requestId: created.id });
+  };
+
+  const mutate = (mutation: StoreMutation): void => {
+    void (mutation.op === "request.create" ? createRequest(mutation) : api.storeMutate(mutation));
   };
 
   const fetchSpeech = async (trigger: SpeechTrigger): Promise<SpeechPayload | null> => {

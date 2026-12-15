@@ -12,9 +12,11 @@ import {
 import type {
   AudioPort,
   Expression,
+  IpcFailure,
   McpInfo,
   OrcaChat,
   OrcaData,
+  OrcaFailure,
   OrcaItem,
   OrcaLinkState,
   OrcaNotice,
@@ -28,10 +30,12 @@ import type {
   SpeechPayload,
   SpeechTrigger,
   StoreData,
+  StoreFailure,
   StoreMutation,
   WeatherView,
 } from "../../../src/contract/types";
 import { bootRenderer } from "../../../src/renderer/app/main";
+import { renderTemplate } from "../../../src/shared/lines";
 import { createRng } from "../../../src/shared/rng";
 
 const AT = "2026-12-15T09:00:00.000Z";
@@ -191,6 +195,11 @@ const createApi = (studio: ReturnType<typeof createStudio>, initial: { store: St
   const order: string[] = [];
   const calls = { mcpInfo: 0 };
   const gates = new Map<string, Promise<void>>();
+  const latest = { current: initial.store };
+  const mutateReply: { current: (mutation: StoreMutation) => Result<StoreData, StoreFailure | IpcFailure> } = {
+    current: () => ({ ok: true, value: latest.current }),
+  };
+  const orcaOpenReply: { current: Result<true, OrcaFailure> } = { current: { ok: true, value: true } };
   const mcp: { current: McpInfo } = { current: { state: "disabled", url: "http://127.0.0.1:47821/mcp", token: "token-0" } };
   const listeners = {
     link: [] as ((state: OrcaLinkState) => void)[],
@@ -204,6 +213,10 @@ const createApi = (studio: ReturnType<typeof createStudio>, initial: { store: St
         return FIXED_LINES["greet-morning"];
       case "tap":
         return FIXED_LINES["tap-1"];
+      case "request-created": {
+        const title = latest.current.requests.find((request) => request.id === trigger.requestId)?.title ?? "";
+        return { text: renderTemplate("request-created", { title }), expression: "happy" };
+      }
       default:
         return { text: trigger.kind, expression: "neutral" };
     }
@@ -212,7 +225,9 @@ const createApi = (studio: ReturnType<typeof createStudio>, initial: { store: St
     storeSnapshot: async () => initial.store,
     storeMutate: async (mutation) => {
       mutations.push(mutation);
-      return { ok: true, value: initial.store };
+      const reply = mutateReply.current(mutation);
+      if (reply.ok) latest.current = reply.value;
+      return reply;
     },
     speechRequest: async (trigger) => {
       requests.push(trigger);
@@ -234,7 +249,7 @@ const createApi = (studio: ReturnType<typeof createStudio>, initial: { store: St
     mcpRegenerateToken: async () => mcp.current,
     windowHide: async () => undefined,
     rendererReady: async () => ({ presence: initial.presence, link: initial.link }),
-    orcaOpen: async () => ({ ok: true, value: true }),
+    orcaOpen: async () => orcaOpenReply.current,
     onLinkChanged: (listener) => {
       listeners.link.push(listener);
     },
@@ -262,7 +277,7 @@ const createApi = (studio: ReturnType<typeof createStudio>, initial: { store: St
       for (const listener of listeners.push) listener(payload);
     },
   };
-  return { api, requests, mutations, order, calls, gates, mcp, emit };
+  return { api, requests, mutations, order, calls, gates, mutateReply, orcaOpenReply, mcp, emit };
 };
 
 type BootOptions = {
@@ -515,6 +530,57 @@ describe("renderer の組み立て: セリフの順序と状態", () => {
       bootScene: () => Promise.reject(new Error("WebGL2 を作れない")),
     });
     expect([text("bubble"), marks().includes("launcher-handle")]).toEqual([UI_MESSAGES.sceneFailed, true]);
+  });
+});
+
+describe("renderer の組み立て: 依頼の作成", () => {
+  const TITLE = "調査してください";
+  const BASE = storeWith({ chats: [chat("c1", true)] });
+  const WITH_REQUEST: StoreData = {
+    ...BASE,
+    requests: [
+      {
+        id: "r-new",
+        title: TITLE,
+        kind: "調査",
+        priority: "中",
+        detail: "",
+        createdAt: AT,
+        status: "open",
+        claimedBy: null,
+        replies: [],
+      },
+    ],
+  };
+
+  const createRequest = async (reply: Result<StoreData, StoreFailure | IpcFailure>) => {
+    const harness = await boot({ store: BASE, link: "connected", presence: AUTO });
+    harness.api.mutateReply.current = () => reply;
+    click("launcher:requests");
+    await flush();
+    const title = field("request-title");
+    if (title !== null) title.value = TITLE;
+    document.querySelector<HTMLElement>('[name="request-create"]')?.click();
+    await flush();
+    await harness.advance(2000);
+    return harness;
+  };
+
+  it("依頼の保存に成功すると、新しい依頼の id でセリフを要求し、吹き出しに追加した旨が出る", async () => {
+    const { api } = await createRequest({ ok: true, value: WITH_REQUEST });
+    expect([
+      api.requests.filter((trigger) => trigger.kind === "request-created"),
+      text("bubble"),
+    ]).toEqual([[{ kind: "request-created", requestId: "r-new" }], renderTemplate("request-created", { title: TITLE })]);
+  });
+
+  it("依頼の保存が失敗した時は、セリフを要求せず、吹き出しにも出ない", async () => {
+    const { api } = await createRequest({ ok: false, code: "store-limit-exceeded" });
+    expect([
+      api.mutations.map((mutation) => mutation.op),
+      api.requests.some((trigger) => trigger.kind === "request-created"),
+      text("bubble") === renderTemplate("request-created", { title: TITLE }),
+    ]).toEqual([["request.create"], false, false]);
   });
 });
 
