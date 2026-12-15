@@ -11,7 +11,7 @@ const gitCommonDir = execFileSync("git", ["rev-parse", "--path-format=absolute",
   encoding: "utf8",
 }).trim();
 
-const originalPath = join(dirname(gitCommonDir), "contracts", "20261215", "character-room-2d-webgl2", "types.ts");
+const originalPath = join(dirname(gitCommonDir), "contracts", "20261215", "character-room-orca-chat-todo", "types.ts");
 
 describe("契約の写し", () => {
   it.skipIf(!existsSync(originalPath))("ts-contract-sync: src/contract/types.ts は本体の作業ツリーの契約の正本と一字一句同じ", () => {
