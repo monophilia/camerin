@@ -3,6 +3,7 @@ import type {
   ChatMessage,
   McpToolInputs,
   NewsItem,
+  OrcaChat,
   OrcaCommand,
   OrcaCommandOutput,
   OrcaItem,
@@ -18,13 +19,14 @@ import type {
 import { oneOf } from "../../shared/guards/primitives";
 import { isStoreData } from "../../shared/guards/store";
 import { questionStateOf, stepQuestions, stepRequests } from "./lifecycle";
-import { type Bound, NEWS_BOUND, SCHEDULE_BOUND, appendBounded, messageBound, withOrca } from "./store-lists";
+import { type Bound, NEWS_BOUND, SCHEDULE_BOUND, appendBounded, exceedsRejectBound, messageBound, withOrca } from "./store-lists";
 
 type Applied = Result<{ readonly store: StoreData; readonly output: OrcaCommandOutput }, StoreFailure>;
 type Input<Tool extends keyof McpToolInputs> = McpToolInputs[Tool];
 
 const ITEM_BOUND: Bound<OrcaItem> = { limit: STORE_LIMITS.items, policy: LIST_OVERFLOW.items };
 const TASK_BOUND: Bound<OrcaTask> = { limit: STORE_LIMITS.tasks, policy: LIST_OVERFLOW.tasks };
+const CHAT_BOUND: Bound<OrcaChat> = { limit: STORE_LIMITS.chats, policy: LIST_OVERFLOW.chats };
 const NOTICE_BOUND: Bound<OrcaNotice> = { limit: STORE_LIMITS.notices, policy: LIST_OVERFLOW.notices };
 const QUESTION_BOUND: Bound<OrcaQuestion> = { limit: STORE_LIMITS.questions, policy: LIST_OVERFLOW.questions };
 const REPLY_BOUND: Bound<RequestReply> = { limit: STORE_LIMITS.repliesPerRequest, policy: LIST_OVERFLOW.repliesPerRequest };
@@ -54,7 +56,9 @@ const violatesAskRule = (input: Input<"ask_question">): boolean =>
   (input.recommended !== null && outOfRange(input.recommended, input.options.length));
 
 const syncItems = (store: StoreData, input: Input<"sync_items">): Applied =>
-  done(withOrca(store, { items: sortItems(input.items) }), { count: input.items.length });
+  exceedsRejectBound(input.items, ITEM_BOUND)
+    ? fail("store-limit-exceeded")
+    : done(withOrca(store, { items: sortItems(input.items) }), { count: input.items.length });
 
 const upsertItem = (store: StoreData, input: Input<"upsert_item">): Applied => {
   const items = upsertBounded(store.orca.items, input.item, (entry) => entry.number === input.item.number, ITEM_BOUND);
@@ -70,7 +74,9 @@ const closeItem = (store: StoreData, input: Input<"close_item">): Applied => {
 };
 
 const syncTasks = (store: StoreData, input: Input<"sync_tasks">): Applied =>
-  done(withOrca(store, { tasks: input.tasks }), { count: input.tasks.length });
+  exceedsRejectBound(input.tasks, TASK_BOUND)
+    ? fail("store-limit-exceeded")
+    : done(withOrca(store, { tasks: input.tasks }), { count: input.tasks.length });
 
 const upsertTask = (store: StoreData, input: Input<"upsert_task">): Applied => {
   const tasks = upsertBounded(store.orca.tasks, input.task, (entry) => entry.id === input.task.id, TASK_BOUND);
@@ -116,6 +122,7 @@ const cancelQuestion = (store: StoreData, input: Input<"cancel_question">): Appl
 };
 
 const syncChats = (store: StoreData, input: Input<"sync_chats">): Applied => {
+  if (exceedsRejectBound(input.chats, CHAT_BOUND)) return fail("store-limit-exceeded");
   if (input.chats.filter((chat) => chat.isHome).length >= 2) return fail("store-invalid-input");
   const chatIds = new Set(input.chats.map((chat) => chat.id));
   const messages = store.orca.messages.filter((message) => chatIds.has(message.chatId));

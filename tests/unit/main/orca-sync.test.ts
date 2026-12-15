@@ -482,6 +482,29 @@ describe("orca-sync", () => {
     expect(acked.acked).toBe(1);
   });
 
+  const syncCases: readonly { readonly name: string; readonly limit: number; readonly command: (count: number) => OrcaCommand }[] = [
+    {
+      name: "sync_items",
+      limit: STORE_LIMITS.items,
+      command: (count) => ({ tool: "sync_items", input: { items: range(count).map((n) => item(n, "planned")) } }),
+    },
+    {
+      name: "sync_tasks",
+      limit: STORE_LIMITS.tasks,
+      command: (count) => ({ tool: "sync_tasks", input: { tasks: range(count).map(task) } }),
+    },
+    {
+      name: "sync_chats",
+      limit: STORE_LIMITS.chats,
+      command: (count) => ({ tool: "sync_chats", input: { chats: range(count).map(chat) } }),
+    },
+  ];
+
+  it.each(syncCases)("$name は上限ちょうどの件数なら通り、上限 + 1 件は store-limit-exceeded", ({ limit, command }) => {
+    const results = [run(EMPTY_STORE, command(limit)), run(EMPTY_STORE, command(limit + 1))];
+    expect(results.map((r) => (r.ok ? "ok" : r.code))).toEqual(["ok", "store-limit-exceeded"]);
+  });
+
   it("sync_chats で無くなったチャットのメッセージが取り除かれ、結果は保存データの型ガードを通る", () => {
     const store = withOrca({
       chats: [chat(1), chat(2)],
