@@ -13,7 +13,8 @@
     "test:e2e": "pnpm build && playwright test",
     "build": "electron-vite build",
     "dev": "electron-vite dev",
-    "start": "electron-vite preview"
+    "start": "electron-vite preview",
+    "package:mac": "pnpm build && electron-builder --mac --dir"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
@@ -23,6 +24,7 @@
     "@playwright/test": "1.66.0",
     "@types/node": "26.6.12",
     "electron": "45.7.0",
+    "electron-builder": "26.18.0",
     "electron-vite": "6.0.0",
     "happy-dom": "21.0.4",
     "typescript": "7.0.2",
