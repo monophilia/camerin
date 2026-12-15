@@ -2,16 +2,26 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { ASSET_PATHS, DEFAULT_SETTINGS, EMPTY_STORE, FIELD_CHAR_LIMITS, STORE_LIMITS } from "../../../src/contract/types";
+import {
+  DEFAULT_MODEL,
+  DEFAULT_SETTINGS,
+  EMPTY_STORE,
+  FIELD_CHAR_LIMITS,
+  MODEL_CATALOG,
+  MODEL_FILES,
+  STORE_LIMITS,
+} from "../../../src/contract/types";
 import type {
   ChatMessage,
+  FrontPartJson,
+  FrontRigJson,
   Json,
+  ModelMetaJson,
   OrcaChat,
   OrcaItem,
-  RigManifest,
-  RigPartSpec,
   ScheduleItem,
-  SideRigManifest,
+  SidePartJson,
+  SideRigJson,
   SpeechTrigger,
   StoreData,
   StoreMutation,
@@ -26,7 +36,7 @@ import {
   isSpeechTrigger,
   isStoreMutation,
 } from "../../../src/shared/guards/ipc";
-import { isRigManifest, isSideRigManifest } from "../../../src/shared/guards/rig";
+import { isFrontRigJson, isModelMetaJson, isSideRigJson } from "../../../src/shared/guards/rig";
 import { isSettings, isStoreData, normalizeStoreJson } from "../../../src/shared/guards/store";
 import { parseVoiceManifest } from "../../../src/shared/guards/voice";
 
@@ -85,7 +95,7 @@ const fullStore: StoreData = {
     news: { feedUrls: ["https://example.com/feed.xml"] },
     mcp: { enabled: true, port: 47821 },
     orca: { appPath: "/Applications/Orca.app", botName: "room-bot" },
-    display: { framing: "waist" },
+    display: { framing: "waist", model: DEFAULT_MODEL },
   },
   orca: {
     items: [orcaItem, { ...orcaItem, number: 2, chatId: "c1" }],
@@ -319,7 +329,7 @@ describe("保存データの正規化", () => {
 
   it("ts-store-normalize-display: settings に display が無い古い保存データは、正規化で既定の画角（auto）が入る", () => {
     const normalized = normalizeStoreJson({ ...fullStore, settings: settingsWithoutDisplay });
-    expect(normalized).toHaveProperty(["settings", "display"], { framing: "auto" });
+    expect(normalized).toHaveProperty(["settings", "display"], DEFAULT_SETTINGS.display);
   });
 
   it("ts-store-normalize-keep: 正規化は、いまの形の保存データを変えず、引数を書き換えない", () => {
@@ -552,18 +562,21 @@ describe("音声の一覧の読み取り", () => {
 });
 
 describe("リグの定義の型ガード", () => {
-  const readRigJson = (path: string) => JSON.parse(readFileSync(join(bundledAssetRoot, path), "utf8"));
+  const readModelJson = (file: string) =>
+    JSON.parse(readFileSync(join(bundledAssetRoot, MODEL_CATALOG.builtinDir, DEFAULT_MODEL.id, file), "utf8"));
 
-  const front: RigManifest = readRigJson(ASSET_PATHS.rig);
-  const side: SideRigManifest = readRigJson(ASSET_PATHS.sideRig);
+  const meta: ModelMetaJson = readModelJson(MODEL_FILES.meta);
+  const front: FrontRigJson = readModelJson(MODEL_FILES.front);
+  const side: SideRigJson = readModelJson(MODEL_FILES.side);
 
-  const withFirstPart = (change: (part: RigPartSpec) => unknown) => ({
+  const withFirstPart = (change: (part: FrontPartJson) => unknown) => ({
     ...front,
     parts: front.parts.map((part, index) => (index === 0 ? change(part) : part)),
   });
 
-  it("ts-rig-guard-ok: assets/rig の rig.json と side_rig.json は型ガードを通る（型に無い鍵が在っても通る）", () => {
-    expect([isRigManifest(front), isSideRigManifest(side)]).toEqual([true, true]);
+  const withFirstSidePart = (change: (part: SidePartJson) => unknown) => ({
+    ...side,
+    parts: side.parts.map((part, index) => (index === 0 ? change(part) : part)),
   });
 
   it("ts-rig-guard-ng: parts が配列でない・bounds の欠け・pivot が 2 要素でない定義は型ガードを通らない", () => {
@@ -572,6 +585,67 @@ describe("リグの定義の型ガード", () => {
       withFirstPart((part) => omitKey(part, "bounds")),
       withFirstPart((part) => ({ ...part, pivot: [1, 2, 3] })),
     ];
-    expect(broken.map(isRigManifest)).toEqual([false, false, false]);
+    expect(broken.map(isFrontRigJson)).toEqual([false, false, false]);
+  });
+
+  it("ts-rig-guard-optional: 型に無い鍵と、型どおりの任意の欄と、一部の鍵だけの layout は型ガードを通る", () => {
+    const accepted = [
+      { ...front, extra: "x" },
+      withFirstPart((part) => ({ ...part, extra: 1 })),
+      withFirstPart((part) => ({ ...part, image: "back_hair.png", visible: false, opacity: 0.5, clipBy: "body_inner", peek: "clip", brow: false })),
+    ];
+    const acceptedSide = [
+      { ...side, extra: "x" },
+      withFirstSidePart((part) => ({ ...part, extra: 1 })),
+      withFirstSidePart((part) => ({ ...part, image: "side_arm.png", visible: false, shade: 0.5, leftOnly: true, bend: { swayGain: 1, velGain: 1, pow: 1 } })),
+    ];
+    const acceptedMeta = [
+      { schema: 1, displayName: "A" },
+      { ...meta, layout: { peek: { clipY: 331 } } },
+      { ...meta, layout: { hit: { front: { maxY: { waist: 755 } } } } },
+      { ...meta, extra: 1 },
+    ];
+    expect([acceptedMeta.map(isModelMetaJson), accepted.map(isFrontRigJson), acceptedSide.map(isSideRigJson)]).toEqual([
+      acceptedMeta.map(() => true),
+      accepted.map(() => true),
+      acceptedSide.map(() => true),
+    ]);
+  });
+
+  it.each([
+    { name: "opacity が数でない", candidate: withFirstPart((part) => ({ ...part, opacity: "1" })) },
+    { name: "visible が真偽値でない", candidate: withFirstPart((part) => ({ ...part, visible: 1 })) },
+    { name: "anchor が列挙に無い", candidate: withFirstPart((part) => ({ ...part, anchor: "feet" })) },
+    { name: "hair に tipSpring が無い", candidate: withFirstPart((part) => ({ ...part, hair: omitKey({ ...part.hair }, "tipSpring") })) },
+    { name: "hair に bendSpring の鍵が無い", candidate: withFirstPart((part) => ({ ...part, hair: omitKey({ ...part.hair }, "bendSpring") })) },
+    { name: "parallax に有限でない数がある", candidate: withFirstPart((part) => ({ ...part, parallax: { x: [0, Number.POSITIVE_INFINITY], y: [0, 0] } })) },
+    { name: "pivot に NaN がある", candidate: withFirstPart((part) => ({ ...part, pivot: [Number.NaN, 0] })) },
+  ])("ts-rig-guard-front-fields: rig.json は、$name と通らない", ({ candidate }) => {
+    expect(isFrontRigJson(candidate)).toBe(false);
+  });
+
+  it.each([
+    { name: "bend に pow が無い", candidate: withFirstSidePart((part) => ({ ...part, bend: { swayGain: 1, velGain: 1 } })) },
+    { name: "leftOnly が真偽値でない", candidate: withFirstSidePart((part) => ({ ...part, leftOnly: "yes" })) },
+    { name: "role が列挙に無い", candidate: withFirstSidePart((part) => ({ ...part, role: "tail" })) },
+    { name: "shade が有限でない", candidate: withFirstSidePart((part) => ({ ...part, shade: Number.NaN })) },
+  ])("ts-rig-guard-side-fields: side_rig.json は、$name と通らない", ({ candidate }) => {
+    expect(isSideRigJson(candidate)).toBe(false);
+  });
+
+  it.each([
+    { name: "displayName が空", candidate: { ...meta, displayName: "" } },
+    { name: "displayName が上限より 1 文字長い", candidate: { ...meta, displayName: "あ".repeat(FIELD_CHAR_LIMITS.displayName + 1) } },
+    { name: "layout がオブジェクトでない", candidate: { ...meta, layout: "none" } },
+    { name: "layout.front.waist が数", candidate: { ...meta, layout: { front: { waist: 1 } } } },
+    { name: "layout.hit.front.maxY がオブジェクトでない", candidate: { ...meta, layout: { hit: { front: { maxY: 755 } } } } },
+    { name: "layout.side.heightRatio の値が数でない", candidate: { ...meta, layout: { side: { heightRatio: { waist: "0.6" } } } } },
+    { name: "layout.peek.clipY が有限でない", candidate: { ...meta, layout: { peek: { clipY: Number.POSITIVE_INFINITY } } } },
+  ])("ts-rig-guard-meta-fields: model.json は、$name と通らない", ({ candidate }) => {
+    expect(isModelMetaJson(candidate)).toBe(false);
+  });
+
+  it("ts-rig-guard-display-name: displayName は FIELD_CHAR_LIMITS.displayName の文字数ちょうどまで通る", () => {
+    expect(isModelMetaJson({ ...meta, displayName: "あ".repeat(FIELD_CHAR_LIMITS.displayName) })).toBe(true);
   });
 });
