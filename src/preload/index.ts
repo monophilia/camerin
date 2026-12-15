@@ -43,6 +43,8 @@ export const exposePreloadApi = (): void => {
     ttsInstallStart: () => ipcRenderer.invoke(IPC_INVOKE.ttsInstallStart),
     ttsInstallCancel: () => ipcRenderer.invoke(IPC_INVOKE.ttsInstallCancel),
     ttsInstallRemove: () => ipcRenderer.invoke(IPC_INVOKE.ttsInstallRemove),
+    modelList: () => ipcRenderer.invoke(IPC_INVOKE.modelList),
+    modelOpenFolder: () => ipcRenderer.invoke(IPC_INVOKE.modelOpenFolder),
     onTtsInstallChanged: subscribeRemovable<TtsInstallStatus>(IPC_EVENT.ttsInstallChanged),
     onLinkChanged: subscribe<OrcaLinkState>(IPC_EVENT.linkChanged),
     onPresenceChanged: subscribe<PresenceNotice>(IPC_EVENT.presenceChanged),
