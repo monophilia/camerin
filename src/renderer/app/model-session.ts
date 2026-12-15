@@ -33,6 +33,14 @@ const settle = async <T>(call: () => Promise<T>, fallback: T): Promise<T> => {
   }
 };
 
+const invoke = (call: () => void): void => {
+  try {
+    call();
+  } catch {
+    return;
+  }
+};
+
 export const createModelSession = (deps: SessionDeps): ModelSession => {
   const phase: { current: Phase } = { current: "booting" };
   const bootRequested: { current: ModelRef | null } = { current: null };
@@ -42,7 +50,7 @@ export const createModelSession = (deps: SessionDeps): ModelSession => {
   const forcing = { current: 0 };
   const active: { current: ActiveModel | null } = { current: null };
   const catalog: { current: ModelCatalog | null } = { current: null };
-  const notified: { current: Notified | null } = { current: null };
+  const notified: { current: readonly Notified[] } = { current: [] };
 
   const reloading = (): boolean => phase.current === "booting" || forcing.current > 0;
 
@@ -59,7 +67,7 @@ export const createModelSession = (deps: SessionDeps): ModelSession => {
       before.catalog === after.catalog &&
       before.reloading === after.reloading;
     if (unchanged) return;
-    deps.onChange();
+    invoke(() => deps.onChange());
   };
 
   const loadEntry = (entry: ModelEntry): Promise<boolean> =>
@@ -81,17 +89,17 @@ export const createModelSession = (deps: SessionDeps): ModelSession => {
 
   const announce = (next: ActiveModel, force: boolean): void => {
     if (next.problem === null) return;
-    const last = notified.current;
-    const repeated = last !== null && last.problem === next.problem && sameModel(last.requested, next.requested);
+    const { problem, requested } = next;
+    const repeated = notified.current.some((pair) => pair.problem === problem && sameModel(pair.requested, requested));
     if (repeated && !force) return;
-    notified.current = { problem: next.problem, requested: next.requested };
-    deps.notify(UI_MESSAGES.modelFallback);
+    notified.current = [...notified.current, { problem, requested }];
+    invoke(() => deps.notify(UI_MESSAGES.modelFallback));
   };
 
   const commit = (loaded: Loaded, force: boolean): void => {
     active.current = loaded.active;
     catalog.current = loaded.catalog;
-    deps.setBackground(loaded.active.entry.backgroundUrl);
+    invoke(() => deps.setBackground(loaded.active.entry.backgroundUrl));
     announce(loaded.active, force);
     emit();
   };
@@ -117,7 +125,7 @@ export const createModelSession = (deps: SessionDeps): ModelSession => {
     const unchanged = !force && lastStarted.current !== null && sameModel(lastStarted.current, requested);
     if (unchanged) return "ok";
     const result = await run(requested, force);
-    if (result === "failed") deps.notify(UI_MESSAGES.sceneFailed);
+    if (result === "failed") invoke(() => deps.notify(UI_MESSAGES.sceneFailed));
     return result;
   };
 

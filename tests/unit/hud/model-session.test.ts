@@ -8,6 +8,13 @@ type Gate<T> = { readonly promise: Promise<T>; readonly resolve: (value: T) => v
 type Script = {
   readonly list?: (callNo: number) => Promise<ModelCatalog>;
   readonly load?: (source: StageModelSource, callNo: number) => Promise<boolean>;
+  readonly setBackground?: (url: string) => void;
+  readonly notify?: (text: string) => void;
+  readonly onChange?: () => void;
+};
+
+const raise = (): void => {
+  throw new Error("sync dep failed");
 };
 
 const DEFAULT_BACKGROUND_URL = "app://room/assets/background/room_bg.jpg";
@@ -16,6 +23,7 @@ const userRef = (id: string): ModelRef => ({ source: "user", id });
 
 const miniRef = userRef("mini-costume");
 const brokenRef = userRef("broken-costume");
+const missingImageRef = userRef("missing-image-costume");
 
 const readyUser = (id: string): ModelEntry => ({
   ref: userRef(id),
@@ -49,8 +57,17 @@ const brokenEntry: ModelEntry = {
   backgroundUrl: DEFAULT_BACKGROUND_URL,
 };
 
+const missingImageEntry: ModelEntry = {
+  ref: missingImageRef,
+  displayName: "Missing Image Costume",
+  state: "invalid",
+  problem: "file-missing",
+  rootUrl: "app://room/models/user/missing-image-costume/",
+  backgroundUrl: DEFAULT_BACKGROUND_URL,
+};
+
 const catalog: ModelCatalog = {
-  entries: [defaultEntry, miniEntry, brokenEntry, entryA, entryB, entryX],
+  entries: [defaultEntry, miniEntry, brokenEntry, missingImageEntry, entryA, entryB, entryX],
   userDir: "/data/models",
 };
 
@@ -110,12 +127,15 @@ const mount = (script: Script = {}) => {
     },
     setBackground: (url) => {
       backgrounds.push(url);
+      script.setBackground?.(url);
     },
     notify: (text) => {
       notices.push(text);
+      script.notify?.(text);
     },
     onChange: () => {
       counts.change += 1;
+      script.onChange?.();
     },
   });
   return {
@@ -156,6 +176,36 @@ describe("th-session-boot: 起動の apply", () => {
     expect(h.loads).toEqual([{ ref: miniRef, rootUrl: miniEntry.rootUrl }]);
     expect([result, h.session.phase(), h.listCalls(), h.session.catalog()]).toEqual(["ok", "running", 1, catalog]);
     expect(h.session.active()).toEqual({ entry: miniEntry, requested: miniRef, problem: null });
+  });
+});
+
+describe("th-session-boot: 同期の口の例外", () => {
+  it.each([
+    { name: "setBackground", script: { setBackground: raise }, requested: miniRef, activeId: "mini-costume" },
+    { name: "notify", script: { notify: raise }, requested: brokenRef, activeId: "violet-gothic" },
+    { name: "onChange", script: { onChange: raise }, requested: miniRef, activeId: "mini-costume" },
+  ])("$name が throw しても apply は reject せず ok を返し、起動は running になり、active() は新しいモデルになる", async ({ script, requested, activeId }) => {
+    const h = mount(script);
+
+    const result = await h.session.apply(requested, false).then(
+      (settled) => settled,
+      () => "rejected",
+    );
+
+    expect([result, h.session.phase(), h.activeId()]).toEqual(["ok", "running", activeId]);
+  });
+
+  it("running の間の apply でも、onChange が throw して apply は reject しない", async () => {
+    const armed = { on: false };
+    const h = await mountRunning({ onChange: () => (armed.on ? raise() : undefined) });
+    armed.on = true;
+
+    const result = await h.session.apply(miniRef, false).then(
+      (settled) => settled,
+      () => "rejected",
+    );
+
+    expect([result, h.activeId(), h.lastBackground()]).toEqual(["ok", "mini-costume", miniEntry.backgroundUrl]);
   });
 });
 
@@ -245,6 +295,19 @@ describe("th-session-switch: 切り替えと再読込", () => {
     expect(switched).toBe("ok");
     expect(afterSwitch).toEqual([2, ["violet-gothic", "mini-costume"], miniEntry.backgroundUrl, 0]);
     expect([afterBroken, h.notices.length]).toEqual([1, 1]);
+  });
+
+  it("知らせは (problem, requested) の組ごとに 1 回で、再読込を押した時だけもう一度出す", async () => {
+    const h = mount();
+
+    await h.session.apply(brokenRef, false);
+    await h.session.apply(missingImageRef, false);
+    await h.session.apply(brokenRef, false);
+    const noticesAfterReturn = h.notices.length;
+    await h.session.apply(brokenRef, true);
+
+    expect([noticesAfterReturn, h.notices.length]).toEqual([2, 3]);
+    expect(h.notices).toEqual([UI_MESSAGES.modelFallback, UI_MESSAGES.modelFallback, UI_MESSAGES.modelFallback]);
   });
 
   it("再読込の間は reloading() が true で、状態が変わるたびに onChange を呼ぶ", async () => {
