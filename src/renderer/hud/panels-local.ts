@@ -9,11 +9,14 @@ import {
   STYLE_BOUNDS,
   VOLUME_BOUNDS,
 } from "../../shared/settings-bounds";
+import { todoPanel } from "./panel-todo";
 import type {
   FramingPreference,
   McpInfo,
   McpServerState,
   NewsItem,
+  OrcaLinkState,
+  OrcaSendTodoRequest,
   PanelId,
   ScheduleItem,
   Settings,
@@ -26,10 +29,12 @@ export type LocalPanelView = {
   readonly store: StoreData;
   readonly now: Date;
   readonly mcp: McpInfo;
+  readonly link: OrcaLinkState;
 };
 
 export type LocalPanelActions = {
   mutate(mutation: StoreMutation): void;
+  sendTodo(request: OrcaSendTodoRequest): Promise<boolean>;
   requestSpeech(trigger: SpeechTrigger): void;
   regenerateToken(): Promise<McpInfo>;
   copyText(text: string): void;
@@ -302,6 +307,7 @@ const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): readon
       engine: current.voice.engine,
       enginePath: enginePath.value.trim(),
       speakerStyleId: style.value.trim() === "" ? null : (numberIn(style.value, STYLE_BOUNDS) ?? current.voice.speakerStyleId),
+      irodori: current.voice.irodori,
     },
     weather: {
       latitude: numberIn(latitude.value, LATITUDE_BOUNDS) ?? current.weather.latitude,
@@ -310,7 +316,7 @@ const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): readon
     },
     news: { feedUrls: feeds.map((input) => input.value.trim()).filter((url) => url !== "") },
     mcp: { enabled: mcpEnabled.checked, port: numberIn(mcpPort.value, PORT_BOUNDS) ?? current.mcp.port },
-    orca: { appPath: orcaPath.value.trim() },
+    orca: { appPath: orcaPath.value.trim(), botName: current.orca.botName },
     display: { framing: FRAMING_PREFERENCES.find((preference) => preference === framing.value) ?? current.display.framing },
   });
 
@@ -355,9 +361,11 @@ export const renderLocalPanel = (panel: PanelId, view: LocalPanelView, actions: 
       return newsPanel(view, actions);
     case "settings":
       return settingsPanel(view, actions);
+    case "todo":
+      return todoPanel({ todos: view.store.todos, link: view.link }, actions);
     case "tasks":
-    case "requests":
     case "notices":
+    case "chat":
       return [];
   }
 };
