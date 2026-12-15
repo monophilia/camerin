@@ -21,8 +21,11 @@ const makeRoot = (files: Readonly<Record<string, readonly string[]>>): string =>
 
 const run = (root: string) => {
   const result = spawnSync("bun", [scriptPath, "--root", root], { encoding: "utf8" });
-  return { exitCode: result.status, output: `${result.stdout}${result.stderr}` };
+  const output = `${result.stdout}${result.stderr}`;
+  return { exitCode: result.status, output, violations: output.split("\n").filter((line) => line !== "") };
 };
+
+const isForbiddenMatch = (violation: string): boolean => violation.includes("FORBIDDEN_IMPORTS");
 
 afterAll(() => {
   for (const root of tempRoots) rmSync(root, { recursive: true, force: true });
@@ -49,17 +52,10 @@ describe("層の向きと import の検査", () => {
         'import { app } from "electron";',
         'import { clock } from "../../shared/clock";',
       ],
-      "src/renderer/shared/babylon/mesh.ts": ['import { Mesh } from "@babylonjs/core/Meshes/mesh";'],
-      "src/renderer/scene/room.ts": [
-        'import { Mesh } from "@babylonjs/core/Meshes/mesh";',
-        'import { GLTFFileLoader } from "@babylonjs/loaders/glTF";',
-        'import { mesh } from "../shared/babylon/mesh";',
-      ],
       "scripts/other.ts": ["export const other = 1;"],
       "scripts/tool.ts": [
         'import { clock } from "../src/shared/clock";',
         'import { readFileSync } from "node:fs";',
-        'import { Document } from "@gltf-transform/core";',
         'import { other } from "./other";',
       ],
     });
@@ -91,21 +87,78 @@ describe("層の向きと import の検査", () => {
     expect(result.output).toContain("src/main/services/store.ts:1");
   });
 
-  it("ts-layers-forbidden: @babylonjs/core の根と MeshBuilder の import は exit 1 になる", () => {
-    const barrelRoot = makeRoot({
-      "src/renderer/scene/room.ts": [
-        'import { Mesh } from "@babylonjs/core";',
-        'import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";',
-        'import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder";',
+  it("ti-layers-rig: renderer.rig のファイルは contract・shared・renderer.rig を読めて、renderer.app は renderer.rig を読める", () => {
+    const rigRoot = makeRoot({
+      "src/contract/types.ts": ["export const CONTRACT = 1;"],
+      "src/shared/clock.ts": ['import { CONTRACT } from "../contract/types";', "export const clock = CONTRACT;"],
+      "src/renderer/rig/mesh.ts": ["export const mesh = 1;"],
+      "src/renderer/rig/draw.ts": [
+        'import { CONTRACT } from "../../contract/types";',
+        'import { clock } from "../../shared/clock";',
+        'import { mesh } from "./mesh";',
       ],
+      "src/renderer/app/entry.ts": ['import { mesh } from "../rig/mesh";'],
     });
 
-    const result = run(barrelRoot);
+    const result = run(rigRoot);
 
+    expect(result.violations).toEqual([]);
+    expect(result.exitCode).toBe(0);
+  });
+
+  it("ti-layers-rig-up: renderer.rig のファイルが renderer.hud か renderer.app を読むと違反になる", () => {
+    const upRoot = makeRoot({
+      "src/renderer/hud/panel.ts": ["export const panel = 1;"],
+      "src/renderer/app/entry.ts": ["export const entry = 1;"],
+      "src/renderer/rig/draw.ts": ['import { panel } from "../hud/panel";', 'import { entry } from "../app/entry";'],
+    });
+
+    const result = run(upRoot);
+
+    expect(result.violations.length).toBe(2);
     expect(result.exitCode).toBe(1);
-    expect(result.output).toContain("src/renderer/scene/room.ts:1");
-    expect(result.output).toContain("src/renderer/scene/room.ts:2");
-    expect(result.output).toContain("src/renderer/scene/room.ts:3");
+    expect(result.output).toContain("src/renderer/rig/draw.ts:1");
+    expect(result.output).toContain("src/renderer/rig/draw.ts:2");
+  });
+
+  it("ti-layers-forbidden: three・pixi.js・@babylonjs/core/…・@gltf-transform/core の import は、どの層でも違反になる", () => {
+    const forbiddenRoot = makeRoot({
+      "scripts/tool.ts": ['import { Document } from "@gltf-transform/core";'],
+      "src/renderer/rig/draw.ts": ['import * as THREE from "three";'],
+      "src/renderer/app/entry.ts": ['import { Application } from "pixi.js";'],
+      "src/main/adapters/gateway.ts": ['import { Mesh } from "@babylonjs/core/Meshes/mesh";'],
+    });
+
+    const result = run(forbiddenRoot);
+
+    expect(result.violations.length).toBe(4);
+    expect(result.violations.filter(isForbiddenMatch).length).toBe(4);
+    expect(result.exitCode).toBe(1);
+  });
+
+  it("ti-layers-forbidden-prefix: 禁じる名前で始まるだけの別のパッケージ（threshold-lib、ogl-utils）は、禁止の一致にならない", () => {
+    const prefixRoot = makeRoot({
+      "scripts/tool.ts": ['import { chunk } from "threshold-lib";', 'import { util } from "ogl-utils";'],
+    });
+
+    const result = run(prefixRoot);
+
+    const forbiddenMatches = result.violations.filter(isForbiddenMatch);
+    expect(forbiddenMatches).toEqual([]);
+    expect(result.exitCode).toBe(1);
+  });
+
+  it("ti-layers-removed-dir: src/renderer/scene/ と src/renderer/navigation/ に置いたファイルは、表に無いフォルダとして違反になる", () => {
+    const removedRoot = makeRoot({
+      "src/renderer/scene/room.ts": ["export const room = 1;"],
+      "src/renderer/navigation/path.ts": ["export const path = 1;"],
+    });
+
+    const result = run(removedRoot);
+
+    expect(result.violations.length).toBe(2);
+    expect(result.output).toContain("src/renderer/scene/room.ts");
+    expect(result.output).toContain("src/renderer/navigation/path.ts");
   });
 
   it("g-layers: どの層にも当たらない src/ の .ts ファイルは exit 1", () => {

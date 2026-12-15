@@ -58,28 +58,20 @@ const LAYER_RULES: readonly LayerRule[] = [
     mayRead: [
       "contract",
       "renderer.app",
-      "renderer.babylon",
       "renderer.bridge",
       "renderer.character",
       "renderer.hud",
-      "renderer.navigation",
-      "renderer.scene",
+      "renderer.rig",
       "renderer.speech",
       "shared",
     ],
     externals: [],
   },
-  {
-    name: "renderer.babylon",
-    dir: "src/renderer/shared/babylon/",
-    mayRead: ["contract", "renderer.babylon"],
-    externals: ["@babylonjs/core"],
-  },
   { name: "renderer.bridge", dir: "src/renderer/bridge/", mayRead: ["contract", "shared"], externals: [] },
   {
     name: "renderer.character",
     dir: "src/renderer/character/",
-    mayRead: ["contract", "renderer.character", "renderer.navigation", "shared"],
+    mayRead: ["contract", "renderer.character", "shared"],
     externals: [],
   },
   {
@@ -89,16 +81,10 @@ const LAYER_RULES: readonly LayerRule[] = [
     externals: [],
   },
   {
-    name: "renderer.navigation",
-    dir: "src/renderer/navigation/",
-    mayRead: ["contract", "renderer.navigation", "shared"],
+    name: "renderer.rig",
+    dir: "src/renderer/rig/",
+    mayRead: ["contract", "renderer.rig", "shared"],
     externals: [],
-  },
-  {
-    name: "renderer.scene",
-    dir: "src/renderer/scene/",
-    mayRead: ["contract", "renderer.babylon", "renderer.scene", "shared"],
-    externals: ["@babylonjs/core", "@babylonjs/loaders"],
   },
   {
     name: "renderer.speech",
@@ -111,17 +97,9 @@ const LAYER_RULES: readonly LayerRule[] = [
     name: "tooling",
     dir: "scripts/",
     mayRead: ["contract", "shared", "tooling"],
-    externals: [
-      "@gltf-transform/core",
-      "@gltf-transform/extensions",
-      "@gltf-transform/functions",
-      "meshoptimizer",
-      NODE_BUILTINS,
-    ],
+    externals: [NODE_BUILTINS],
   },
 ];
-
-const DEEP_IMPORT_ONLY = "@babylonjs/core";
 
 const NODE_BUILTIN_NAMES = builtinModules.filter((name) => name !== "bun" && !name.startsWith("bun:"));
 
@@ -140,8 +118,8 @@ const isNodeBuiltin = (specifier: string): boolean =>
   specifier.startsWith("node:") || NODE_BUILTIN_NAMES.includes(specifier);
 
 const isForbidden = (specifier: string): boolean =>
-  FORBIDDEN_IMPORTS.some(
-    (forbidden) => specifier === forbidden || (forbidden !== DEEP_IMPORT_ONLY && specifier.startsWith(forbidden)),
+  FORBIDDEN_IMPORTS.some((forbidden) =>
+    forbidden.endsWith("/") ? specifier.startsWith(forbidden) : specifier === forbidden || specifier.startsWith(`${forbidden}/`),
   );
 
 const isAllowedExternal = (specifier: string, externals: readonly string[]): boolean =>

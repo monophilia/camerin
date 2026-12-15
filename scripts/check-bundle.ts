@@ -5,10 +5,7 @@ import { FORBIDDEN_IMPORTS } from "../src/contract/types";
 import type { Json } from "../src/contract/types";
 import { isText, listOf, shape } from "../src/shared/guards/primitives";
 
-const ROOT_SPECIFIER = "@babylonjs/core";
-
-// 根の指定は Babylon のすべてのモジュールのパスに当たるので、パスの照合からは外す
-const FORBIDDEN_PATHS = FORBIDDEN_IMPORTS.filter((name) => name !== ROOT_SPECIFIER);
+const FORBIDDEN_PATHS = FORBIDDEN_IMPORTS.map((name) => (name.endsWith("/") ? `node_modules/${name}` : `node_modules/${name}/`));
 
 const isSourceMap = shape<{ readonly sources: readonly string[] }>({ sources: listOf(isText) });
 
