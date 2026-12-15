@@ -14,6 +14,7 @@ import type {
   StoreMutation,
   WeatherView,
 } from "../../contract/types";
+import { APP_DISPLAY_NAME } from "../../shared/app-identity";
 import { createItemStack } from "../hud/item-stack";
 import { createLauncher } from "../hud/launcher";
 import { renderLocalPanel } from "../hud/panels-local";
@@ -54,8 +55,14 @@ const unreadNotices = (store: StoreData): number => store.orca.notices.filter((n
 const mcpSettingsChanged = (before: StoreData, after: StoreData): boolean =>
   before.settings.mcp.enabled !== after.settings.mcp.enabled || before.settings.mcp.port !== after.settings.mcp.port;
 
+const showAppTitle = (doc: Document): void => {
+  const element = doc.head.querySelector("title") ?? doc.head.appendChild(doc.createElement("title"));
+  element.replaceChildren(doc.createTextNode(APP_DISPLAY_NAME));
+};
+
 export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const { api } = deps;
+  showAppTitle(deps.hudRoot.ownerDocument);
   const store: { current: StoreData } = { current: EMPTY_STORE };
   const link: { current: OrcaLinkState } = { current: "disconnected" };
   const weather: { current: WeatherView | null } = { current: null };

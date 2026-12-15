@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_ROOM_LAYOUT,
@@ -36,6 +38,7 @@ import type {
   WeatherView,
 } from "../../../src/contract/types";
 import { bootRenderer } from "../../../src/renderer/app/main";
+import { APP_DISPLAY_NAME } from "../../../src/shared/app-identity";
 import { renderTemplate } from "../../../src/shared/lines";
 import { createRng } from "../../../src/shared/rng";
 
@@ -335,6 +338,18 @@ const gate = (): { readonly promise: Promise<void>; readonly open: () => void } 
   });
   return { promise, open: () => opener.current() };
 };
+
+describe("renderer の組み立て: 表示名", () => {
+  it("起動すると、document.title が表示名になる", async () => {
+    await boot();
+    expect(document.title).toBe(APP_DISPLAY_NAME);
+  });
+
+  it("index.html の title 要素には、表示名の文字列を書かない", () => {
+    const html = readFileSync(resolve(process.cwd(), "src/renderer/index.html"), "utf8");
+    expect(/<title>([^<]*)<\/title>/.exec(html)?.[1]).toBe("");
+  });
+});
 
 describe("renderer の組み立て: HUD", () => {
   it("ts-boot-scene-failed: シーンの起動に失敗しても HUD は出て、吹き出しに読み込めなかった旨が出る", async () => {
