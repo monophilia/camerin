@@ -1,5 +1,6 @@
 import { WEATHER } from "../../contract/types";
 import type { FeedFailure, Result, Settings, WeatherView } from "../../contract/types";
+import { samePlace } from "../../shared/weather-place";
 
 type Place = Settings["weather"];
 type Reply = Result<WeatherView, FeedFailure>;
@@ -26,9 +27,6 @@ type State = {
   readonly failure: FeedFailure | null;
   readonly inflight: Inflight | null;
 };
-
-const samePlace = (a: Place, b: Place): boolean =>
-  a.latitude === b.latitude && a.longitude === b.longitude && a.cityLabel === b.cityLabel;
 
 export const createWeatherService = (ports: WeatherPorts, initial: Place): WeatherService => {
   const stateRef: { current: State } = {

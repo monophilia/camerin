@@ -78,7 +78,7 @@ export const createLauncher = (
   };
 
   const select = (panel: PanelId): void => {
-    close();
+    dismiss();
     handlers.onSelect(panel);
   };
 
