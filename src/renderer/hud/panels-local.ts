@@ -1,4 +1,13 @@
 import { FIELD_CHAR_LIMITS, STORE_LIMITS, UI_MESSAGES } from "../../contract/types";
+import {
+  type Bounds,
+  isWithinBounds,
+  LATITUDE_BOUNDS,
+  LONGITUDE_BOUNDS,
+  PORT_BOUNDS,
+  STYLE_BOUNDS,
+  VOLUME_BOUNDS,
+} from "../../shared/settings-bounds";
 import type {
   McpInfo,
   McpServerState,
@@ -28,7 +37,6 @@ export type LocalPanelActions = {
 
 type Attributes = Readonly<Record<string, string>>;
 type Child = Node | string;
-type Bounds = { readonly min: number; readonly max: number; readonly integer: boolean };
 
 const LABELS = {
   date: "日付",
@@ -73,11 +81,6 @@ const MCP_STATE_LABELS: Readonly<Record<McpServerState, string>> = {
 };
 
 const TOKEN_MASK = "••••••••";
-const PORT_BOUNDS: Bounds = { min: 1, max: 65535, integer: true };
-const STYLE_BOUNDS: Bounds = { min: 0, max: Number.MAX_SAFE_INTEGER, integer: true };
-const VOLUME_BOUNDS: Bounds = { min: 0, max: 1, integer: false };
-const LATITUDE_BOUNDS: Bounds = { min: -90, max: 90, integer: false };
-const LONGITUDE_BOUNDS: Bounds = { min: -180, max: 180, integer: false };
 
 const make = <K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -114,13 +117,7 @@ const localDate = (date: Date): string =>
 
 const numberIn = (text: string, bounds: Bounds): number | null => {
   const value = Number(text);
-  const valid =
-    text.trim() !== "" &&
-    Number.isFinite(value) &&
-    value >= bounds.min &&
-    value <= bounds.max &&
-    (!bounds.integer || Number.isInteger(value));
-  return valid ? value : null;
+  return text.trim() !== "" && isWithinBounds(value, bounds) ? value : null;
 };
 
 const scheduleRow = (item: ScheduleItem, actions: LocalPanelActions): HTMLElement => {
@@ -285,18 +282,39 @@ const mcpSection = (info: McpInfo, actions: LocalPanelActions, enabled: HTMLInpu
 const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): readonly HTMLElement[] => {
   const current = view.store.settings;
   const voiceEnabled = checkbox("voice-enabled", current.voice.enabled);
-  const volume = make("input", { type: "range", name: "voice-volume", min: "0", max: "1", step: "0.05", value: String(current.voice.volume) });
+  const volume = make("input", {
+    type: "range",
+    name: "voice-volume",
+    min: String(VOLUME_BOUNDS.min),
+    max: String(VOLUME_BOUNDS.max),
+    step: "0.05",
+    value: String(current.voice.volume),
+  });
   const style = make("input", {
     type: "number",
     name: "voice-style",
-    min: "0",
+    min: String(STYLE_BOUNDS.min),
     step: "1",
     value: current.voice.speakerStyleId === null ? "" : String(current.voice.speakerStyleId),
   });
   const enginePath = make("input", { type: "text", name: "voice-engine-path", maxlength: String(FIELD_CHAR_LIMITS.enginePath), value: current.voice.enginePath });
   const city = make("input", { type: "text", name: "weather-city", maxlength: String(FIELD_CHAR_LIMITS.cityLabel), value: current.weather.cityLabel });
-  const latitude = make("input", { type: "number", name: "weather-latitude", min: "-90", max: "90", step: "any", value: String(current.weather.latitude) });
-  const longitude = make("input", { type: "number", name: "weather-longitude", min: "-180", max: "180", step: "any", value: String(current.weather.longitude) });
+  const latitude = make("input", {
+    type: "number",
+    name: "weather-latitude",
+    min: String(LATITUDE_BOUNDS.min),
+    max: String(LATITUDE_BOUNDS.max),
+    step: "any",
+    value: String(current.weather.latitude),
+  });
+  const longitude = make("input", {
+    type: "number",
+    name: "weather-longitude",
+    min: String(LONGITUDE_BOUNDS.min),
+    max: String(LONGITUDE_BOUNDS.max),
+    step: "any",
+    value: String(current.weather.longitude),
+  });
   const feeds = Array.from({ length: STORE_LIMITS.feedUrls }, (_, index) =>
     make("input", {
       type: "text",

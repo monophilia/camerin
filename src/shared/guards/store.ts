@@ -31,6 +31,15 @@ import type {
   StoreData,
 } from "../../contract/types";
 import {
+  type Bounds,
+  isWithinBounds,
+  LATITUDE_BOUNDS,
+  LONGITUDE_BOUNDS,
+  PORT_BOUNDS,
+  STYLE_BOUNDS,
+  VOLUME_BOUNDS,
+} from "../settings-bounds";
+import {
   type Guard,
   isBoolean,
   isFiniteNumber,
@@ -81,21 +90,26 @@ const isLoginState = shape<LoginState>({
   lastClaimDate: nullable(limited("lastClaimDate")),
 });
 
+const within =
+  (bounds: Bounds): Guard<number> =>
+  (value): value is number =>
+    isFiniteNumber(value) && isWithinBounds(value, bounds);
+
 export const isSettings = shape<Settings>({
   voice: shape<Settings["voice"]>({
     enabled: isBoolean,
-    volume: isFiniteNumber,
+    volume: within(VOLUME_BOUNDS),
     engine: oneOf(TTS_ENGINE_IDS),
     enginePath: limited("enginePath"),
-    speakerStyleId: nullable(isFiniteNumber),
+    speakerStyleId: nullable(within(STYLE_BOUNDS)),
   }),
   weather: shape<Settings["weather"]>({
-    latitude: isFiniteNumber,
-    longitude: isFiniteNumber,
+    latitude: within(LATITUDE_BOUNDS),
+    longitude: within(LONGITUDE_BOUNDS),
     cityLabel: limited("cityLabel"),
   }),
   news: shape<Settings["news"]>({ feedUrls: listOf(limited("feedUrls"), STORE_LIMITS.feedUrls) }),
-  mcp: shape<Settings["mcp"]>({ enabled: isBoolean, port: isFiniteNumber }),
+  mcp: shape<Settings["mcp"]>({ enabled: isBoolean, port: within(PORT_BOUNDS) }),
   orca: shape<Settings["orca"]>({ appPath: limited("appPath") }),
 });
 
