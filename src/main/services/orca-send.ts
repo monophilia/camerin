@@ -13,7 +13,7 @@ import type {
 } from "../../contract/types";
 import { questionTransition } from "./lifecycle";
 import type { OrcaCliSync } from "./orca-cli-sync";
-import { outOfRange } from "./store-lists";
+import { violatesQuestionRule } from "./store-reducer";
 import type { StoreService } from "./store-service";
 
 export type OrcaSendResult = Result<true, OrcaSendFailure | StoreFailure>;
@@ -62,13 +62,6 @@ const answerText = (question: OrcaQuestion, selected: readonly number[], freeTex
   const supplement = freeText === null ? [] : [fill(ORCA_ANSWER_TEXT.freeText, { text: freeText })];
   return [header, ...choice, ...supplement].join(ORCA_ANSWER_TEXT.lineSeparator);
 };
-
-const violatesQuestionRule = (question: OrcaQuestion, selected: readonly number[], freeText: string | null): boolean =>
-  (!question.multi && selected.length > 1) ||
-  (selected.length === 0 && freeText === null) ||
-  selected.some((index) => outOfRange(index, question.options.length)) ||
-  new Set(selected).size !== selected.length ||
-  (!question.allowFreeText && freeText !== null);
 
 const homeChatId = (store: StoreData): string | null => store.orca.chats.find((chat) => chat.isHome)?.id ?? null;
 

@@ -51,7 +51,7 @@ const enqueue = (store: StoreData, entry: OutboxEntry): Applied => {
   return outbox.ok ? ok(withOrca(store, { outbox: outbox.value })) : outbox;
 };
 
-const violatesQuestionRule = (question: OrcaQuestion, selected: readonly number[], freeText: string | null): boolean =>
+export const violatesQuestionRule = (question: OrcaQuestion, selected: readonly number[], freeText: string | null): boolean =>
   (!question.multi && selected.length > 1) ||
   (selected.length === 0 && freeText === null) ||
   selected.some((index) => outOfRange(index, question.options.length)) ||
