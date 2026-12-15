@@ -48,6 +48,7 @@ type World = {
   readonly extraction: Result<true, "tts-install-archive" | "tts-install-disk">;
   readonly existing: Readonly<Record<string, Stored>>;
   readonly script: Script | undefined;
+  readonly stop: () => Promise<void>;
   readonly time: { now: number };
 };
 
@@ -60,6 +61,7 @@ const BASE_WORLD: Omit<World, "time"> = {
   extraction: { ok: true, value: true },
   existing: {},
   script: undefined,
+  stop: async () => undefined,
 };
 
 const under = (path: string, parent: string): boolean => path === parent || path.startsWith(`${parent}/`);
@@ -153,6 +155,7 @@ const rig = (overrides: Partial<World> = {}) => {
     engine: {
       stop: async () => {
         ops.push("engine.stop");
+        await world.stop();
       },
     },
     notify,
@@ -168,6 +171,19 @@ const deferred = () => {
     gate.open = resolve;
   });
   return { promise, open: () => gate.open() };
+};
+
+const heldStop = () => {
+  const reached = deferred();
+  const gate = deferred();
+  return {
+    reached: reached.promise,
+    release: gate.open,
+    stop: async (): Promise<void> => {
+      reached.open();
+      await gate.promise;
+    },
+  };
 };
 
 const codeOf = (result: Result<true, TtsInstallFailure>): TtsInstallFailure | "ok" => (result.ok ? "ok" : result.code);
@@ -366,6 +382,79 @@ describe("tts-install", () => {
       retry: { ok: true, value: true },
     });
     expect((await world.install.status()).phase).toBe("ready");
+  });
+
+  it("tm-install-live-at-start: 取得を受けた時点から取得中で、エンジンが止まるのを待つ間も status は downloading-runtime で、通知は 1 回", async () => {
+    const held = heldStop();
+    const world = rig({ stop: held.stop });
+
+    const running = world.install.start();
+    await Promise.race([held.reached, running]);
+    const during = await world.install.status();
+    const noticedDuring = world.notified.map(({ status }) => status);
+    held.release();
+    const result = await running;
+
+    expect({ during: [during.phase, during.receivedBytes, during.totalBytes], noticedDuring }).toEqual({
+      during: ["downloading-runtime", 0, RUNTIME.bytes],
+      noticedDuring: [{ phase: "downloading-runtime", receivedBytes: 0, totalBytes: RUNTIME.bytes, failure: null }],
+    });
+    expect(result).toEqual({ ok: true, value: true });
+    expect(
+      world.notified.filter(({ status }) => status.phase === "downloading-runtime" && status.receivedBytes === 0),
+    ).toHaveLength(1);
+  });
+
+  it("tm-install-live-disk: 空きが足りない時は、取得中を知らせた後に failed（tts-install-disk）を知らせ、取得中のまま残らない。エンジンは止めない", async () => {
+    const world = rig({ free: IRODORI.minFreeBytes - 1 });
+    const result = await world.install.start();
+    const after = await world.install.status();
+
+    expect(world.notified.map(({ status }) => [status.phase, status.failure])).toEqual([
+      ["downloading-runtime", null],
+      ["failed", "tts-install-disk"],
+    ]);
+    expect({ result, phase: after.phase, failure: after.failure, stopped: world.ops.includes("engine.stop"), requests: world.requests.length }).toEqual({
+      result: { ok: false, code: "tts-install-disk" },
+      phase: "failed",
+      failure: "tts-install-disk",
+      stopped: false,
+      requests: 0,
+    });
+    expect(JSON.stringify(world.notified.map(({ status }) => status))).not.toContain(ROOT);
+  });
+
+  it("tm-install-live-guards: 対応しない機械と取得中の 2 回目の取得は何も知らせず、エンジンを待つ間の取り消しは failed（tts-install-cancelled）を続けて知らせる", async () => {
+    const unsupported = rig({ platform: { platform: "linux", arch: "arm64", release: "6.8.0" } });
+    const unsupportedResult = await unsupported.install.start();
+    const held = heldStop();
+    const world = rig({ stop: held.stop });
+
+    const running = world.install.start();
+    await Promise.race([held.reached, running]);
+    const busy = await world.install.start();
+    const noticedAfterBusy = world.notified.length;
+    world.install.cancel();
+    held.release();
+    const cancelled = await running;
+    const after = await world.install.status();
+
+    expect({ unsupportedResult, unsupportedNotified: unsupported.notified, busy, noticedAfterBusy }).toEqual({
+      unsupportedResult: { ok: false, code: "tts-install-unsupported" },
+      unsupportedNotified: [],
+      busy: { ok: false, code: "tts-install-busy" },
+      noticedAfterBusy: 1,
+    });
+    expect(world.notified.map(({ status }) => [status.phase, status.failure])).toEqual([
+      ["downloading-runtime", null],
+      ["failed", "tts-install-cancelled"],
+    ]);
+    expect({ cancelled, phase: after.phase, failure: after.failure, requests: world.requests.length }).toEqual({
+      cancelled: { ok: false, code: "tts-install-cancelled" },
+      phase: "failed",
+      failure: "tts-install-cancelled",
+      requests: 0,
+    });
   });
 
   it("tm-install-remove: エンジンを止めてから、実行ファイルとモデルの置き場を消して absent になる", async () => {
