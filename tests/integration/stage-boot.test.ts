@@ -124,8 +124,11 @@ const liveOf = (model: RigModel): LiveResources => {
     vaos: parts,
     buffers: parts * 3,
     programs: 1,
+    shaders: 0,
   };
 };
+
+const NOTHING_LIVE: LiveResources = { textures: 0, buffers: 0, vaos: 0, programs: 0, shaders: 0 };
 
 const urlsOf = (ref: ModelRef, model: RigModel): ReadonlySet<string> =>
   new Set([
@@ -312,6 +315,9 @@ const isAscending = (values: readonly number[]): boolean =>
 const gpuFailures = [
   { name: "createTexture が 5 回目に null を返す", inject: (fake: FakeGl) => fake.failTextureAt(5) },
   { name: "createBuffer が 7 回目に null を返す", inject: (fake: FakeGl) => fake.failBufferAt(7) },
+  { name: "フラグメントシェーダのコンパイルが失敗する", inject: (fake: FakeGl) => fake.failShaderCompile("fragment") },
+  { name: "頂点シェーダのコンパイルが失敗する", inject: (fake: FakeGl) => fake.failShaderCompile("vertex") },
+  { name: "プログラムのリンクが失敗する", inject: (fake: FakeGl) => fake.failProgramLink() },
 ];
 
 const peekClipCases = [
@@ -588,7 +594,13 @@ describe("stage-boot", () => {
       model: rig.canvas.getAttribute(STAGE_STATE.modelAttribute),
       drawnFromMini: drawn.length > 0 && drawn.every((url) => miniUrls.has(url)),
     }).toEqual({ result: { ok: true, value: true }, model: "user:mini-costume", drawnFromMini: true });
-    expect(rig.fake.live()).toEqual({ textures: miniUrls.size, vaos: MINI_PART_COUNT, buffers: MINI_PART_COUNT * 3, programs: 1 });
+    expect(rig.fake.live()).toEqual({
+      textures: miniUrls.size,
+      vaos: MINI_PART_COUNT,
+      buffers: MINI_PART_COUNT * 3,
+      programs: 1,
+      shaders: 0,
+    });
   });
 
   it("ti-stage-load-failure: 画像が 1 枚読めないモデルの loadModel は asset-load-failed で、描くモデルも GPU の資源も変えない", async () => {
@@ -629,6 +641,22 @@ describe("stage-boot", () => {
         model: "builtin:violet-gothic",
         drawn: "builtin:violet-gothic",
       });
+    },
+  );
+
+  it.each(gpuFailures)(
+    "ti-stage-gpu-failure: 起動の時に GPU の資源を作る途中で失敗する（$name）と、bootStage は render-backend-unsupported で、作った資源をすべて消す",
+    async ({ inject }) => {
+      const rig = createRig();
+      inject(rig.fake);
+
+      const result = await bootStage(rig.deps, rig.bootSource);
+
+      expect([result, rig.fake.live(), rig.canvas.getAttribute(STAGE_STATE.modelAttribute)]).toEqual([
+        { ok: false, code: "render-backend-unsupported" },
+        NOTHING_LIVE,
+        null,
+      ]);
     },
   );
 

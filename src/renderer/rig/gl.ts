@@ -212,7 +212,12 @@ const linkProgram = (gl: RigGl): WebGLProgram | null => {
   const vertex = compileShader(gl, gl.VERTEX_SHADER, VERTEX_SOURCE);
   const fragment = compileShader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SOURCE);
   const program = gl.createProgram();
-  if (vertex === null || fragment === null || program === null) return null;
+  if (vertex === null || fragment === null || program === null) {
+    gl.deleteShader(vertex);
+    gl.deleteShader(fragment);
+    gl.deleteProgram(program);
+    return null;
+  }
   gl.attachShader(program, vertex);
   gl.attachShader(program, fragment);
   gl.linkProgram(program);

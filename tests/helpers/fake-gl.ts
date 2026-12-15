@@ -54,11 +54,16 @@ export type FakeDraw = {
   readonly uniforms: Readonly<Record<string, readonly number[]>>;
 };
 
+const SHADER_TYPES = { vertex: GL.VERTEX_SHADER, fragment: GL.FRAGMENT_SHADER } as const;
+
+export type ShaderKind = keyof typeof SHADER_TYPES;
+
 export type LiveResources = {
   readonly textures: number;
   readonly buffers: number;
   readonly vaos: number;
   readonly programs: number;
+  readonly shaders: number;
 };
 
 export type FakeGl = {
@@ -72,6 +77,8 @@ export type FakeGl = {
   live(): LiveResources;
   failTextureAt(n: number): void;
   failBufferAt(n: number): void;
+  failShaderCompile(kind: ShaderKind): void;
+  failProgramLink(): void;
 };
 
 type Handle = { readonly kind: string };
@@ -96,6 +103,10 @@ export const createFakeGl = (): FakeGl => {
   const liveBuffers = new Set<WebGLBuffer>();
   const liveVaos = new Set<WebGLVertexArrayObject>();
   const livePrograms = new Set<WebGLProgram>();
+  const liveShaders = new Set<WebGLShader>();
+  const shaderTypes = new Map<WebGLShader, number>();
+  const failingShaderType: { current: number | null } = { current: null };
+  const linkFails = { current: false };
   const clears = { current: 0 };
   const programSerials = new Map<WebGLProgram, number>();
   const textureSerials = new Map<WebGLTexture, number>();
@@ -115,11 +126,19 @@ export const createFakeGl = (): FakeGl => {
 
   const gl: RigGl = {
     ...GL,
-    createShader: () => handle("shader"),
+    createShader: (type) => {
+      const shader = handle("shader");
+      shaderTypes.set(shader, type);
+      liveShaders.add(shader);
+      return shader;
+    },
     shaderSource: () => undefined,
     compileShader: () => undefined,
-    getShaderParameter: () => true,
-    deleteShader: () => undefined,
+    getShaderParameter: (shader, parameter) =>
+      parameter !== GL.COMPILE_STATUS || shaderTypes.get(shader) !== failingShaderType.current,
+    deleteShader: (shader) => {
+      if (shader !== null) liveShaders.delete(shader);
+    },
     createProgram: () => {
       programs.current += 1;
       const program = programHandle();
@@ -129,7 +148,7 @@ export const createFakeGl = (): FakeGl => {
     },
     attachShader: () => undefined,
     linkProgram: () => undefined,
-    getProgramParameter: () => true,
+    getProgramParameter: (_program, parameter) => parameter !== GL.LINK_STATUS || !linkFails.current,
     deleteProgram: (program) => {
       if (program !== null) livePrograms.delete(program);
     },
@@ -250,12 +269,19 @@ export const createFakeGl = (): FakeGl => {
       buffers: liveBuffers.size,
       vaos: liveVaos.size,
       programs: livePrograms.size,
+      shaders: liveShaders.size,
     }),
     failTextureAt: (n) => {
       failingTextureCall.current = textureCalls.current + n;
     },
     failBufferAt: (n) => {
       failingBufferCall.current = bufferCalls.current + n;
+    },
+    failShaderCompile: (kind) => {
+      failingShaderType.current = SHADER_TYPES[kind];
+    },
+    failProgramLink: () => {
+      linkFails.current = true;
     },
   };
 };
