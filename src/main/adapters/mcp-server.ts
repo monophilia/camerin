@@ -13,6 +13,7 @@ import {
   ITEM_STATUSES,
   MCP,
   NOTICE_KINDS,
+  ORCA_LINK,
   STORE_LIMITS,
   TASK_STATES,
   TTS,
@@ -122,25 +123,75 @@ const INPUT_SHAPES = {
   reply_request: { requestId: field("requestId"), text: field("text"), done: z.boolean() },
 };
 
+const rejectAtLimit = (limit: number): string =>
+  `件数が上限（${limit} 件）に達している時の追加は store-limit-exceeded で失敗し、保存データを変えない（同じ ID の差し替えは追加に数えない）。`;
+
+const dropOldestAtLimit = (limit: number): string => `件数が上限（${limit} 件）を超える分は、古いものから捨てる。`;
+
+const SPEAK_WHEN_MANUAL =
+  "在席が manual の時だけ直ちに話させ、それ以外は待ち行列に積み、在席が manual で接続中になった時に古い順に話させる";
+
+const TOOL_DESCRIPTIONS: Readonly<Record<McpToolName, string>> = {
+  heartbeat: `回収待ちの件数 pendingOutbox、未回答の質問の件数 openQuestions、heartbeatHintMs を返す。認証を通った呼び出しはどのツールでも最後の呼び出しの時刻を更新し、そこからの経過が ${ORCA_LINK.ttlMs} ms を過ぎると未接続になる。`,
+  get_status:
+    "アプリの状態として、在席の mode、接続の link、完了していない予定の件数 openSchedule、回収待ちの件数 pendingOutbox、未回答の質問の件数 openQuestions、待ち行列のセリフの件数 queuedLines を返す。",
+  speak: `text を expression の表情でキャラクターに話させる（text は ${TTS.maxTextChars} 文字まで）。在席が manual の時だけ直ちに再生して outcome は played、それ以外は待ち行列に積んで outcome は queued になり、在席が manual で接続中になった時に古い順に再生する。待ち行列は ${MCP.injectedQueueMax} 件までで、満杯なら mcp-queue-full で失敗し、${MCP.injectedTtlMs} ms を過ぎたセリフは捨てられる。`,
+  add_news: `ニュースを 1 件、source が injected のニュースとして足し、戻りにそのニュースの id を返す。${dropOldestAtLimit(STORE_LIMITS.news)}`,
+  upsert_schedule: `予定を 1 件足すか差し替える。id が null なら新しい予定として足し、在る id なら差し替えて、戻りにその予定の id を返す。${rejectAtLimit(STORE_LIMITS.schedule)}`,
+  sync_items: `item の全件を、渡した items で置き換え、戻りに件数 count を返す（items は ${STORE_LIMITS.items} 件まで）。開いている item の並びは needs-you・in-progress・waiting・planned の順、同じ状態では updatedAt の新しい順になる。`,
+  upsert_item: `item を番号で 1 件差し替えるか、無ければ足し、戻りにその number を返す。${rejectAtLimit(STORE_LIMITS.items)}開いている item の並びは needs-you・in-progress・waiting・planned の順、同じ状態では updatedAt の新しい順になる。`,
+  close_item: "番号 number の item の状態を status（done か canceled）にし、その item の番号を持つ質問すべてを保存データから取り除く。無い item は store-not-found で失敗する。戻りは number。",
+  sync_tasks: `タスクの全件を、渡した tasks で置き換え、戻りに件数 count を返す（tasks は ${STORE_LIMITS.tasks} 件まで）。`,
+  upsert_task: `タスクを id で 1 件差し替えるか、無ければ足し、戻りにその id を返す。${rejectAtLimit(STORE_LIMITS.tasks)}`,
+  notify: `通知を未読で足し、戻りにその通知の id を返す。speak が true なら通知のセリフも話させる（${SPEAK_WHEN_MANUAL}）。${dropOldestAtLimit(STORE_LIMITS.notices)}`,
+  ask_question: `ユーザーへの質問を、同じ id の質問は置き換えて未回答に戻す形で出す（askedAt は出し直した時刻、options が 0 件なら allowFreeText は true、recommended は options の添字）。${rejectAtLimit(STORE_LIMITS.questions)}ユーザーの回答は、pull_outbox が返す kind が answer のエントリ（questionId・askedAt・selected・freeText）で届く。`,
+  cancel_question: "id の質問を取り下げ、回答済みか未回答かにかかわらず保存データから取り除く。無い質問は store-not-found で失敗する。戻りは id。",
+  sync_chats: `チャットの全件を、渡した chats で置き換え、戻りに件数 count を返す（chats は ${STORE_LIMITS.chats} 件まで）。新しい chats に無い chatId のメッセージは取り除かれ、isHome が true のチャットが 2 件以上なら store-invalid-input で失敗する。`,
+  post_chat_message: `在るチャット chatId に、bot のメッセージとして text を足し、戻りにそのメッセージの id を返す。無いチャットは store-not-found で失敗する。メッセージは chatId ごとに ${STORE_LIMITS.messagesPerChat} 件までで、超える分は古いものから捨てる。足した後にチャットの返信のセリフを話させる（${SPEAK_WHEN_MANUAL}）。`,
+  pull_outbox: `回収待ちのエントリ（kind は request・answer・message）を古い順に limit 件（1 以上 ${MCP.pullOutboxMax} 以下）まで返し、返した queued のエントリを pulled にする。ack_outbox で acked にするまで、同じエントリが何度でも返る。answer のエントリの askedAt は回答した時の質問の askedAt で、受領は、id が questionId と同じでこの askedAt に一致する質問にだけ当たる。`,
+  ack_outbox: `pull_outbox で受け取ったエントリのうち、ids（${STORE_LIMITS.outbox} 件まで）で渡した id のものを受領して acked にし、戻りの acked は queued か pulled から acked になった件数になる。answer のエントリの受領は、id が questionId と同じで askedAt がエントリの askedAt と同じ質問にだけ当たり（回答済みの質問は取り除かれ、未回答の質問は変わらない）、request のエントリの受領は requestId の依頼に当たる（open は claimed になり、完了した依頼は変わらない）。対象の質問・依頼が無い受領は、エントリを acked にするだけ。`,
+  reply_request: `依頼 requestId に text の返信を足し、戻りに requestId を返す。done が true なら依頼を完了（done）にし、false なら依頼の状態を変えない。無い依頼は store-not-found で失敗し、返信は依頼ごとに ${STORE_LIMITS.repliesPerRequest} 件までで、超える分は古いものから捨てる。足した後に依頼への返信のセリフを話させる（${SPEAK_WHEN_MANUAL}）。`,
+};
+
 const registerTools = (server: McpServer, run: ToolRunner): void => {
-  server.registerTool("heartbeat", {}, () => run("heartbeat")({}));
-  server.registerTool("get_status", {}, () => run("get_status")({}));
-  server.registerTool("speak", { inputSchema: INPUT_SHAPES.speak }, run("speak"));
-  server.registerTool("add_news", { inputSchema: INPUT_SHAPES.add_news }, run("add_news"));
-  server.registerTool("upsert_schedule", { inputSchema: INPUT_SHAPES.upsert_schedule }, run("upsert_schedule"));
-  server.registerTool("sync_items", { inputSchema: INPUT_SHAPES.sync_items }, run("sync_items"));
-  server.registerTool("upsert_item", { inputSchema: INPUT_SHAPES.upsert_item }, run("upsert_item"));
-  server.registerTool("close_item", { inputSchema: INPUT_SHAPES.close_item }, run("close_item"));
-  server.registerTool("sync_tasks", { inputSchema: INPUT_SHAPES.sync_tasks }, run("sync_tasks"));
-  server.registerTool("upsert_task", { inputSchema: INPUT_SHAPES.upsert_task }, run("upsert_task"));
-  server.registerTool("notify", { inputSchema: INPUT_SHAPES.notify }, run("notify"));
-  server.registerTool("ask_question", { inputSchema: INPUT_SHAPES.ask_question }, run("ask_question"));
-  server.registerTool("cancel_question", { inputSchema: INPUT_SHAPES.cancel_question }, run("cancel_question"));
-  server.registerTool("sync_chats", { inputSchema: INPUT_SHAPES.sync_chats }, run("sync_chats"));
-  server.registerTool("post_chat_message", { inputSchema: INPUT_SHAPES.post_chat_message }, run("post_chat_message"));
-  server.registerTool("pull_outbox", { inputSchema: INPUT_SHAPES.pull_outbox }, run("pull_outbox"));
-  server.registerTool("ack_outbox", { inputSchema: INPUT_SHAPES.ack_outbox }, run("ack_outbox"));
-  server.registerTool("reply_request", { inputSchema: INPUT_SHAPES.reply_request }, run("reply_request"));
+  server.registerTool("heartbeat", { description: TOOL_DESCRIPTIONS.heartbeat }, () => run("heartbeat")({}));
+  server.registerTool("get_status", { description: TOOL_DESCRIPTIONS.get_status }, () => run("get_status")({}));
+  server.registerTool("speak", { description: TOOL_DESCRIPTIONS.speak, inputSchema: INPUT_SHAPES.speak }, run("speak"));
+  server.registerTool("add_news", { description: TOOL_DESCRIPTIONS.add_news, inputSchema: INPUT_SHAPES.add_news }, run("add_news"));
+  server.registerTool(
+    "upsert_schedule",
+    { description: TOOL_DESCRIPTIONS.upsert_schedule, inputSchema: INPUT_SHAPES.upsert_schedule },
+    run("upsert_schedule"),
+  );
+  server.registerTool("sync_items", { description: TOOL_DESCRIPTIONS.sync_items, inputSchema: INPUT_SHAPES.sync_items }, run("sync_items"));
+  server.registerTool("upsert_item", { description: TOOL_DESCRIPTIONS.upsert_item, inputSchema: INPUT_SHAPES.upsert_item }, run("upsert_item"));
+  server.registerTool("close_item", { description: TOOL_DESCRIPTIONS.close_item, inputSchema: INPUT_SHAPES.close_item }, run("close_item"));
+  server.registerTool("sync_tasks", { description: TOOL_DESCRIPTIONS.sync_tasks, inputSchema: INPUT_SHAPES.sync_tasks }, run("sync_tasks"));
+  server.registerTool("upsert_task", { description: TOOL_DESCRIPTIONS.upsert_task, inputSchema: INPUT_SHAPES.upsert_task }, run("upsert_task"));
+  server.registerTool("notify", { description: TOOL_DESCRIPTIONS.notify, inputSchema: INPUT_SHAPES.notify }, run("notify"));
+  server.registerTool(
+    "ask_question",
+    { description: TOOL_DESCRIPTIONS.ask_question, inputSchema: INPUT_SHAPES.ask_question },
+    run("ask_question"),
+  );
+  server.registerTool(
+    "cancel_question",
+    { description: TOOL_DESCRIPTIONS.cancel_question, inputSchema: INPUT_SHAPES.cancel_question },
+    run("cancel_question"),
+  );
+  server.registerTool("sync_chats", { description: TOOL_DESCRIPTIONS.sync_chats, inputSchema: INPUT_SHAPES.sync_chats }, run("sync_chats"));
+  server.registerTool(
+    "post_chat_message",
+    { description: TOOL_DESCRIPTIONS.post_chat_message, inputSchema: INPUT_SHAPES.post_chat_message },
+    run("post_chat_message"),
+  );
+  server.registerTool("pull_outbox", { description: TOOL_DESCRIPTIONS.pull_outbox, inputSchema: INPUT_SHAPES.pull_outbox }, run("pull_outbox"));
+  server.registerTool("ack_outbox", { description: TOOL_DESCRIPTIONS.ack_outbox, inputSchema: INPUT_SHAPES.ack_outbox }, run("ack_outbox"));
+  server.registerTool(
+    "reply_request",
+    { description: TOOL_DESCRIPTIONS.reply_request, inputSchema: INPUT_SHAPES.reply_request },
+    run("reply_request"),
+  );
 };
 
 const rejectEmpty = (res: ServerResponse, status: number, headers: Readonly<Record<string, string>> = {}): void => {

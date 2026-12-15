@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { MCP, ORCA_LINK, TTS } from "../../src/contract/types";
+import { MCP, MCP_TOOLS, ORCA_LINK, TTS } from "../../src/contract/types";
 import type { LogFields, Logger, McpToolFailure, McpToolName, McpToolOutputs, Result } from "../../src/contract/types";
 import { createMcpHttpServer } from "../../src/main/adapters/mcp-server";
 import { loadOrCreateToken, regenerateToken, tokenMatches } from "../../src/main/adapters/mcp-token";
@@ -403,6 +403,16 @@ describe("createMcpHttpServer", () => {
       { pendingOutbox: 0, openQuestions: 0, heartbeatHintMs: ORCA_LINK.heartbeatHintMs },
       true,
     ]);
+  });
+
+  it("ts-mcp-descriptions: tools/list の 18 個のツールすべてに、空でない description が付く", async () => {
+    const { port, token } = await startServer();
+    const client = await connectClient(port, token);
+
+    const { tools } = await client.listTools();
+    const withoutDescription = MCP_TOOLS.filter((name) => (tools.find((tool) => tool.name === name)?.description ?? "").length < 1);
+
+    expect(withoutDescription).toEqual([]);
   });
 
   it("ts-mcp-pull-limit: pull_outbox の limit が 0 と MCP.pullOutboxMax + 1 の呼び出しは、入力の誤りとして失敗し、ツールの手順を呼ばない", async () => {
