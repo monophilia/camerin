@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { DEFAULT_MODEL, MODEL_CATALOG, MODEL_FILES } from "../../src/contract/types";
 import type { FrontRigJson, ModelMetaJson, RigModel, SideRigJson } from "../../src/contract/types";
 import { isFrontRigJson, isModelMetaJson, isSideRigJson } from "../../src/shared/guards/rig";
+import { checkManifests } from "../../src/shared/model/check";
 import { resolveModel } from "../../src/shared/model/resolve";
 
 const bundledAssetRoot = fileURLToPath(new URL("../../assets", import.meta.url));
@@ -26,7 +27,14 @@ export const loadModelJsonFromDir = (dir: string): ModelJson => {
   return { meta, front, side };
 };
 
-export const resolveModelJson = ({ meta, front, side }: ModelJson): RigModel => resolveModel(meta, front, side);
+export const resolveModelJson = ({ meta, front, side }: ModelJson): RigModel => {
+  const violations = checkManifests(meta, front, side);
+  if (violations.length > 0) {
+    const summary = violations.map(({ file, kind, detail }) => `${file} ${kind} ${detail}`).join(" / ");
+    throw new Error(`MODEL_CHECK_RULE の検査に通らない: ${summary}`);
+  }
+  return resolveModel(meta, front, side);
+};
 
 export const loadModelFromDir = (dir: string): RigModel => resolveModelJson(loadModelJsonFromDir(dir));
 
