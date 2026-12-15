@@ -1,5 +1,6 @@
 import { NEWS_FEED } from "../../contract/types";
 import type { FeedProvider, RawFeed, Settings } from "../../contract/types";
+import { isHttpsUrl } from "../../shared/https-url";
 import { readBoundedText } from "./bounded-body";
 
 type Deps = { settings(): Settings["news"]; fetch: typeof fetch };
@@ -7,13 +8,11 @@ type Deps = { settings(): Settings["news"]; fetch: typeof fetch };
 const MAX_REDIRECTS = 3;
 const REDIRECT_STATUSES: readonly number[] = [301, 302, 303, 307, 308];
 
-const isHttps = (url: string): boolean => URL.canParse(url) && new URL(url).protocol === "https:";
-
 const redirectTarget = (response: Response, from: string): string | null => {
   const location = response.headers.get("location");
   if (location === null || !URL.canParse(location, from)) return null;
   const target = new URL(location, from).href;
-  return isHttps(target) ? target : null;
+  return isHttpsUrl(target) ? target : null;
 };
 
 const requestFollowing = async (deps: Deps, url: string, signal: AbortSignal, redirectsLeft: number): Promise<Response | null> => {
@@ -43,7 +42,7 @@ export const createRssFetcher = (deps: Deps): FeedProvider<readonly RawFeed[]> =
   const load = async (): ReturnType<FeedProvider<readonly RawFeed[]>["fetch"]> => {
     const { feedUrls } = deps.settings();
     if (feedUrls.length === 0) return { ok: false, code: "feed-not-configured" };
-    const feeds = await Promise.all(feedUrls.filter(isHttps).map((url) => loadFeed(deps, url)));
+    const feeds = await Promise.all(feedUrls.filter(isHttpsUrl).map((url) => loadFeed(deps, url)));
     const loaded = feeds.flatMap((feed) => (feed === null ? [] : [feed]));
     return loaded.length === 0 ? { ok: false, code: "feed-network" } : { ok: true, value: loaded };
   };

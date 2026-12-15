@@ -333,6 +333,47 @@ describe("設定のパネル", () => {
     expect(isStoreMutation(mutations[0])).toBe(true);
   });
 
+  const HTTPS_REQUIRED = "https の URL を入れてください。";
+
+  it.each(["http://example.com/feed.xml", "ftp://example.com/feed.xml", "example.com/feed.xml", "https://"])(
+    "RSS の欄に https の URL でない値 %s があると、settings.update を渡さず、その欄だけに理由が出る",
+    (value) => {
+      const { host, mutations } = mount("settings", { store: storeWith({ settings: DEFAULT_SETTINGS }) });
+      const [first, second, third] = controls(host, "feed-url");
+      fill(first ?? null, "https://example.com/ok.xml");
+      fill(second ?? null, value);
+      control(host, "save")?.click();
+      expect([settingsUpdates(mutations).length, first?.validationMessage, second?.validationMessage, third?.validationMessage]).toEqual([
+        0,
+        "",
+        HTTPS_REQUIRED,
+        "",
+      ]);
+    },
+  );
+
+  it("https の URL に直して保存し直すと、settings.update が渡り、理由は消える", () => {
+    const { host, mutations } = mount("settings", { store: storeWith({ settings: DEFAULT_SETTINGS }) });
+    const [feed] = controls(host, "feed-url");
+    fill(feed ?? null, "http://example.com/feed.xml");
+    control(host, "save")?.click();
+    fill(feed ?? null, "https://example.com/feed.xml");
+    control(host, "save")?.click();
+    expect([settingsUpdates(mutations).map((settings) => settings.news.feedUrls), feed?.validationMessage]).toEqual([
+      [["https://example.com/feed.xml"]],
+      "",
+    ]);
+  });
+
+  it("RSS の欄がすべて空なら、理由は出ず、保存できる", () => {
+    const { host, mutations } = mount("settings", { store: storeWith({ settings: DEFAULT_SETTINGS }) });
+    control(host, "save")?.click();
+    expect([settingsUpdates(mutations).map((settings) => settings.news.feedUrls), controls(host, "feed-url").map((input) => input.validationMessage)]).toEqual([
+      [[]],
+      controls(host, "feed-url").map(() => ""),
+    ]);
+  });
+
   it("入力欄の文字数の上限は FIELD_CHAR_LIMITS の値で、RSS の URL の欄は STORE_LIMITS.feedUrls 個ある", () => {
     const { host } = mount("settings");
     expect([

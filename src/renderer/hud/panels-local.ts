@@ -1,4 +1,5 @@
 import { FIELD_CHAR_LIMITS, STORE_LIMITS, UI_MESSAGES } from "../../contract/types";
+import { isHttpsUrl } from "../../shared/https-url";
 import {
   type Bounds,
   isWithinBounds,
@@ -72,6 +73,8 @@ const LABELS = {
   save: "保存",
 } as const;
 
+const MESSAGES = { feedNotHttps: "https の URL を入れてください。" } as const;
+
 const SECTIONS = { voice: "読み上げ", weather: "天気", news: "ニュース", mcp: "MCP", orca: "Orca" } as const;
 
 const MCP_STATE_LABELS: Readonly<Record<McpServerState, string>> = {
@@ -118,6 +121,11 @@ const localDate = (date: Date): string =>
 const numberIn = (text: string, bounds: Bounds): number | null => {
   const value = Number(text);
   return text.trim() !== "" && isWithinBounds(value, bounds) ? value : null;
+};
+
+const feedProblem = (text: string): string => {
+  const url = text.trim();
+  return url === "" || isHttpsUrl(url) ? "" : MESSAGES.feedNotHttps;
 };
 
 const scheduleRow = (item: ScheduleItem, actions: LocalPanelActions): HTMLElement => {
@@ -315,15 +323,17 @@ const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): readon
     step: "any",
     value: String(current.weather.longitude),
   });
-  const feeds = Array.from({ length: STORE_LIMITS.feedUrls }, (_, index) =>
-    make("input", {
+  const feeds = Array.from({ length: STORE_LIMITS.feedUrls }, (_, index) => {
+    const input = make("input", {
       type: "text",
       name: "feed-url",
       maxlength: String(FIELD_CHAR_LIMITS.feedUrls),
       value: current.news.feedUrls[index] ?? "",
       "aria-label": `${LABELS.feedUrl} ${index + 1}`,
-    }),
-  );
+    });
+    input.addEventListener("input", () => input.setCustomValidity(feedProblem(input.value)));
+    return input;
+  });
   const mcpEnabled = checkbox("mcp-enabled", current.mcp.enabled);
   const mcpPort = make("input", { type: "number", name: "mcp-port", min: String(PORT_BOUNDS.min), max: String(PORT_BOUNDS.max), step: "1", value: String(current.mcp.port) });
   const orcaPath = make("input", { type: "text", name: "orca-app-path", maxlength: String(FIELD_CHAR_LIMITS.appPath), value: current.orca.appPath });
@@ -365,6 +375,12 @@ const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): readon
   ]);
   form.addEventListener("submit", (event) => {
     event.preventDefault();
+    for (const input of feeds) input.setCustomValidity(feedProblem(input.value));
+    const invalidFeed = feeds.find((input) => !input.validity.valid);
+    if (invalidFeed !== undefined) {
+      invalidFeed.reportValidity();
+      return;
+    }
     actions.mutate({ op: "settings.update", settings: collect() });
   });
   return [form];
