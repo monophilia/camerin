@@ -147,7 +147,6 @@ export const createTtsInstall = (ports: TtsInstallPorts): TtsInstall => {
   };
 
   const fetchRuntime = async (target: IrodoriRuntime): Promise<Outcome> => {
-    report("downloading-runtime", 0, target.bytes, true);
     const sums = await transfer(
       { url: target.sumsUrl, destination: sumsPath, maxBytes: IRODORI.maxSumsBytes, expectedBytes: null, resume: false },
       () => undefined,
@@ -213,6 +212,7 @@ export const createTtsInstall = (ports: TtsInstallPorts): TtsInstall => {
 
   const install = async (target: IrodoriRuntime): Promise<Result<true, TtsInstallFailure>> => {
     cancelRef.current = false;
+    report("downloading-runtime", 0, target.bytes, true);
     const outcome = await sequence([checkSpace, stopEngine, () => installRuntime(target), fetchModel, placeModel]);
     failureRef.current = outcome;
     emit(outcome === null ? READY : failed(outcome), true);
