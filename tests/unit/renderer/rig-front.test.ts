@@ -56,7 +56,18 @@ describe("正面リグの変形", () => {
     expect(maxDelta).toBeLessThan(1e-6);
   });
 
-  it.todo("tr-front-head-yaw: 頭を右へ向けると、顔のパーツは右へ動き、体のパーツは動かない");
+  it("tr-front-head-yaw: 頭を右へ向けると、顔のパーツは右へ動き、体のパーツは顔より小さく yaw の 4 分の 1 だけ追う", () => {
+    const yaw = 10;
+    const turned: FrontFrame = { ...STILL, face: { ...STILL.face, yaw } };
+    const meanDx = (id: string): number => {
+      const xs = deltasOf(partOf(id), turned).filter((_, index) => index % 2 === 0);
+      return xs.reduce((sum, value) => sum + value, 0) / xs.length;
+    };
+    const faceDx = meanDx("face_base");
+    const bodyDx = meanDx("jacket_torso");
+
+    expect([faceDx > 0, faceDx > bodyDx, Number(bodyDx.toFixed(4))]).toEqual([true, true, yaw * 0.25]);
+  });
 
   it("tr-front-side-hair-guard: 横髪は、顔の内側へ向かう駆動では、外側へ向かう同じ大きさの駆動の 2 割未満しか動かない", () => {
     const shiftFor = (drive: number): number =>
