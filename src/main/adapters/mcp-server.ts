@@ -32,6 +32,8 @@ type McpHttpServerDeps = {
 
 type McpHttpServer = { start(port: number): Promise<Result<true, "mcp-port-in-use">>; stop(): Promise<void> };
 
+type ParsedBody = Parameters<StreamableHTTPServerTransport["handleRequest"]>[2];
+
 type ToolRunner = <K extends McpToolName>(name: K) => (input: McpToolInputs[K]) => Promise<CallToolResult>;
 
 type FieldName = keyof typeof FIELD_CHAR_LIMITS;
@@ -153,14 +155,53 @@ const rejectWith = (res: ServerResponse, status: number, code: McpFailure, heade
 
 const boundPort = (address: AddressInfo | string | null): number => (typeof address === "object" && address !== null ? address.port : 0);
 
+const rejectTooLarge = (res: ServerResponse, maxBytes: number): void => {
+  res.writeHead(413, JSON_HEADERS);
+  res.end(
+    JSON.stringify({
+      jsonrpc: "2.0",
+      error: { code: -32000, message: `Payload Too Large: Request body must not exceed ${maxBytes} bytes` },
+      id: null,
+    }),
+  );
+};
+
+type BodyRead = { readonly tooLarge: true } | { readonly tooLarge: false; readonly text: string };
+
+const readBody = (req: IncomingMessage, maxBytes: number): Promise<BodyRead> =>
+  new Promise((resolve, reject) => {
+    if (Number(req.headers["content-length"]) > maxBytes) return resolve({ tooLarge: true });
+    const chunks: Buffer[] = [];
+    const received = { current: 0 };
+    req.on("data", (chunk: Buffer) => {
+      received.current += chunk.byteLength;
+      if (received.current > maxBytes) return resolve({ tooLarge: true });
+      chunks.push(chunk);
+    });
+    req.once("end", () => resolve({ tooLarge: false, text: new TextDecoder().decode(Buffer.concat(chunks)) }));
+    req.once("error", reject);
+    req.once("close", () => reject(new Error("request closed before the body ended")));
+  });
+
+const parseJson = (text: string) => {
+  try {
+    return { ok: true as const, value: JSON.parse(text) };
+  } catch {
+    return { ok: false as const };
+  }
+};
+
+const callCount = (body: ReturnType<typeof parseJson>): number =>
+  body.ok && Array.isArray(body.value) ? Math.max(1, body.value.length) : 1;
+
 export const createMcpHttpServer = (deps: McpHttpServerDeps): McpHttpServer => {
   const recentCalls: { current: readonly number[] } = { current: [] };
 
-  const withinRate = (): boolean => {
+  const withinRate = (calls: number): boolean => {
     const now = deps.clock.now();
     const recent = recentCalls.current.filter((at) => now - at < MINUTE_MS);
-    const allowed = recent.length < deps.limits.maxCallsPerMinute;
-    recentCalls.current = allowed ? [...recent, now] : recent;
+    const allowed = recent.length + calls <= deps.limits.maxCallsPerMinute;
+    recentCalls.current = allowed ? [...recent, ...Array.from({ length: calls }, () => now)] : recent;
     return allowed;
   };
 
@@ -172,18 +213,15 @@ export const createMcpHttpServer = (deps: McpHttpServerDeps): McpHttpServer => {
     return { isError: true, content: [{ type: "text", text: JSON.stringify({ code: result.code }) }] };
   };
 
-  const serveTools = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+  const serveTools = async (req: IncomingMessage, res: ServerResponse, parsedBody: ParsedBody): Promise<void> => {
     const server = new McpServer({ name: APP_DISPLAY_NAME, version: SERVER_VERSION });
     registerTools(server, runTool);
-    const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true, maxRequestBodySize: deps.limits.maxBodyBytes });
-    res.on("finish", () => {
-      if (res.statusCode === 413) deps.logger.error("mcp-rejected", { code: "mcp-body-too-large" });
-    });
+    const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
     res.on("close", () => {
       server.close().catch(() => undefined);
     });
     await server.connect(transport);
-    await transport.handleRequest(req, res);
+    await transport.handleRequest(req, res, parsedBody);
   };
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
@@ -197,11 +235,17 @@ export const createMcpHttpServer = (deps: McpHttpServerDeps): McpHttpServer => {
       }
       if (req.method !== "POST") return rejectEmpty(res, 405, { allow: "POST" });
       deps.onAuthorized();
-      if (!withinRate()) {
+      const read = await readBody(req, deps.limits.maxBodyBytes);
+      if (read.tooLarge) {
+        deps.logger.error("mcp-rejected", { code: "mcp-body-too-large" });
+        return rejectTooLarge(res, deps.limits.maxBodyBytes);
+      }
+      const body = parseJson(read.text);
+      if (!withinRate(callCount(body))) {
         deps.logger.error("mcp-rejected", { code: "mcp-rate-limited" });
         return rejectWith(res, 429, "mcp-rate-limited");
       }
-      await serveTools(req, res);
+      await serveTools(req, res, body.ok ? body.value : read.text);
     } catch {
       deps.logger.error("mcp-request-failed", {});
       if (res.headersSent) {

@@ -133,6 +133,15 @@ const startServer = async (options: StartOptions = {}) => {
 const rpc = (method: string, params: object): string => JSON.stringify({ jsonrpc: "2.0", id: 1, method, params });
 const toolCall = (name: string, args: object): string => rpc("tools/call", { name, arguments: args });
 const HEARTBEAT_CALL = toolCall("heartbeat", {});
+const heartbeatBatch = (count: number): string =>
+  JSON.stringify(
+    Array.from({ length: count }, (_, index) => ({
+      jsonrpc: "2.0",
+      id: index + 1,
+      method: "tools/call",
+      params: { name: "heartbeat", arguments: {} },
+    })),
+  );
 
 const mcpHeaders = (authorization?: string): Record<string, string> => ({
   "content-type": "application/json",
@@ -153,6 +162,17 @@ const postWithHost = (port: number, host: string, body: string, authorization: s
     });
     outgoing.on("error", reject);
     outgoing.end(body);
+  });
+
+const postChunked = (port: number, chunks: readonly string[], authorization: string): Promise<number> =>
+  new Promise((resolve, reject) => {
+    const outgoing = request({ host: MCP.host, port, path: MCP.path, method: "POST", headers: mcpHeaders(authorization) }, (response) => {
+      response.resume();
+      response.on("end", () => resolve(response.statusCode ?? 0));
+    });
+    outgoing.on("error", reject);
+    for (const chunk of chunks) outgoing.write(chunk);
+    outgoing.end();
   });
 
 const connectClient = async (port: number, token: string): Promise<Client> => {
@@ -235,8 +255,39 @@ describe("createMcpHttpServer", () => {
     expect([afterMinute.status, calls.handler]).toEqual([200, 3]);
   });
 
+  it("ts-mcp-rate: 上限を 2 にすると、3 件の batch は全体が 429 で、ツールを 1 件も実行しない", async () => {
+    const { port, token, calls } = await startServer({ limits: { ...DEFAULT_LIMITS, maxCallsPerMinute: 2 } });
+
+    const response = await post(port, heartbeatBatch(3), `Bearer ${token}`);
+
+    expect([response.status, calls.handler]).toEqual([429, 0]);
+  });
+
+  it("ts-mcp-rate: 上限を 2 にすると、2 件の batch は全件が実行され、枠を使い切った後の単発は 429 になる", async () => {
+    const { port, token, calls } = await startServer({ limits: { ...DEFAULT_LIMITS, maxCallsPerMinute: 2 } });
+    const auth = `Bearer ${token}`;
+
+    const batch = await post(port, heartbeatBatch(2), auth);
+    const batchHandlerCalls = calls.handler;
+    const single = await post(port, HEARTBEAT_CALL, auth);
+
+    expect([batch.status, batchHandlerCalls, JSON.parse(batch.text).length]).toEqual([200, 2, 2]);
+    expect([single.status, calls.handler]).toEqual([429, 2]);
+  });
+
+  it("ts-mcp-rate: batch が残りの枠を超えて 429 になった後も、枠は消費されず、残りの枠の範囲の呼び出しは通る", async () => {
+    const { port, token, calls } = await startServer({ limits: { ...DEFAULT_LIMITS, maxCallsPerMinute: 2 } });
+    const auth = `Bearer ${token}`;
+
+    await post(port, HEARTBEAT_CALL, auth);
+    const overBatch = await post(port, heartbeatBatch(2), auth);
+    const single = await post(port, HEARTBEAT_CALL, auth);
+
+    expect([overBatch.status, single.status, calls.handler]).toEqual([429, 200, 2]);
+  });
+
   it("ts-mcp-body: 本文が上限を超えると 413 でツールを実行しない", async () => {
-    const { port, token, calls } = await startServer({ limits: { ...DEFAULT_LIMITS, maxBodyBytes: 256 } });
+    const { port, token, calls, logged } = await startServer({ limits: { ...DEFAULT_LIMITS, maxBodyBytes: 256 } });
     const oversized = toolCall("heartbeat", { padding: "x".repeat(512) });
 
     const response = await post(port, oversized, `Bearer ${token}`);
@@ -245,6 +296,26 @@ describe("createMcpHttpServer", () => {
 
     expect([response.status, handlerCalls]).toEqual([413, 0]);
     expect(within.status).toBe(200);
+    expect(JSON.parse(response.text).error.code).toBe(-32000);
+    expect(logged.filter((record) => record.event === "mcp-rejected" && record.fields.code === "mcp-body-too-large")).toHaveLength(1);
+  });
+
+  it("ts-mcp-body: Content-Length の無い分割送信でも、本文が上限を超えると 413 でツールを実行しない", async () => {
+    const { port, token, calls } = await startServer({ limits: { ...DEFAULT_LIMITS, maxBodyBytes: 256 } });
+    const oversized = toolCall("heartbeat", { padding: "x".repeat(512) });
+
+    const status = await postChunked(port, [oversized.slice(0, 200), oversized.slice(200, 400), oversized.slice(400)], `Bearer ${token}`);
+
+    expect([status, calls.handler]).toEqual([413, 0]);
+  });
+
+  it("ts-mcp-body: JSON として読めない本文は 400 でツールを実行しない", async () => {
+    const { port, token, calls } = await startServer();
+
+    const response = await post(port, "{ not json", `Bearer ${token}`);
+
+    expect([response.status, calls.handler]).toEqual([400, 0]);
+    expect(JSON.parse(response.text).error.code).toBe(-32700);
   });
 
   it("ts-mcp-port: 使用中のポートでの開始は mcp-port-in-use", async () => {
