@@ -218,12 +218,47 @@ describe("voice", () => {
     expect([result.voiceStatus, result.wav]).toEqual(["audio", SYNTH_WAV]);
   });
 
-  it("話者スタイルが未設定なら、listStyleIds の先頭で合成する", async () => {
-    const { service, synthRequests } = setup({ styleIds: { ok: true, value: [7, 8] } });
+  it("話者スタイルが未設定で、manifest にその定型セリフのエントリがある時は、エンジンを起動せずに事前生成の音声を返す", async () => {
+    const { service, calls } = setup({
+      manifest: [entryFor(FIXED, STYLE)],
+      prebuiltFiles: { [PREBUILT_FILE]: PREBUILT_WAV },
+    });
 
     const result = await service.obtain(FIXED, settingsWith({ speakerStyleId: null }));
 
-    expect(result.voiceStatus).toBe("audio");
+    const ensureCalls = calls.ensure;
+    expect([result.voiceStatus, ensureCalls]).toEqual(["audio", 0]);
+    expect(result.wav).toEqual(PREBUILT_WAV);
+    expect(calls.synth).toBe(0);
+  });
+
+  it.each([
+    { name: "定型セリフ", line: FIXED },
+    { name: "template のセリフ", line: TEMPLATE },
+  ])(
+    "話者スタイルが未設定で、manifest の先頭のエントリと違う話者スタイルのエントリしか合わない時は、$name を先頭のエントリの話者スタイルで合成する",
+    async ({ line }) => {
+      const { service, synthRequests } = setup({
+        manifest: [{ ...entryFor(INJECTED, 5), lineId: "tap-2" }, entryFor(FIXED, OTHER_STYLE)],
+        prebuiltFiles: { [PREBUILT_FILE]: PREBUILT_WAV },
+        styleIds: { ok: true, value: [7, 8] },
+      });
+
+      const result = await service.obtain(line, settingsWith({ speakerStyleId: null }));
+
+      expect([result.voiceStatus, result.wav]).toEqual(["audio", SYNTH_WAV]);
+      expect(synthRequests).toEqual([{ text: line.text, speakerStyleId: 5 }]);
+    },
+  );
+
+  it("話者スタイルが未設定で、manifest が 0 件の時は、listStyleIds の先頭で合成し、同じ話者スタイルをキャッシュに使う", async () => {
+    const { service, calls, synthRequests } = setup({ styleIds: { ok: true, value: [7, 8] } });
+
+    const first = await service.obtain(FIXED, settingsWith({ speakerStyleId: null }));
+    const second = await service.obtain(FIXED, settingsWith({ speakerStyleId: 7 }));
+
+    expect(first.voiceStatus).toBe("audio");
     expect(synthRequests).toEqual([{ text: FIXED.text, speakerStyleId: 7 }]);
+    expect([second.voiceStatus, calls.synth, calls.cacheWrites]).toEqual(["audio", 1, 1]);
   });
 });

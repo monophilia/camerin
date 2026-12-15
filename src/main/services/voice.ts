@@ -1,4 +1,12 @@
-import type { PhonemeTimeline, ResolvedLine, Settings, TtsEnginePort, VoiceFiles, VoiceStatus } from "../../contract/types";
+import type {
+  PhonemeTimeline,
+  ResolvedLine,
+  Settings,
+  TtsEnginePort,
+  VoiceFiles,
+  VoiceManifest,
+  VoiceStatus,
+} from "../../contract/types";
 import type { EngineLifecycle } from "./engine-lifecycle";
 
 export interface VoicePorts {
@@ -30,8 +38,11 @@ const audio = (wav: Uint8Array, timeline: PhonemeTimeline | null): VoiceResult =
 const cacheKey = (text: string, speakerStyleId: number): string => `${speakerStyleId}:${text}`;
 
 export const createVoiceService = (ports: VoicePorts): VoiceService => {
-  const findStored = async (line: ResolvedLine, speakerStyleId: number): Promise<Uint8Array | null> => {
-    const manifest = await ports.files.manifest();
+  const findStored = async (
+    line: ResolvedLine,
+    manifest: VoiceManifest,
+    speakerStyleId: number,
+  ): Promise<Uint8Array | null> => {
     const textSha256 = ports.sha256(line.text);
     const entry = manifest.entries.find(
       (item) => item.textSha256 === textSha256 && item.speakerStyleId === speakerStyleId,
@@ -40,16 +51,19 @@ export const createVoiceService = (ports: VoicePorts): VoiceService => {
     return prebuilt ?? ports.files.readCache(cacheKey(line.text, speakerStyleId));
   };
 
-  const resolveStyle = async (configured: number | null): Promise<number | null> => {
-    if (configured !== null) return configured;
+  const firstListedStyle = async (): Promise<number | null> => {
     const listed = await ports.engine.listStyleIds();
     return listed.ok ? (listed.value[0] ?? null) : null;
   };
 
-  const synthesize = async (line: ResolvedLine, settings: Settings): Promise<VoiceResult> => {
+  const synthesize = async (
+    line: ResolvedLine,
+    settings: Settings,
+    resolvedStyleId: number | null,
+  ): Promise<VoiceResult> => {
     const ensured = await ports.lifecycle.ensureRunning(settings.voice.enginePath);
     if (!ensured.ok) return UNAVAILABLE;
-    const speakerStyleId = await resolveStyle(settings.voice.speakerStyleId);
+    const speakerStyleId = resolvedStyleId ?? (await firstListedStyle());
     if (speakerStyleId === null) return UNAVAILABLE;
     const synthesized = await ports.engine.synthesize({ text: line.text, speakerStyleId });
     ports.lifecycle.noteUse();
@@ -61,9 +75,11 @@ export const createVoiceService = (ports: VoicePorts): VoiceService => {
   return {
     obtain: async (line, settings) => {
       if (!settings.voice.enabled) return MUTED;
-      const configured = settings.voice.speakerStyleId;
-      const stored = line.origin === "fixed" && configured !== null ? await findStored(line, configured) : null;
-      return stored === null ? synthesize(line, settings) : audio(stored, null);
+      const manifest = await ports.files.manifest();
+      const speakerStyleId = settings.voice.speakerStyleId ?? manifest.entries[0]?.speakerStyleId ?? null;
+      const stored =
+        line.origin === "fixed" && speakerStyleId !== null ? await findStored(line, manifest, speakerStyleId) : null;
+      return stored === null ? synthesize(line, settings, speakerStyleId) : audio(stored, null);
     },
   };
 };
