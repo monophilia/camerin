@@ -7,6 +7,7 @@ export const APP_PROTOCOL = {
   host: "room",
   rendererPrefix: "/renderer/",
   assetsPrefix: "/assets/",
+  modelsPrefix: "/models/",
   entry: "app://room/renderer/index.html",
 } as const;
 
@@ -74,158 +75,421 @@ export const EXPRESSIONS = ["neutral", "happy", "wink", "pout", "starry"] as con
 export type Expression = (typeof EXPRESSIONS)[number];
 
 export const ASSET_PATHS = {
-  rig: "rig/rig.json",
-  sideRig: "rig/side_rig.json",
-  roomBackground: "rig/room_bg.jpg",
-  partsDir: "rig/parts/",
-  sidePartsDir: "rig/side_parts/",
+  defaultBackground: "background/room_bg.jpg",
   voiceManifest: "voice/manifest.json",
   voiceDir: "voice/",
 } as const;
 
-export const ASSET_FILE_RULE = "正面リグのパーツの画像は partsDir + パーツの id + .png。横向きリグの画像は sidePartsDir + textureId + .png。rig.json の src の欄は読まない。部屋の背景は roomBackground の 1 枚で、ポインタの位置で拡大も移動もしない" as const;
+export const MODEL_FILES = {
+  meta: "model.json",
+  front: "rig.json",
+  side: "side_rig.json",
+  partsDir: "parts/",
+  sidePartsDir: "side_parts/",
+  background: "room_bg.jpg",
+} as const;
+
+export const MODEL_SOURCES = ["builtin", "user"] as const;
+export type ModelSource = (typeof MODEL_SOURCES)[number];
+export type ModelRef = { readonly source: ModelSource; readonly id: string };
+
+export const DEFAULT_MODEL: ModelRef = { source: "builtin", id: "violet-gothic" } as const;
+
+export const MODEL_NAME = { pattern: "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$", imageExtension: ".png" } as const;
+
+export const MODEL_CATALOG = { builtinDir: "models", userDir: "models", maxUserModels: 50 } as const;
+
+export const MODEL_LIMITS = {
+  metaMaxBytes: 65536,
+  manifestMaxBytes: 1048576,
+  maxFrontParts: 256,
+  maxSideParts: 128,
+  maxImageFiles: 256,
+  maxTotalImageBytes: 67108864,
+} as const;
+
+export const MODEL_FILE_RULE = "モデルは 1 つのフォルダで、フォルダの名前がモデルの id。id と、パーツの id と、画像の名前（拡張子を除く）は MODEL_NAME.pattern に合う。フォルダの中に MODEL_FILES.meta・front・side を置く。正面のパーツの画像は partsDir + パーツの image、横向きのパーツの画像は sidePartsDir + パーツの image。image を省いたパーツは id + MODEL_NAME.imageExtension。部屋の背景は、フォルダに MODEL_FILES.background があればそれ、無ければアセットの根の ASSET_PATHS.defaultBackground。背景はポインタの位置で拡大も移動もしない。定義ファイルの型に無い鍵は在ってよく、読まない" as const;
 
 export type PartBounds = { readonly x: number; readonly y: number; readonly w: number; readonly h: number };
+export type Vec2 = readonly [number, number];
+export type DepthRange = readonly [number, number];
 
-export const RIG_PART_GROUPS = ["hair", "head", "face", "accessory", "body"] as const;
-export type RigPartGroup = (typeof RIG_PART_GROUPS)[number];
+export const FRONT_ANCHORS = ["head", "body", "peek-hand"] as const;
+export type FrontAnchor = (typeof FRONT_ANCHORS)[number];
+export const PEEK_VISIBILITIES = ["hide", "clip", "only"] as const;
+export type PeekVisibility = (typeof PEEK_VISIBILITIES)[number];
+export const RIG_SIDES = ["R", "L"] as const;
+export type RigSide = (typeof RIG_SIDES)[number];
+export const EYE_ALPHA_KINDS = ["open", "closed", "crease", "starry"] as const;
+export type EyeAlphaKind = (typeof EYE_ALPHA_KINDS)[number];
+export const MOUTH_SHAPES = ["open", "teeth", "pout", "closed"] as const;
+export type MouthShapeKind = (typeof MOUTH_SHAPES)[number];
+export const SPRING_IDS = ["cloth", "ribbon", "bangsC", "bangsSide", "sideInner", "sideOuter", "backMid", "backTip", "sideHair", "sideSkirt"] as const;
+export type SpringId = (typeof SPRING_IDS)[number];
+export const SIDE_GUARD_KINDS = ["inner", "outer"] as const;
+export type SideGuardKind = (typeof SIDE_GUARD_KINDS)[number];
 
-export type RigPartSpec = {
+export type ParallaxSpec = { readonly x: DepthRange; readonly y: DepthRange };
+export type EyeSpec = { readonly side: RigSide; readonly squash: boolean; readonly gaze: boolean; readonly alpha: EyeAlphaKind };
+export type SideGuardSpec = { readonly side: RigSide; readonly kind: SideGuardKind };
+export type HairSpec = {
+  readonly bendSpring: SpringId | null;
+  readonly tipSpring: SpringId;
+  readonly driveLimit: number | null;
+  readonly sideGuard: SideGuardSpec | null;
+  readonly bendGain: number;
+  readonly bendPow: number;
+  readonly sweepGain: number;
+  readonly sweepPow: number;
+  readonly liftGain: number;
+  readonly liftPow: number;
+};
+export type SwaySpec = {
+  readonly spring: SpringId;
+  readonly pow: number;
+  readonly gainX: number;
+  readonly walkGainX: number;
+  readonly liftSpring: SpringId;
+  readonly liftGain: number;
+  readonly scale: number;
+};
+
+export type FrontPartJson = {
   readonly id: string;
-  readonly group: RigPartGroup;
+  readonly image?: string;
+  readonly anchor: FrontAnchor;
   readonly zIndex: number;
-  readonly pivot: readonly [number, number];
+  readonly pivot: Vec2;
+  readonly meshCols: number;
+  readonly meshRows: number;
+  readonly bounds: PartBounds;
+  readonly visible?: boolean;
+  readonly opacity?: number;
+  readonly clipBy?: string;
+  readonly peek?: PeekVisibility;
+  readonly parallax?: ParallaxSpec;
+  readonly eye?: EyeSpec;
+  readonly mouth?: MouthShapeKind;
+  readonly brow?: boolean;
+  readonly hair?: HairSpec;
+  readonly arm?: RigSide;
+  readonly chestLift?: boolean;
+  readonly sway?: SwaySpec;
+  readonly hand?: RigSide;
+};
+
+export type FrontRigJson = {
+  readonly schema: 3;
+  readonly canvasWidth: number;
+  readonly canvasHeight: number;
+  readonly headPivot: Vec2;
+  readonly eyeLCenter: Vec2;
+  readonly eyeRCenter: Vec2;
+  readonly mouthCenter: Vec2;
+  readonly parts: readonly FrontPartJson[];
+};
+
+export type FrontPart = {
+  readonly id: string;
+  readonly image: string;
+  readonly anchor: FrontAnchor;
+  readonly zIndex: number;
+  readonly pivot: Vec2;
   readonly meshCols: number;
   readonly meshRows: number;
   readonly bounds: PartBounds;
   readonly visible: boolean;
   readonly opacity: number;
-  readonly clipBy?: string;
-  readonly physicsScale?: number;
+  readonly clipBy: string | null;
+  readonly peek: PeekVisibility;
+  readonly parallax: ParallaxSpec;
+  readonly eye: EyeSpec | null;
+  readonly mouth: MouthShapeKind | null;
+  readonly brow: boolean;
+  readonly hair: HairSpec | null;
+  readonly arm: RigSide | null;
+  readonly chestLift: boolean;
+  readonly sway: SwaySpec | null;
+  readonly hand: RigSide | null;
 };
 
-export type RigManifest = {
-  readonly schema: 2;
-  readonly headPivot: readonly [number, number];
-  readonly neckPivot: readonly [number, number];
-  readonly eyeLCenter: readonly [number, number];
-  readonly eyeRCenter: readonly [number, number];
-  readonly mouthCenter: readonly [number, number];
+export type FrontRig = {
   readonly canvasWidth: number;
   readonly canvasHeight: number;
-  readonly parts: readonly RigPartSpec[];
+  readonly headPivot: Vec2;
+  readonly eyeLCenter: Vec2;
+  readonly eyeRCenter: Vec2;
+  readonly mouthCenter: Vec2;
+  readonly parts: readonly FrontPart[];
 };
+
+export const FRONT_PART_DEFAULTS = {
+  visible: true,
+  opacity: 1,
+  peek: { head: "clip", body: "hide", "peek-hand": "only" },
+  parallax: { x: [0.82, 0.82], y: [0.72, 0.72] },
+} as const satisfies { readonly visible: boolean; readonly opacity: number; readonly peek: Readonly<Record<FrontAnchor, PeekVisibility>>; readonly parallax: ParallaxSpec };
+
+export const FRONT_ANCHOR_FIELDS = {
+  head: ["parallax", "eye", "mouth", "brow", "hair"],
+  body: ["arm", "chestLift", "sway"],
+  "peek-hand": ["hand"],
+} as const satisfies Readonly<Record<FrontAnchor, readonly (keyof FrontPartJson)[]>>;
 
 export const SIDE_PART_ROLES = [
   "arm_far", "arm_near", "thigh_far", "thigh_near", "shin_far", "shin_near", "skirt", "torso", "head_face",
   "eye_open", "eye_closed", "mouth_open", "hair_back", "hair_side", "hair_bangs", "hip_chain", "garter",
 ] as const;
 export type SidePartRole = (typeof SIDE_PART_ROLES)[number];
+export const SIDE_HAIR_ROLES = ["hair_back", "hair_side", "hair_bangs"] as const;
+export type SideHairRole = (typeof SIDE_HAIR_ROLES)[number];
 
-export type SidePartSpec = {
+export type SideBendSpec = { readonly swayGain: number; readonly velGain: number; readonly pow: number };
+
+export const SIDE_HAIR_BEND: Readonly<Record<SideHairRole, SideBendSpec>> = {
+  hair_back: { swayGain: 11.5, velGain: 19.0, pow: 1.45 },
+  hair_side: { swayGain: 9.5, velGain: 14.0, pow: 1.45 },
+  hair_bangs: { swayGain: 5.2, velGain: 7.5, pow: 1.35 },
+} as const;
+
+export type SidePartJson = {
   readonly id: string;
-  readonly textureId: string;
+  readonly image?: string;
   readonly role: SidePartRole;
   readonly zIndex: number;
   readonly bounds: PartBounds;
-  readonly pivot: readonly [number, number];
+  readonly pivot: Vec2;
   readonly meshCols: number;
   readonly meshRows: number;
-  readonly shade: number;
+  readonly shade?: number;
   readonly leftOnly?: boolean;
+  readonly visible?: boolean;
+  readonly bend?: SideBendSpec;
 };
 
-export type SideRigManifest = {
-  readonly schema: 1;
+export type SideRigJson = {
+  readonly schema: 2;
   readonly canvasWidth: number;
   readonly canvasHeight: number;
   readonly floorY: number;
   readonly bodyHeight: number;
-  readonly hipsPivot: readonly [number, number];
-  readonly kneePivot: readonly [number, number];
-  readonly shoulderPivot: readonly [number, number];
-  readonly neckPivot: readonly [number, number];
-  readonly headPivot: readonly [number, number];
-  readonly parts: readonly SidePartSpec[];
+  readonly hipsPivot: Vec2;
+  readonly kneePivot: Vec2;
+  readonly shoulderPivot: Vec2;
+  readonly neckPivot: Vec2;
+  readonly headPivot: Vec2;
+  readonly parts: readonly SidePartJson[];
 };
 
-export const FRONT_PART_IDS = [
-  "back_hair", "body_inner", "neck_shadow", "skirt_pleated", "arm_R", "arm_L", "jacket_torso", "ribbon_chest", "hip_pouch_ribbon_L",
-  "ear_R", "ear_L", "face_base", "nose",
-  "eye_R_sclera", "eye_R_iris", "eye_R_highlight_sub", "eye_R_highlight_main", "eye_R_starry", "eye_R_lashes_lower", "eye_R_lashes_upper", "eye_R_crease", "eye_R_closed",
-  "eye_L_sclera", "eye_L_iris", "eye_L_highlight_sub", "eye_L_highlight_main", "eye_L_starry", "eye_L_lashes_lower", "eye_L_lashes_upper", "eye_L_crease", "eye_L_closed",
-  "mouth_cavity", "mouth_tongue", "mouth_teeth", "mouth_lip_open", "mouth_pout", "mouth_closed", "brow_R", "brow_L",
-  "hair_crown_cap", "hair_side_outer_R", "hair_side_outer_L", "hair_side_inner_R", "hair_side_inner_L", "hair_bangs_R", "hair_bangs_L", "hair_bangs_C",
-] as const;
+export type SidePart = {
+  readonly id: string;
+  readonly image: string;
+  readonly role: SidePartRole;
+  readonly zIndex: number;
+  readonly bounds: PartBounds;
+  readonly pivot: Vec2;
+  readonly meshCols: number;
+  readonly meshRows: number;
+  readonly shade: number;
+  readonly leftOnly: boolean;
+  readonly visible: boolean;
+  readonly bend: SideBendSpec | null;
+};
 
-export const PEEK_HAND_PARTS: readonly RigPartSpec[] = [
-  { id: "peek_hand_R", group: "accessory", zIndex: 46, pivot: [440, 331], meshCols: 6, meshRows: 6, bounds: { x: 398, y: 304, w: 84, h: 42 }, visible: true, opacity: 1 },
-  { id: "peek_hand_L", group: "accessory", zIndex: 47, pivot: [712, 331], meshCols: 6, meshRows: 6, bounds: { x: 670, y: 304, w: 84, h: 42 }, visible: true, opacity: 1 },
-] as const;
+export type SideRig = Omit<SideRigJson, "schema" | "parts"> & { readonly parts: readonly SidePart[] };
 
-export const SIDE_PART_IDS = [
-  "side_arm_far", "side_shin_far", "side_thigh_far", "side_shin_near", "side_thigh_near", "side_garter", "side_skirt", "side_hip_chain", "side_head_face",
-  "side_eye_open", "side_eye_closed", "side_mouth_open", "side_torso", "side_arm_near", "side_hair_back", "side_hair_side", "side_hair_bangs",
-] as const;
-
-export const SIDE_TEXTURE_IDS = [
-  "side_arm", "side_shin_boot", "side_thigh", "side_garter", "side_skirt", "side_hip_chain", "side_head_face",
-  "side_eye_open", "side_eye_closed", "side_mouth_open", "side_torso", "side_hair_back", "side_hair_side", "side_hair_bangs",
-] as const;
-
-export const SIDE_LEFT_ONLY_PART_IDS = ["side_garter", "side_hip_chain"] as const;
-
-export const RIG_PART_SETS = {
-  head: ["back_hair", "ear_R", "ear_L", "face_base", "hair_crown_cap", "nose", "brow_R", "brow_L", "hair_side_outer_R", "hair_side_outer_L", "hair_side_inner_R", "hair_side_inner_L", "hair_bangs_R", "hair_bangs_L", "hair_bangs_C"],
-  frontHair: ["back_hair", "hair_crown_cap", "hair_side_outer_R", "hair_side_outer_L", "hair_side_inner_R", "hair_side_inner_L", "hair_bangs_R", "hair_bangs_L", "hair_bangs_C"],
-  eyeR: ["eye_R_sclera", "eye_R_iris", "eye_R_highlight_sub", "eye_R_highlight_main", "eye_R_starry", "eye_R_lashes_lower", "eye_R_lashes_upper", "eye_R_crease", "eye_R_closed"],
-  eyeL: ["eye_L_sclera", "eye_L_iris", "eye_L_highlight_sub", "eye_L_highlight_main", "eye_L_starry", "eye_L_lashes_lower", "eye_L_lashes_upper", "eye_L_crease", "eye_L_closed"],
-  iris: ["eye_R_iris", "eye_L_iris", "eye_R_highlight_sub", "eye_L_highlight_sub", "eye_R_highlight_main", "eye_L_highlight_main", "eye_R_starry", "eye_L_starry"],
-  mouth: ["mouth_cavity", "mouth_tongue", "mouth_teeth", "mouth_lip_open", "mouth_pout", "mouth_closed"],
-} as const;
-
-export const RIG_ASSET = {
-  frontSchema: 2,
-  sideSchema: 1,
-  pngColorType: 6,
-  maxTextureSizePx: 2048,
-  maxPartFileBytes: 1048576,
-  maxMeshCells: 64,
-  background: { maxBytes: 2097152, maxWidthPx: 3840, maxHeightPx: 2160 },
-} as const;
-
-export const RIG_DRAW_RULE = "正面リグは、rig.json の parts に PEEK_HAND_PARTS を足し、zIndex の小さい順に描く。zIndex が同じパーツは rig.json に書かれた順で描く。clipBy を持つパーツは、clipBy のパーツのアルファが 0.08 以上の画素だけに描く。覗き込みの間は RIG_PART_SETS の head・eyeR・eyeL・mouth と PEEK_HAND_PARTS だけを描き、PEEK_HAND_PARTS を除くパーツはリグ座標の y が RIG_LAYOUT.peek.clipY を超える画素を描かない。覗き込み以外では PEEK_HAND_PARTS を描かない。横向きリグは side_rig.json の parts を zIndex の小さい順に描き、leftOnly のパーツは左向きの時だけ描く。左向きは x を反転して描く" as const;
+export const SIDE_PART_DEFAULTS = { shade: 1, leftOnly: false, visible: true } as const;
 
 export const FRAMING_PREFERENCES = ["auto", "waist", "chest"] as const;
 export type FramingPreference = (typeof FRAMING_PREFERENCES)[number];
 export const FRAMINGS = ["waist", "chest"] as const;
 export type Framing = (typeof FRAMINGS)[number];
 
-export const RIG_LAYOUT = {
-  narrowBelowPx: 768,
+export type FrontFramingLayout = { readonly bottomY: number; readonly refWidth: number; readonly refHeight: number };
+export type HitBox = { readonly minX: number; readonly maxX: number; readonly minY: number; readonly maxY: number };
+
+export type ModelLayout = {
+  readonly front: Readonly<Record<Framing, FrontFramingLayout>>;
+  readonly side: { readonly heightRatio: Readonly<Record<Framing, number>> };
+  readonly peek: { readonly clipY: number; readonly headRefSpan: number };
+  readonly hit: {
+    readonly front: { readonly minX: number; readonly maxX: number; readonly minY: number; readonly maxY: Readonly<Record<Framing, number>> };
+    readonly peek: HitBox;
+    readonly sideHalfWidthRatio: number;
+  };
+};
+
+export type ModelLayoutJson = {
+  readonly front?: { readonly waist?: Partial<FrontFramingLayout>; readonly chest?: Partial<FrontFramingLayout> };
+  readonly side?: { readonly heightRatio?: Partial<Readonly<Record<Framing, number>>> };
+  readonly peek?: Partial<ModelLayout["peek"]>;
+  readonly hit?: {
+    readonly front?: { readonly minX?: number; readonly maxX?: number; readonly minY?: number; readonly maxY?: Partial<Readonly<Record<Framing, number>>> };
+    readonly peek?: Partial<HitBox>;
+    readonly sideHalfWidthRatio?: number;
+  };
+};
+
+export const DEFAULT_MODEL_LAYOUT: ModelLayout = {
   front: {
-    waist: { bottomY: 755, heightRatio: 0.78, refHeight: 655, widthRatio: 0.72, refWidth: 580 },
-    chest: { bottomY: 568, heightRatio: 0.72, refHeight: 465, widthRatio: 0.92, refWidth: 300 },
-    minScale: 0.05,
+    waist: { bottomY: 755, refWidth: 580, refHeight: 655 },
+    chest: { bottomY: 568, refWidth: 300, refHeight: 465 },
   },
-  side: { heightRatio: { waist: 0.66, chest: 0.54 }, minScale: 0.25, maxScale: 0.96, floorMarginPx: 22, minFloorInsetPx: 18 },
-  peek: {
-    clipY: 331,
-    headRefSpan: 290,
-    bottom: { widthRatio: 0.34, minPx: 185, maxPx: 290 },
-    side: { heightRatio: 0.31, minPx: 170, maxPx: 265, anchorYRatio: 0.54 },
-    edgeOverlapPx: 2,
-  },
+  side: { heightRatio: { waist: 0.66, chest: 0.54 } },
+  peek: { clipY: 331, headRefSpan: 290 },
   hit: {
     front: { minX: 390, maxX: 762, minY: 106, maxY: { waist: 755, chest: 565 } },
     peek: { minX: 400, maxX: 752, minY: 106, maxY: 350 },
     sideHalfWidthRatio: 0.32,
-    padXPx: 24,
-    padYPx: 20,
   },
 } as const;
 
-export const FRAMING_RULE = "画角は、設定の display.framing が waist か chest ならその値。auto なら、描画先の CSS の幅が RIG_LAYOUT.narrowBelowPx 未満で chest、以上で waist。正面リグの拡大率は min(高さ × heightRatio ÷ refHeight, 幅 × widthRatio ÷ refWidth) に姿勢の scaleMul を掛けた値で、リグ座標の (canvasWidth ÷ 2, bottomY) を画面の (幅 × anchorXRatio, 高さ + offsetYPx) に合わせる。横向きリグの拡大率は、高さ × side.heightRatio ÷ bodyHeight を minScale と maxScale の間に収めて scaleMul を掛けた値で、リグ座標の (canvasWidth ÷ 2, floorY) を画面の (幅 × anchorXRatio, 高さ − 床の余白 + offsetYPx) に合わせる。床の余白は、下端の空き（setBottomInset の値）が 0 なら floorMarginPx、正なら max(minFloorInsetPx, 下端の空き)" as const;
+export const MODEL_LAYOUT_RULE = "モデルの画角・切り取り・当たり判定の値（ModelLayout）は、model.json の layout の同じ位置の数があればその数、無ければ DEFAULT_MODEL_LAYOUT の同じ位置の数。鍵ごとに別々に決め、layout が無ければ全部が既定の値" as const;
+
+export type ModelMetaJson = { readonly schema: 1; readonly displayName: string; readonly layout?: ModelLayoutJson };
+
+export type RigModel = {
+  readonly displayName: string;
+  readonly front: FrontRig;
+  readonly side: SideRig;
+  readonly layout: ModelLayout;
+};
+
+export const RIG_ASSET = {
+  metaSchema: 1,
+  frontSchema: 3,
+  sideSchema: 2,
+  pngColorType: 6,
+  pngBitDepth: 8,
+  maxTextureSizePx: 2048,
+  maxPartFileBytes: 1048576,
+  maxMeshCells: 64,
+  background: { maxBytes: 2097152, maxWidthPx: 3840, maxHeightPx: 2160 },
+} as const;
+
+export const RIG_PARAM_RANGES = {
+  zIndex: [-10000, 10000],
+  coordinate: [-10000, 10000],
+  extent: [1, 8192],
+  opacity: [0, 1],
+  shade: [0, 2],
+  parallax: [-2, 2],
+  hairBendGain: [-0.2, 0.2],
+  pow: [0.25, 4],
+  hairSweepGain: [0, 20],
+  hairLiftGain: [0, 10],
+  driveLimit: [0.01, 3],
+  swayGain: [0, 20],
+  swayLiftGain: [0, 10],
+  swayScale: [0, 3],
+  sideBendGain: [0, 40],
+  layoutRatio: [0.01, 1.5],
+} as const satisfies Readonly<Record<string, readonly [number, number]>>;
+
+export const RIG_PARAM_RULE = "数の欄は RIG_PARAM_RANGES の両端を含む範囲に入る有限の数。zIndex は zIndex。pivot・bounds の x と y・headPivot・eyeLCenter・eyeRCenter・mouthCenter・floorY・hipsPivot・kneePivot・shoulderPivot・neckPivot・headPivot（横向き）・layout の bottomY・clipY・hit の minX・maxX・minY・maxY は coordinate。bounds の w と h・canvasWidth・canvasHeight・bodyHeight・layout の refWidth・refHeight・headRefSpan は extent。opacity は opacity。shade は shade。parallax の x と y の 2 つの数は parallax。hair の bendGain は hairBendGain、bendPow・sweepPow・liftPow は pow、sweepGain は hairSweepGain、liftGain は hairLiftGain、driveLimit（null でない時）は driveLimit。sway の pow は pow、gainX・walkGainX は swayGain、liftGain は swayLiftGain、scale は swayScale。bend の swayGain・velGain は sideBendGain、pow は pow。layout の heightRatio と sideHalfWidthRatio は layoutRatio。hit の箱は minX < maxX、minY < maxY（front は maxY の waist と chest の両方）。meshCols と meshRows は 1 以上 RIG_ASSET.maxMeshCells 以下の整数" as const;
+
+export const MODEL_VIOLATION_KINDS = [
+  "file-missing", "file-too-large", "manifest-invalid", "model-name-invalid", "path-outside-root",
+  "part-name-invalid", "part-id-duplicated", "part-count-out-of-range", "field-not-allowed", "field-missing",
+  "param-out-of-range", "clip-target-missing", "clip-chain", "mesh-out-of-range",
+  "image-name-invalid", "image-not-png-rgba", "image-too-large", "images-too-large", "background-invalid",
+] as const;
+export type ModelViolationKind = (typeof MODEL_VIOLATION_KINDS)[number];
+export type ModelViolation = { readonly file: string; readonly kind: ModelViolationKind; readonly detail: string };
+
+export const MODEL_CHECK_RULE = "モデルのフォルダの検査は次の順に行い、見つけた違反をこの順に並べる。違反が 0 件ならそのモデルは使える。(1) フォルダの名前が MODEL_NAME.pattern に合わなければ model-name-invalid で、ほかを調べない。フォルダの実パス（シンボリックリンクを解いたもの）が、モデルの根の実パス + 区切り + フォルダの名前でなければ path-outside-root で、ほかを調べない。(2) model.json・rig.json・side_rig.json: 無ければ file-missing、大きさが MODEL_LIMITS.metaMaxBytes（model.json）か manifestMaxBytes（ほか 2 つ）を超えれば file-too-large、JSON として読めないか ModelMetaJson・FrontRigJson・SideRigJson の形（schema が RIG_ASSET の metaSchema・frontSchema・sideSchema、displayName が 1 文字以上 FIELD_CHAR_LIMITS.displayName 文字以下）でなければ manifest-invalid。3 つのどれかに違反があれば (3) 以降を調べない。(3) パーツ: 正面のパーツが 1 個以上 maxFrontParts 個以下、横向きが 1 個以上 maxSideParts 個以下でなければ part-count-out-of-range。id が MODEL_NAME.pattern に合わなければ part-name-invalid。同じ定義ファイルの中で id が重なれば part-id-duplicated（正面と横向きの間の重なりは違反でない）。正面のパーツが FRONT_ANCHOR_FIELDS で自分の anchor に無い欄を持てば field-not-allowed、eye・mouth・brow（true）のうち 2 つ以上を持っても field-not-allowed、hair の driveLimit と sideGuard が両方とも null でなくても field-not-allowed。anchor が peek-hand で hand が無ければ field-missing。横向きのパーツが SIDE_HAIR_ROLES に無い role で bend を持てば field-not-allowed。RIG_PARAM_RULE に合わない数は param-out-of-range、meshCols と meshRows は mesh-out-of-range。clipBy が同じ rig.json に無い id か自分を指せば clip-target-missing、clipBy の相手が clipBy を持てば clip-chain（連なりと循環を許さない）。image が MODEL_NAME.pattern + MODEL_NAME.imageExtension に合わなければ image-name-invalid。layout の数が RIG_PARAM_RULE に合わなければ param-out-of-range。(4) 画像: パーツが指す画像（同じ名前は 1 回）の数が MODEL_LIMITS.maxImageFiles を超えれば images-too-large。それぞれ、無ければ file-missing、RIG_ASSET.maxPartFileBytes を超えれば file-too-large、PNG で 8 ビット・カラータイプ pngColorType でなければ image-not-png-rgba、幅か高さが maxTextureSizePx を超えれば image-too-large。大きさの合計が maxTotalImageBytes を超えれば images-too-large。(5) MODEL_FILES.background が在れば、JPEG で、大きさと幅と高さが RIG_ASSET.background の上限以下でなければ background-invalid。違反の file はモデルのフォルダからの相対パス、detail は id・値・上限など原因の短い文で、画像の中身と JSON の本文を含めない" as const;
+
+export const RIG_DRAW_RULE = "正面リグは rig.json の parts を zIndex の小さい順に描き、zIndex が同じパーツは rig.json に書かれた順で描く。visible が false のパーツは描かない。clipBy を持つパーツは、clipBy のパーツ（変形した後の形）のアルファが 0.08 以上の画素だけに描く。覗き込みの間は、peek が hide のパーツを描かず、clip のパーツはリグ座標の y が layout.peek.clipY を超える画素を描かず、only のパーツはそのまま描く。覗き込み以外では、peek が only のパーツを描かない。横向きリグは side_rig.json の parts を zIndex の小さい順（同じなら書かれた順）に描き、visible が false のパーツは描かず、leftOnly が true のパーツは左向きの時だけ描く。左向きは x を反転して描く。正面と横向きのパーツの GPU の資源は別々に持ち、正面と横向きに同じ id があってもよい" as const;
+
+export const FRONT_PART_RULE = "正面のパーツの頂点の置き方は anchor で決まる。head: 置く点は、eye があれば目の置き方（side の目の中心 eyeRCenter か eyeLCenter の y を軸に、squash なら開き具合で縦に縮め、gaze なら瞳の向きへずらす）、mouth があれば口の形の置き方（open・teeth・pout・closed）、brow なら眉の上下、どれも無ければそのままの点。次に hair があれば髪を曲げ、headPivot の周りに roll で回し、parallax の x と y（根元 v=0 から毛先 v=1 へ直線で変える深さ）で yaw と pitch に追従させる。body: arm があれば pivot の周りに腕を振り（R は −1、L は +1 の向き）、chestLift なら息で胸を上げ、そうでなければ体の上下に従い、sway があれば揺らす。peek-hand: hand の向き（R は −1、L は +1）で小さく揺らす。髪の駆動: drive(バネ) は、sideGuard があれば HAIR_RULE の横髪のガードを side と kind で当てた値、driveLimit があれば −driveLimit から driveLimit に収めた値、どちらも無ければバネの変位。曲げの角度の駆動 bendDrive は bendSpring が null なら 0、そうでなければ drive(bendSpring)。毛先の駆動 tipDrive は drive(tipSpring)。曲げた点は、pivot の周りに bendDrive × bendGain × v^bendPow だけ回し、x に tipDrive × v^sweepPow × sweepGain を足し、y から |tipDrive| × v^liftPow × liftGain を引く。揺れ: p = v^pow として、x に spring の変位 × p × gainX × scale + sin(歩行の位相) × 歩行の振幅 × p × walkGainX を足し、y から |liftSpring の変位| × p × liftGain × scale を引く。アルファは、覗き込みの規則（RIG_DRAW_RULE）、eye の alpha（open・closed・crease・starry）、mouth の形（open・teeth・pout・closed）で決め、opacity を掛ける。どの式の係数も、基点 37b9858 の src/renderer/rig/front-deform.ts の同じ働きの分岐と同じで、RIG_GOLDEN の基準値と一致する" as const;
+
+export const SIDE_PART_RULE = "横向きのパーツの頂点の置き方とアルファは role で決まる。hair_back・hair_side・hair_bangs の曲げは、bend があればその swayGain・velGain・pow、無ければ SIDE_HAIR_BEND の role の値を使い、(sideHair の変位 × swayGain − 横の速さ × velGain) × v^pow。ほかの式の係数は、基点 37b9858 の src/renderer/rig/side-deform.ts と同じで、RIG_GOLDEN の基準値と一致する" as const;
+
+export const RIG_GOLDEN = {
+  file: "tests/fixtures/rig-golden/violet-gothic.json",
+  framesFile: "tests/fixtures/rig-golden/frames.ts",
+  baseCommit: "37b9858",
+  roundDigits: 4,
+  tolerance: 0.001,
+} as const;
+
+export const RIG_GOLDEN_RULE = "基準値（RIG_GOLDEN.file）は、基点 RIG_GOLDEN.baseCommit のコードと assets/rig で、framesFile の姿勢ごとに一度だけ作る。中身は、正面の姿勢ごとの全パーツ（rig.json の parts と PEEK_HAND_PARTS）の id・アルファ・変形した頂点、横向きの姿勢ごとの全パーツの id・アルファ・変形した頂点（アルファが 0.005 以下で変形しないパーツは頂点を持たない）、画角の入力ごとの stageTransform と hitRect の結果で、数は roundDigits 桁に丸める。移行したモデルと新しいエンジンが同じ入力で出す値は、同じ id のパーツについて、アルファと頂点のどの数も基準値との差が tolerance 以下で、パーツの id の集合が同じ。基準値のファイルは tests/fixtures の下だけに置き、assets・out・パッケージに入れない" as const;
+
+export const RIG_LAYOUT = {
+  narrowBelowPx: 768,
+  front: {
+    waist: { heightRatio: 0.78, widthRatio: 0.72 },
+    chest: { heightRatio: 0.72, widthRatio: 0.92 },
+    minScale: 0.05,
+  },
+  side: { minScale: 0.25, maxScale: 0.96, floorMarginPx: 22, minFloorInsetPx: 18 },
+  peek: {
+    bottom: { widthRatio: 0.34, minPx: 185, maxPx: 290 },
+    side: { heightRatio: 0.31, minPx: 170, maxPx: 265, anchorYRatio: 0.54 },
+    edgeOverlapPx: 2,
+  },
+  hit: { padXPx: 24, padYPx: 20 },
+} as const;
+
+export const FRAMING_RULE = "画角は、設定の display.framing が waist か chest ならその値。auto なら、描画先の CSS の幅が RIG_LAYOUT.narrowBelowPx 未満で chest、以上で waist。正面リグの拡大率は min(高さ × RIG_LAYOUT.front[画角].heightRatio ÷ layout.front[画角].refHeight, 幅 × RIG_LAYOUT.front[画角].widthRatio ÷ layout.front[画角].refWidth) に姿勢の scaleMul を掛けた値（RIG_LAYOUT.front.minScale 以上）で、リグ座標の (canvasWidth ÷ 2, layout.front[画角].bottomY) を画面の (幅 × anchorXRatio, 高さ + offsetYPx) に合わせる。横向きリグの拡大率は、高さ × layout.side.heightRatio[画角] ÷ bodyHeight を RIG_LAYOUT.side の minScale と maxScale の間に収めて scaleMul を掛けた値で、リグ座標の (canvasWidth ÷ 2, floorY) を画面の (幅 × anchorXRatio, 高さ − 床の余白 + offsetYPx) に合わせる。床の余白は、下端の空き（setBottomInset の値）が 0 なら floorMarginPx、正なら max(minFloorInsetPx, 下端の空き)。覗き込みの頭の大きさは layout.peek.headRefSpan を基準にし、回転の軸はリグ座標の (canvasWidth ÷ 2, layout.peek.clipY)。当たり判定の矩形は、正面と覗き込みが layout.hit.front（maxY は画角で選ぶ）と layout.hit.peek を画面へ写した 4 隅の外接矩形を RIG_LAYOUT.hit の padXPx・padYPx だけ広げたもの、横向きが幅 canvasWidth × layout.hit.sideHalfWidthRatio × 2 × 拡大率で床から bodyHeight × 拡大率の高さの矩形を padYPx だけ上下に広げたもの。layout は、いま描いているモデルの ModelLayout（MODEL_LAYOUT_RULE）" as const;
+
+export const MODEL_STATES = ["ready", "invalid"] as const;
+export type ModelState = (typeof MODEL_STATES)[number];
+
+export const MODEL_PROBLEMS = [...MODEL_VIOLATION_KINDS, "model-not-found", "model-load-failed"] as const;
+export type ModelProblem = (typeof MODEL_PROBLEMS)[number];
+
+export type ModelEntry = {
+  readonly ref: ModelRef;
+  readonly displayName: string;
+  readonly state: ModelState;
+  readonly problem: ModelViolationKind | null;
+  readonly rootUrl: string;
+  readonly backgroundUrl: string;
+};
+
+export type ModelCatalog = { readonly entries: readonly ModelEntry[]; readonly userDir: string };
+
+export type ActiveModel = { readonly entry: ModelEntry; readonly requested: ModelRef; readonly problem: ModelProblem | null };
+
+export const MODEL_CATALOG_RULE = "main は、model:list を受けるたびにモデルを探し直す。内蔵は アセットの根 + / + MODEL_CATALOG.builtinDir、ユーザーは userData + / + MODEL_CATALOG.userDir（無ければ空の一覧で、作らない）の直下の項目を見る。名前が . で始まる項目と、シンボリックリンクを解いた先がフォルダでない項目は見ない。並びは内蔵が先、ユーザーが後で、それぞれ名前の UTF-16 の符号単位の昇順。ユーザーのモデルは並べた先頭から maxUserModels 個までを調べ、残りは一覧に出さずにログに書く。各モデルを MODEL_CHECK_RULE で調べ、違反が 0 件なら state が ready で problem が null、1 件以上なら invalid で problem は最初の違反の kind。displayName は model.json が形に合えばその displayName、合わなければフォルダの名前（FIELD_CHAR_LIMITS.displayName で切る）。rootUrl は app://room + APP_PROTOCOL.modelsPrefix + source + / + encodeURIComponent(フォルダの名前) + /。backgroundUrl は、ready でフォルダに MODEL_FILES.background が在れば rootUrl + MODEL_FILES.background、それ以外は app://room + APP_PROTOCOL.assetsPrefix + ASSET_PATHS.defaultBackground。userDir は userData + / + MODEL_CATALOG.userDir の絶対パス。invalid のモデルは、ログに source・id・kind を 1 行ずつ書く（画像の中身・JSON の本文・file の外のパスを書かない）" as const;
+
+export const ACTIVE_MODEL_RULE = "描くモデルは、一覧に settings.display.model と source と id が同じで ready のモデルがあればそれで、problem は null。無ければ DEFAULT_MODEL のモデルで、problem は、同じ source と id のモデルが invalid ならその problem、一覧に無ければ model-not-found。一覧を取れなかった時は、DEFAULT_MODEL の rootUrl と既定の背景で作ったモデルを描く。選んだモデルを renderer が読めなかった時（画像が読めない、検査に通らない、GPU の資源を作れない）は、DEFAULT_MODEL のモデルを読み、problem は model-load-failed（GPU の資源は、作れた分を消してから戻す）。DEFAULT_MODEL も読めなければ、STAGE_STATE_RULE の失敗。problem が null でない時、settings.display.model は書き換えない" as const;
+
+export const MODEL_SWITCH_RULE = "renderer は、起動した時と、保存データの settings.display.model が前に読んだものと変わった時と、設定のパネルの再読込を押した時に、model:list で一覧を取り、ACTIVE_MODEL_RULE で描くモデルを決めて、ステージの loadModel で読む。読み終えるまでは前のモデルを描き続け、読めたら同じ画面の更新から新しいモデルを描き、前のモデルのテクスチャ・バッファ・頂点配列・シェーダのプログラムを消す。読んでいる途中に次の切り替えが来たら、後の切り替えだけを使い、先に読み終えた分は描かずに消す。部屋の背景の img の src は、描くモデルの backgroundUrl にする。problem が null でない時は UI_MESSAGES.modelFallback を吹き出しに出す（同じ problem と requested の組では 1 回だけ。再読込を押した時はもう一度出す）。描画先の要素の STAGE_STATE.modelAttribute は、描いているモデルの source + : + id。アプリの再起動は要らない" as const;
+
+export const MODEL_PROTOCOL_RULE = "app://room + APP_PROTOCOL.modelsPrefix + source + / + id + / + 残りのパスの要求は、source が MODEL_SOURCES、id が MODEL_NAME.pattern に合う時だけ扱う。残りのパスは URL のデコードをした後で、空でなく、NUL と \\ を含まず、/ で分けたどの部分も空・.・.. でなく、拡張子（最後の . から後）が .json・.png・.jpg のどれか。モデルの根は、builtin ならアセットの根 + / + MODEL_CATALOG.builtinDir、user なら userData + / + MODEL_CATALOG.userDir。ファイルの実パス（シンボリックリンクを解いたもの）が、モデルの根の実パス + 区切り + id の下に無ければ、または実パスがふつうのファイルでなければ 404。renderer と assets の配信も、ファイルの実パスがそれぞれの根の実パスの下に無ければ 404。どの応答にも CONTENT_SECURITY_POLICY を付け、その値は変えない" as const;
+
+export const MODEL_PANEL_RULE = "設定のパネルの表示の欄に、画角の選択に続けて、モデルの選択（目印 model-select）、いまの状態（目印 model-status）、再読込のボタン（目印 model-reload）、ユーザーのモデルのフォルダの案内（目印 model-folder。UI_MESSAGES.modelFolderGuide と、一覧の userDir を出す）、フォルダを開くボタン（目印 model-folder-open）を置く。選択の項目は一覧の並びで、文は displayName（ユーザーのモデルは続けて UI_MESSAGES.modelUserSuffix）。invalid のモデルは押せない項目にし、文の後ろに（MODEL_PROBLEM_MESSAGES[problem]）を付ける。settings.display.model と同じモデルが一覧に無い時は、先頭に UI_MESSAGES.modelMissing + id の押せない項目を置いて選んだ状態にする。項目を選ぶと、settings.display.model をそのモデルの source と id にして直ちに保存する。状態は、problem が null なら UI_MESSAGES.modelShowing + displayName、null でなければ UI_MESSAGES.modelFallbackStatus + MODEL_PROBLEM_MESSAGES[problem]。再読込は、一覧を取り直して、描くモデルを読み直す（同じモデルでも読み直す）。読み直している間は再読込を押せない。フォルダを開くは、main が userDir を作ってから OS のファイルの画面で開き、失敗したら UI_MESSAGES.modelFolderFailed を吹き出しに出す。一覧を取れない間は、選択に DEFAULT_MODEL だけを出す" as const;
+
+export const MODEL_PROBLEM_MESSAGES: Readonly<Record<ModelProblem, string>> = {
+  "file-missing": "必要なファイルが足りません",
+  "file-too-large": "ファイルが大きすぎます",
+  "manifest-invalid": "定義ファイルの形が正しくありません",
+  "model-name-invalid": "フォルダの名前に使えない文字があります",
+  "path-outside-root": "モデルのフォルダの外を指しています",
+  "part-name-invalid": "パーツの名前に使えない文字があります",
+  "part-id-duplicated": "パーツの名前が重なっています",
+  "part-count-out-of-range": "パーツの数が範囲の外です",
+  "field-not-allowed": "パーツに使えない設定があります",
+  "field-missing": "パーツに必要な設定がありません",
+  "param-out-of-range": "設定の値が範囲の外です",
+  "clip-target-missing": "切り抜きの相手のパーツがありません",
+  "clip-chain": "切り抜きの指定が連なっています",
+  "mesh-out-of-range": "格子の細かさが範囲の外です",
+  "image-name-invalid": "画像の名前に使えない文字があります",
+  "image-not-png-rgba": "画像が 8 ビットの RGBA の PNG ではありません",
+  "image-too-large": "画像の幅か高さが大きすぎます",
+  "images-too-large": "画像の数か合計の大きさが上限を超えています",
+  "background-invalid": "背景の画像が JPEG でないか、大きすぎます",
+  "model-not-found": "モデルが見つかりません",
+  "model-load-failed": "モデルを描けませんでした",
+} as const;
+
+export const MODEL_FOLDER_FAILURES = ["model-folder-failed"] as const;
+export type ModelFolderFailure = (typeof MODEL_FOLDER_FAILURES)[number];
+
+export const VALIDATE_ASSETS_RULE = "scripts/validate-assets.ts は、引数のフォルダに MODEL_FILES.meta が在ればそのフォルダを 1 つのモデルとして、無ければアセットの根として、アセットの根 + / + MODEL_CATALOG.builtinDir の直下のすべてのモデルと ASSET_PATHS.defaultBackground（JPEG で RIG_ASSET.background の上限以下。違反は background-invalid）を、MODEL_CHECK_RULE で調べる。違反ごとに標準エラーへ 1 行（モデルの名前、file、kind、detail）を書き、違反が 0 件なら exit 0、1 件以上なら exit 1、引数が無いかフォルダでなければ exit 2。アセットの根にモデルが 1 つも無ければ、違反（file は MODEL_CATALOG.builtinDir、kind は file-missing）にする" as const;
 
 export const BEHAVIOR_STATES = ["front", "roam_walk", "peek_left", "peek_right", "peek_bottom", "offscreen", "return_run"] as const;
 export type BehaviorState = (typeof BEHAVIOR_STATES)[number];
@@ -292,11 +556,10 @@ export const HAIR_PHYSICS = {
   },
   dampingRatio: { min: 0.61, max: 0.72 },
   sideHairGuard: { inwardGain: 0.08, maxInward: 0.06, maxOutward: { inner: 1.35, outer: 1.45 } },
-  outerDepth: { root: 0.2, tip: 0.54 },
   rest: { epsilon: 0.005, withinSec: 3 },
 } as const;
 
-export const HAIR_RULE = "髪・服・リボンのバネ（HAIR_PHYSICS.springs）の目標値は、頭の角速度（yaw・roll・pitch）、キャラクターの横の速度、歩行の位相と振幅、タップの跳ね、頭の傾き（roll）による重力だけから作る。経過時間だけで決まる項（風のサイン波）を目標値に入れない。backTip の目標値は backMid の変位から作る。横向きリグの sideHair と sideSkirt の目標値は歩行の振幅に比例し、振幅が 0 なら 0。入力がすべて 0 になってから rest.withinSec 以内に、どのバネも変位と速度の絶対値が rest.epsilon 未満になる。バネの減衰比 damp ÷ (2 × √k) は dampingRatio の範囲。左右の横髪（hair_side_inner_R/L・hair_side_outer_R/L）の駆動は、顔の外へ向かう側は maxOutward まで通し、顔の内へ向かう側は inwardGain を掛けて maxInward までに抑える。外へ向かう側は R が x の負、L が x の正。hair_side_outer_R/L の頭の向きへの追従の深さは、根元 outerDepth.root から毛先 outerDepth.tip へ直線で変える" as const;
+export const HAIR_RULE = "髪・服・リボンのバネ（HAIR_PHYSICS.springs）の目標値は、頭の角速度（yaw・roll・pitch）、キャラクターの横の速度、歩行の位相と振幅、タップの跳ね、頭の傾き（roll）による重力だけから作る。経過時間だけで決まる項（風のサイン波）を目標値に入れない。backTip の目標値は backMid の変位から作る。横向きリグの sideHair と sideSkirt の目標値は歩行の振幅に比例し、振幅が 0 なら 0。入力がすべて 0 になってから rest.withinSec 以内に、どのバネも変位と速度の絶対値が rest.epsilon 未満になる。バネの減衰比 damp ÷ (2 × √k) は dampingRatio の範囲。正面のパーツの hair が sideGuard を持つ時（横髪のガード）、その駆動は、顔の外へ向かう側は maxOutward[sideGuard.kind] まで通し、顔の内へ向かう側は inwardGain を掛けて maxInward までに抑える。外へ向かう側は sideGuard.side が R なら x の負、L なら x の正。どのモデルでもバネは HAIR_PHYSICS.springs の 10 個で、パーツはその中から使うバネを選ぶ" as const;
 
 export type MouthShape = { readonly openY: number; readonly form: number; readonly pout: number };
 
@@ -665,7 +928,7 @@ export type Settings = {
   readonly news: { readonly feedUrls: readonly string[] };
   readonly mcp: { readonly enabled: boolean; readonly port: number };
   readonly orca: { readonly appPath: string; readonly botName: string };
-  readonly display: { readonly framing: FramingPreference };
+  readonly display: { readonly framing: FramingPreference; readonly model: ModelRef };
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -674,7 +937,7 @@ export const DEFAULT_SETTINGS: Settings = {
   news: { feedUrls: [] },
   mcp: { enabled: false, port: 47821 },
   orca: { appPath: "/Applications/Orca.app", botName: "" },
-  display: { framing: "auto" },
+  display: { framing: "auto", model: DEFAULT_MODEL },
 } as const;
 
 
@@ -851,7 +1114,7 @@ export const EMPTY_STORE: StoreData = {
 
 export const LEGACY_STORE_KEYS = ["login", "requests"] as const;
 
-export const STORE_COMPAT_RULE = "store.json を読む時は、型ガードの前に次を当てる。(1) 最上位の LEGACY_STORE_KEYS の鍵を取り除く。(2) settings がオブジェクトで display の鍵を持たなければ、DEFAULT_SETTINGS.display を足す。(3) 最上位に todos の鍵が無ければ、空の配列を足す。(4) settings.orca がオブジェクトで botName の鍵を持たなければ、DEFAULT_SETTINGS.orca.botName を足す。(5) orca.outbox が配列なら、kind が request のエントリを取り除く。(6) settings.voice がオブジェクトで irodori の鍵を持たなければ、DEFAULT_SETTINGS.voice.irodori を足す。当てた後の値が型ガードを通れば採用し、次の保存からはその形で書く。通らなければ、これまでどおり破損として退避する。version は 1 のまま" as const;
+export const STORE_COMPAT_RULE = "store.json を読む時は、型ガードの前に次を当てる。(1) 最上位の LEGACY_STORE_KEYS の鍵を取り除く。(2) settings がオブジェクトで display の鍵を持たなければ、DEFAULT_SETTINGS.display を足す。(3) 最上位に todos の鍵が無ければ、空の配列を足す。(4) settings.orca がオブジェクトで botName の鍵を持たなければ、DEFAULT_SETTINGS.orca.botName を足す。(5) orca.outbox が配列なら、kind が request のエントリを取り除く。(6) settings.voice がオブジェクトで irodori の鍵を持たなければ、DEFAULT_SETTINGS.voice.irodori を足す。(7) settings.display がオブジェクトで model の鍵を持たなければ、DEFAULT_SETTINGS.display.model を足す（(2) で足した display は、すでに model を持つ）。当てた後の値が型ガードを通れば採用し、次の保存からはその形で書く。通らなければ、これまでどおり破損として退避する。version は 1 のまま" as const;
 
 
 export const STORE_LIMITS = {
@@ -1089,6 +1352,8 @@ export const IPC_INVOKE = {
   ttsInstallStart: "tts:install-start",
   ttsInstallCancel: "tts:install-cancel",
   ttsInstallRemove: "tts:install-remove",
+  modelList: "model:list",
+  modelOpenFolder: "model:open-folder",
 } as const;
 
 export type OrcaSendChatRequest = { readonly chatId: string; readonly text: string };
@@ -1124,6 +1389,8 @@ export interface PreloadApi {
   ttsInstallStart(): Promise<Result<true, TtsInstallFailure | IpcFailure>>;
   ttsInstallCancel(): Promise<Result<true, IpcFailure>>;
   ttsInstallRemove(): Promise<Result<true, TtsInstallFailure | IpcFailure>>;
+  modelList(): Promise<ModelCatalog>;
+  modelOpenFolder(): Promise<Result<true, ModelFolderFailure | IpcFailure>>;
   onTtsInstallChanged(listener: (status: TtsInstallStatus) => void): () => void;
   onLinkChanged(listener: (state: OrcaLinkState) => void): void;
   onPresenceChanged(listener: (notice: PresenceNotice) => void): void;
@@ -1144,14 +1411,6 @@ export type StageFailure = (typeof STAGE_FAILURES)[number];
 export const PROTOCOL_FAILURES = ["protocol-not-found"] as const;
 export type ProtocolFailure = (typeof PROTOCOL_FAILURES)[number];
 
-export const ASSET_VIOLATION_KINDS = [
-  "file-missing", "file-too-large", "manifest-invalid", "part-missing", "part-unexpected", "part-id-duplicated", "side-texture-missing",
-  "clip-target-missing", "mesh-out-of-range", "image-not-png-rgba", "image-too-large", "background-invalid",
-] as const;
-export type AssetViolationKind = (typeof ASSET_VIOLATION_KINDS)[number];
-export type AssetViolation = { readonly file: string; readonly kind: AssetViolationKind; readonly detail: string };
-
-export const ASSET_RULE = "アセットの根の下が次を満たす。rig.json は RigManifest の形で schema が RIG_ASSET.frontSchema、parts の id の集合が FRONT_PART_IDS と同じで重複が無い。side_rig.json は SideRigManifest の形で schema が RIG_ASSET.sideSchema、parts の id の集合が SIDE_PART_IDS と同じ、textureId の集合が SIDE_TEXTURE_IDS と同じ、leftOnly が true の id の集合が SIDE_LEFT_ONLY_PART_IDS と同じ。clipBy は同じ rig.json の parts の id を指す。meshCols と meshRows は 1 以上 RIG_ASSET.maxMeshCells 以下の整数。FRONT_PART_IDS と PEEK_HAND_PARTS の id の PNG が partsDir に、SIDE_TEXTURE_IDS の PNG が sidePartsDir に在り、どれも 8 ビット RGBA（カラータイプ RIG_ASSET.pngColorType）で、幅と高さが maxTextureSizePx 以下、大きさが maxPartFileBytes 以下。roomBackground は JPEG で、大きさと幅と高さが RIG_ASSET.background の上限以下。型に無い鍵（name・nameZh・src・modelName・version・bust）は在ってよい" as const;
 
 export const SPEAKING_RULE = "speaking は、requestSpeech を呼んだ時点から、そのセリフの再生が終わるか失敗するまで true" as const;
 
@@ -1314,13 +1573,18 @@ export const UI_MARKS = {
   irodoriVoicePath: "irodori-voice-path",
   irodoriBinaryPath: "irodori-binary-path",
   irodoriModelPath: "irodori-model-path",
+  modelSelect: "model-select",
+  modelStatus: "model-status",
+  modelReload: "model-reload",
+  modelFolder: "model-folder",
+  modelFolderOpen: "model-folder-open",
 } as const;
 
 export const DEV_ENV = { assetRoot: "CHARACTER_ROOM_ASSET_ROOT", userData: "CHARACTER_ROOM_USER_DATA", orcaCli: "CHARACTER_ROOM_ORCA_CLI", rule: "app.isPackaged が false の時だけ読む" } as const;
 
 export type Json = string | number | boolean | null | readonly Json[] | { readonly [key: string]: Json };
 
-export const UI_MESSAGES = { sceneFailed: "お部屋を読み込めませんでした。", weatherFailed: "天気を取得できませんでした。", weatherLoading: "天気を取得中", weatherRetry: "再試行", weatherRefresh: "更新", windowHide: "お部屋を閉じる", newsEmpty: "ニュースはまだありません。", outboxQueued: "送信待ち", outboxPulled: "回収済み", outboxAcked: "受領済み", openOrca: "Orca を開く", weatherFailedShort: "取得失敗", chatPlaceholder: "Orca へメッセージを送る", chatNoDestination: "送り先のチャットがありません", chatSend: "送信", chatSendFailed: "送れませんでした。Orca の状態を確かめてください。", chatUntitled: "無題のチャット", chatHome: "ホーム", chatEmpty: "まだ会話がありません。", todoButton: "Todo", todoEmpty: "Todo はまだありません。", todoSend: "Orca ホームチャットへ送る", todoSent: "送信済み", todoSendFailed: "Todo を送れませんでした。", answerFailed: "回答を送れませんでした。", postalInvalid: "郵便番号は 7 桁の数字で入れてください。", postalNotFound: "該当する郵便番号がありません。都道府県から選んでください。", postalFailed: "検索できませんでした。都道府県から選んでください。", postalSearching: "検索中", prefectureNone: "都道府県を選ぶ", ttsEngineAivis: "AivisSpeech", ttsEngineIrodori: "Irodori-TTS", ttsDownload: "ダウンロード（約 1.7 GB）", ttsCancel: "取り消す", ttsRemove: "削除して容量を空ける", ttsRemoveConfirm: "もう一度押すと、実行ファイルとモデルを削除します", ttsConsent: "利用の条件に同意する", ttsUnsupported: "この機械では自動ダウンロードに対応していません。実行ファイルとモデルのパスを指定すると使えます。", ttsEthics: "Irodori-TTS の利用の条件: 本人の同意なく声をまねること、人をだます音声を作ることは禁じられています。", ttsLicense: "speech.cpp と Irodori-TTS のモデルは MIT License、irodori-cpu は Apache License 2.0 です。" } as const;
+export const UI_MESSAGES = { sceneFailed: "お部屋を読み込めませんでした。", weatherFailed: "天気を取得できませんでした。", weatherLoading: "天気を取得中", weatherRetry: "再試行", weatherRefresh: "更新", windowHide: "お部屋を閉じる", newsEmpty: "ニュースはまだありません。", outboxQueued: "送信待ち", outboxPulled: "回収済み", outboxAcked: "受領済み", openOrca: "Orca を開く", weatherFailedShort: "取得失敗", chatPlaceholder: "Orca へメッセージを送る", chatNoDestination: "送り先のチャットがありません", chatSend: "送信", chatSendFailed: "送れませんでした。Orca の状態を確かめてください。", chatUntitled: "無題のチャット", chatHome: "ホーム", chatEmpty: "まだ会話がありません。", todoButton: "Todo", todoEmpty: "Todo はまだありません。", todoSend: "Orca ホームチャットへ送る", todoSent: "送信済み", todoSendFailed: "Todo を送れませんでした。", answerFailed: "回答を送れませんでした。", postalInvalid: "郵便番号は 7 桁の数字で入れてください。", postalNotFound: "該当する郵便番号がありません。都道府県から選んでください。", postalFailed: "検索できませんでした。都道府県から選んでください。", postalSearching: "検索中", prefectureNone: "都道府県を選ぶ", ttsEngineAivis: "AivisSpeech", ttsEngineIrodori: "Irodori-TTS", ttsDownload: "ダウンロード（約 1.7 GB）", ttsCancel: "取り消す", ttsRemove: "削除して容量を空ける", ttsRemoveConfirm: "もう一度押すと、実行ファイルとモデルを削除します", ttsConsent: "利用の条件に同意する", ttsUnsupported: "この機械では自動ダウンロードに対応していません。実行ファイルとモデルのパスを指定すると使えます。", ttsEthics: "Irodori-TTS の利用の条件: 本人の同意なく声をまねること、人をだます音声を作ることは禁じられています。", ttsLicense: "speech.cpp と Irodori-TTS のモデルは MIT License、irodori-cpu は Apache License 2.0 です。", modelLabel: "モデル・衣装", modelReload: "再読込", modelFolderGuide: "自分のモデルや衣装は、次のフォルダに 1 体ずつフォルダを作って置きます:", modelFolderOpen: "フォルダを開く", modelFolderFailed: "フォルダを開けませんでした。", modelFallback: "選んだモデルを読み込めなかったので、いつものモデルで表示しています。", modelShowing: "表示中: ", modelFallbackStatus: "選んだモデルを読み込めないため、既定のモデルで表示しています: ", modelUserSuffix: "（追加）", modelMissing: "見つからないモデル: " } as const;
 
 export const TTS_PHASE_MESSAGES: Readonly<Record<TtsInstallPhase, string>> = { unsupported: "未対応", absent: "未導入", "downloading-runtime": "実行ファイルを取得中", "downloading-model": "モデルを取得中", verifying: "検証中", ready: "導入済み", failed: "失敗" } as const;
 
@@ -1350,13 +1614,16 @@ export interface StageHandles {
   setFraming(preference: FramingPreference): void;
   setBottomInset(px: number): void;
   run(frame: (dtMs: number) => StageFrame): void;
+  loadModel(model: StageModelSource): Promise<Result<true, StageFailure>>;
 }
 
-export const STAGE_RULE = "run に渡した frame は、描画先が見えている間（setVisible が true で、ページが見えている間）だけ、画面の更新ごとに呼ぶ。描くのは、frame が返した load が idle なら RENDER_POLICY.idleFps、active なら activeFps の間隔で、frame が返した pose を使う。見えていない間は frame も描画も呼ばない（0fps）。描画先の解像度は、CSS の大きさ × min(端末の画素比, normalMaxPixelRatio)。setOnBattery が true の間は CSS の大きさ × powerSavePixelRatio。isCharacterHit の x と y は描画先の左上からの CSS の画素で、最後に描いた姿勢の当たり判定の矩形で判定する。pose.visible が false の間は false。WebGL2 のコンテキストを失った時は描画を止め、戻った時に GPU の資源を作り直して続ける" as const;
+export type StageModelSource = { readonly ref: ModelRef; readonly rootUrl: string };
+
+export const STAGE_RULE = "run に渡した frame は、描画先が見えている間（setVisible が true で、ページが見えている間）だけ、画面の更新ごとに呼ぶ。描くのは、frame が返した load が idle なら RENDER_POLICY.idleFps、active なら activeFps の間隔で、frame が返した pose を使う。見えていない間は frame も描画も呼ばない（0fps）。描画先の解像度は、CSS の大きさ × min(端末の画素比, normalMaxPixelRatio)。setOnBattery が true の間は CSS の大きさ × powerSavePixelRatio。isCharacterHit の x と y は描画先の左上からの CSS の画素で、最後に描いた姿勢の当たり判定の矩形で判定する。pose.visible が false の間は false。WebGL2 のコンテキストを失った時は描画を止め、戻った時に、いまのモデルの GPU の資源を作り直して続ける。loadModel は、rootUrl + MODEL_FILES の定義ファイルと画像を読み、MODEL_CHECK_RULE の (2)・(3) と同じ検査を当て、GPU の資源を作ってから、描くモデルを差し替えて前のモデルの GPU の資源を消し、ok を返す。読めない・検査に通らない時は asset-load-failed、GPU の資源を作れない時は render-backend-unsupported を返し、作れた分の GPU の資源を消し、描くモデルを変えない。コンテキストを失っている間の loadModel は、読みと検査だけを行ってモデルを差し替え、戻った時にそのモデルで GPU の資源を作る。後から呼んだ loadModel が先に終わったら、先に呼んだ分の結果は描かずに消し、asset-load-failed を返す" as const;
 
 export type StageBootFailure = StageFailure;
 
-export const STAGE_STATE = { attribute: "data-stage", ready: "ready", failed: "failed" } as const;
+export const STAGE_STATE = { attribute: "data-stage", ready: "ready", failed: "failed", modelAttribute: "data-model" } as const;
 export const STAGE_STATE_RULE = "描画先の要素の STAGE_STATE.attribute は、起動に成功して最初の 1 枚を描いた時に ready、起動に失敗した時に failed にする。失敗した時は UI_MESSAGES.sceneFailed を吹き出しに出し、HUD と天気とセリフは動かし続ける" as const;
 
 
@@ -1367,7 +1634,7 @@ export const FIELD_CHAR_LIMITS = {
   summary: 400, body: 400, reactionText: 400,
   category: 40, tag: 40, agent: 40, cityLabel: 40, postal: 16,
   date: 40, time: 40, at: 40, createdAt: 40, updatedAt: 40, askedAt: 40, publishedAt: 40, lastActivityAt: 40, sentAt: 40,
-  url: 2048, enginePath: 2048, appPath: 2048, feedUrls: 2048, binaryPath: 2048, modelPath: 2048, voiceFilePath: 2048,
+  url: 2048, enginePath: 2048, appPath: 2048, feedUrls: 2048, binaryPath: 2048, modelPath: 2048, voiceFilePath: 2048, displayName: 40,
 } as const;
 
 export const CHAT_MESSAGE_RULE = "orca.messages は、orca.chats に在る chatId のメッセージだけを持ち、chatId ごとに STORE_LIMITS.messagesPerChat 件まで。sync_chats は、新しい chats に無い chatId のメッセージを取り除く" as const;
@@ -1404,4 +1671,6 @@ export type IpcReply =
   | Result<readonly PlaceCandidate[], PostalFailure | IpcFailure>
   | Result<TtsInstallStatus, IpcFailure>
   | Result<true, TtsInstallFailure | IpcFailure>
-  | Result<true, IpcFailure>;
+  | Result<true, IpcFailure>
+  | ModelCatalog
+  | Result<true, ModelFolderFailure | IpcFailure>;
