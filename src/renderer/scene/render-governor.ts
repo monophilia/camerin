@@ -20,6 +20,8 @@ export const pixelRatio = (devicePixelRatio: number, onBattery: boolean): number
 
 const hasDocument = (): boolean => typeof document !== "undefined";
 
+const hasWindow = (): boolean => typeof window !== "undefined";
+
 const isPageVisible = (): boolean => !hasDocument() || document.visibilityState !== "hidden";
 
 const deviceRatio = (): number => (typeof devicePixelRatio === "number" ? devicePixelRatio : 1);
@@ -77,6 +79,7 @@ export const createRenderGovernor = (
       sync();
     });
   }
+  if (hasWindow()) window.addEventListener("resize", applyScaling);
   applyScaling();
 
   return {
