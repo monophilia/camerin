@@ -32,7 +32,7 @@ import type { TtsInstall } from "../services/tts-install";
 
 export type RelayApiDeps = {
   readonly store: Pick<StoreService, "snapshot" | "mutate">;
-  readonly speech: { request(trigger: SpeechTrigger): Promise<SpeechPayload | null> };
+  readonly speech: { request(trigger: SpeechTrigger): Promise<SpeechPayload> };
   readonly weather: { get(refresh: boolean): Promise<Result<WeatherView, FeedFailure>> };
   readonly news: FeedProvider<readonly RawFeed[]>;
   readonly mcpInfo: () => Promise<McpInfo>;
@@ -77,8 +77,7 @@ export const createApiRoutes = (deps: RelayApiDeps) =>
     .post(RELAY_ROUTES.speechRequest.path, async (c) => {
       const body = await readJson(c);
       if (!isSpeechTrigger(body)) return invalid(c);
-      const payload = await deps.speech.request(body);
-      return c.json({ ok: true, value: payload === null ? null : deps.audio.toMeta(payload) } as const);
+      return c.json({ ok: true, value: deps.audio.toMeta(await deps.speech.request(body)) } as const);
     })
     .get(RELAY_ROUTES.speechAudio.path, (c) => {
       const wav = deps.audio.get(c.req.param("id"));
