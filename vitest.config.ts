@@ -13,7 +13,7 @@ export default defineConfig({
             'tests/integration/**/*.{test,spec}.ts',
             'tests/acceptance/**/*.{test,spec}.ts',
           ],
-          exclude: ['tests/unit/hud/**'],
+          exclude: ['tests/unit/hud/**', 'tests/unit/platform/**'],
         },
       },
       {
@@ -21,7 +21,7 @@ export default defineConfig({
         test: {
           name: 'hud',
           environment: 'happy-dom',
-          include: ['tests/unit/hud/**/*.{test,spec}.ts'],
+          include: ['tests/unit/hud/**/*.{test,spec}.ts', 'tests/unit/platform/**/*.{test,spec}.ts'],
         },
       },
     ],
