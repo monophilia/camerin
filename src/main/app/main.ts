@@ -3,7 +3,8 @@ import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { release } from "node:os";
 import { join, resolve } from "node:path";
-import { Menu, app, ipcMain, shell } from "electron";
+import { Menu, app, ipcMain, nativeImage, shell } from "electron";
+import type { NativeImage } from "electron";
 import {
   APP_PROTOCOL,
   DEV_ENV,
@@ -73,6 +74,7 @@ import { createTtsInstall } from "../services/tts-install";
 import { createVoiceService } from "../services/voice";
 import { createWeatherService } from "../services/weather";
 import { appMenuTemplate } from "./app-menu";
+import { applyDevDockIcon } from "./dock-icon";
 import { createModelWiring, modelRoots } from "./model-wiring";
 import { registerAppProtocol } from "./protocol";
 import { createQuitControl } from "./quit";
@@ -112,6 +114,7 @@ type Environment = {
 const LOG_DIR = "logs";
 const LOG_MAX_BYTES = 1048576;
 const VOICE_CACHE_DIR = "voice-cache";
+const DEV_DOCK_ICON = join("icon", "dock-dev.png");
 
 const refOf = <T>(value: T): Ref<T> => ({ current: value });
 
@@ -227,6 +230,10 @@ export const bootstrap = async (): Promise<void> => {
     userModels: modelRootDirs.user,
   });
   await app.whenReady();
+  applyDevDockIcon<NativeImage>(
+    { isPackaged: app.isPackaged, platform: process.platform, dock: app.dock, load: (path) => nativeImage.createFromPath(path) },
+    join(environment.assetRoot, DEV_DOCK_ICON),
+  );
   await mkdir(environment.userData, { recursive: true });
 
   const logger = createLogger(join(environment.userData, LOG_DIR), LOG_MAX_BYTES);

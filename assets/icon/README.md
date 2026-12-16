@@ -6,6 +6,14 @@
 
 候補 A（ラフに忠実）を採用した。水色の丸い体、白い縦長の目、右下に続く濃い青の楕円 2 つ。
 
+## 開発時の Dock のアイコン
+
+`dock-dev.png` は、`pnpm start` の時に Dock に出すアイコン。`candidates/preview/a-sketch-Default.png` の写し。`AppIcon.icon` を編集して `preview/` を書き出し直したら、同じファイルを `dock-dev.png` に写す。
+
+```bash
+cp assets/icon/candidates/preview/a-sketch-Default.png assets/icon/dock-dev.png
+```
+
 ## 候補
 
 `candidates/` に、採用しなかった候補の `.icon` が 2 つある。
