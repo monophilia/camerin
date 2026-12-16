@@ -15,14 +15,30 @@
     "build": "electron-vite build",
     "dev": "electron-vite dev",
     "start": "electron-vite preview",
-    "package:mac": "pnpm build && electron-builder --mac --dir"
+    "package:mac": "pnpm build && electron-builder --mac --dir",
+    "dev:web": "vite",
+    "build:web": "vite build",
+    "build:web-e2e": "vite build --mode e2e",
+    "build:relay": "bun build src/main/app/relay-entry.ts --target node --outfile dist/relay/relay.js",
+    "build:sidecar": "bun build --compile src/main/app/relay-entry.ts --outfile src-tauri/binaries/camerin-relay-aarch64-apple-darwin",
+    "relay": "node dist/relay/relay.js",
+    "tauri": "tauri"
   },
   "dependencies": {
+    "@hono/node-server": "2.1.13",
+    "@hono/node-ws": "1.3.2",
     "@modelcontextprotocol/sdk": "1.32.2",
+    "@tauri-apps/api": "2.13.0",
+    "@tauri-apps/plugin-http": "2.10.0",
+    "@tauri-apps/plugin-notification": "2.8.1",
+    "@tauri-apps/plugin-opener": "2.7.3",
+    "@tauri-apps/plugin-websocket": "2.5.1",
+    "hono": "5.0.3",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@playwright/test": "1.66.0",
+    "@tauri-apps/cli": "2.13.1",
     "@types/node": "26.6.12",
     "electron": "45.7.0",
     "electron-builder": "26.18.0",
