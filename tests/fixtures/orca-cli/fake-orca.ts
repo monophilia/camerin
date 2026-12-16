@@ -19,7 +19,11 @@ export type FakeState = {
   readonly reply: string;
 };
 
-export type FakeCall = { readonly argv: readonly string[]; readonly envKeys: readonly string[] };
+export type FakeCall = {
+  readonly argv: readonly string[];
+  readonly envKeys: readonly string[];
+  readonly env: { readonly [key: string]: string };
+};
 
 export type FakeSent = { readonly sessionId: string; readonly text: string };
 
@@ -30,6 +34,7 @@ const READ_LIMIT_MAX = 100;
 const HANG_MS = 30000;
 const HUGE_BYTES = 2000;
 const CONTROL_KEYS: readonly string[] = ["FAKE_ORCA_DIR", "FAKE_ORCA_MODE"];
+const ECHOED_ENV_SAMPLE = join(import.meta.dirname, "samples", "env.json");
 const PLACEHOLDERS = [
   ["--bot=", "--bot=*"],
   ["--text=", "--text=*"],
@@ -138,6 +143,16 @@ const behave = async (dir: string): Promise<never> => {
   return handler === undefined ? fail("invalid_argument") : handler(state);
 };
 
+const echoedEnv = async (): Promise<{ readonly [key: string]: string }> => {
+  const keys: readonly string[] = JSON.parse(await readFile(ECHOED_ENV_SAMPLE, "utf8"));
+  return Object.fromEntries(
+    keys.flatMap((key): [string, string][] => {
+      const value = process.env[key];
+      return value === undefined ? [] : [[key, value]];
+    }),
+  );
+};
+
 const run = async (): Promise<never> => {
   const dir = process.env.FAKE_ORCA_DIR;
   if (dir === undefined) return fail("fake_dir_missing");
@@ -146,6 +161,7 @@ const run = async (): Promise<never> => {
     envKeys: Object.keys(process.env)
       .filter((key) => !CONTROL_KEYS.includes(key))
       .toSorted(),
+    env: await echoedEnv(),
   });
   return behave(dir);
 };
