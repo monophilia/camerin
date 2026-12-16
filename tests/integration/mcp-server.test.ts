@@ -202,7 +202,7 @@ const callTool = async (port: number, token: string, name: string, args: object)
 describe("mcp-token", () => {
   it("ts-mcp-token: トークンはモード 0600 で作られ、同じ値は照合を通り、違う値は通らない", async () => {
     const dir = await makeDir();
-    const token = await loadOrCreateToken(dir);
+    const token = await loadOrCreateToken(dir, MCP.tokenFile);
     const mode = (await stat(join(dir, MCP.tokenFile))).mode & 0o777;
 
     expect([mode, tokenMatches(`Bearer ${token}`, token), tokenMatches("Bearer wrong", token), tokenMatches(undefined, token)]).toEqual([
@@ -216,20 +216,20 @@ describe("mcp-token", () => {
 
   it("ts-mcp-token: 保存済みのトークンは読み戻され、作り直すと新しい値がモード 0600 で保存される", async () => {
     const dir = await makeDir();
-    const first = await loadOrCreateToken(dir);
-    const again = await loadOrCreateToken(dir);
-    const regenerated = await regenerateToken(dir);
+    const first = await loadOrCreateToken(dir, MCP.tokenFile);
+    const again = await loadOrCreateToken(dir, MCP.tokenFile);
+    const regenerated = await regenerateToken(dir, MCP.tokenFile);
     const file = join(dir, MCP.tokenFile);
 
     expect([again, regenerated === first, (await readFile(file, "utf8")).trim()]).toEqual([first, false, regenerated]);
-    expect([(await stat(file)).mode & 0o777, await loadOrCreateToken(dir)]).toEqual([0o600, regenerated]);
+    expect([(await stat(file)).mode & 0o777, await loadOrCreateToken(dir, MCP.tokenFile)]).toEqual([0o600, regenerated]);
   });
 });
 
 describe("mcp-token durable", () => {
   it.each([
-    { name: "初回の作成", write: loadOrCreateToken },
-    { name: "作り直し", write: regenerateToken },
+    { name: "初回の作成", write: (dir: string) => loadOrCreateToken(dir, MCP.tokenFile) },
+    { name: "作り直し", write: (dir: string) => regenerateToken(dir, MCP.tokenFile) },
   ])("ts-mcp-token-durable: トークンの書き込み（$name）は、一時ファイルを同期（fsync）してからトークンのファイルへ置き換える", async ({ write }) => {
     const dir = await makeDir();
     const listings = await observeFileSyncs(dir);
