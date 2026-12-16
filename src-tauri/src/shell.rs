@@ -21,6 +21,7 @@ pub fn emit_second_instance(app: &AppHandle) {
 }
 
 fn quit(app: &AppHandle) {
+    crate::sidecar::stop(app);
     app.exit(0);
 }
 

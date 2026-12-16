@@ -6,6 +6,9 @@ const APP_COMMANDS: &[&str] = &[
     "quit_app",
     "open_orca_app",
     "open_models_folder",
+    "load_connection",
+    "save_connection",
+    "relay_endpoint",
 ];
 
 fn main() {

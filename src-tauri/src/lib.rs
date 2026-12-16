@@ -1,11 +1,17 @@
 #[cfg(desktop)]
+mod connection;
+#[cfg(desktop)]
 mod open;
 #[cfg(desktop)]
 mod presence;
 #[cfg(desktop)]
 mod shell;
+#[cfg(desktop)]
+mod sidecar;
 
 use serde::Serialize;
+#[cfg(desktop)]
+use tauri::Manager;
 
 #[derive(Serialize)]
 pub struct PlatformInfo {
@@ -31,6 +37,7 @@ fn platform_info() -> PlatformInfo {
 
 #[cfg(desktop)]
 fn desktop_setup(app: &mut tauri::App) -> tauri::Result<()> {
+    app.manage(sidecar::SidecarState::default());
     shell::setup_desktop_shell(app)?;
     presence::start_sampler(app.handle().clone());
     Ok(())
@@ -53,7 +60,10 @@ fn build() -> tauri::Builder<tauri::Wry> {
         shell::hide_window,
         shell::quit_app,
         open::open_orca_app,
-        open::open_models_folder
+        open::open_models_folder,
+        connection::load_connection,
+        connection::save_connection,
+        connection::relay_endpoint
     ]);
     #[cfg(not(desktop))]
     let builder = builder.invoke_handler(tauri::generate_handler![platform_info]);
@@ -65,6 +75,10 @@ fn build() -> tauri::Builder<tauri::Wry> {
 }
 
 fn handle_run_event(app: &tauri::AppHandle, event: &tauri::RunEvent) {
+    #[cfg(desktop)]
+    if let tauri::RunEvent::Exit = event {
+        sidecar::stop(app);
+    }
     #[cfg(target_os = "macos")]
     if let tauri::RunEvent::Reopen { .. } = event {
         shell::emit_second_instance(app);
