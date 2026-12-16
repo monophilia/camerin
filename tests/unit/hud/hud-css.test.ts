@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { HUD_LAYOUT, LAUNCHER, UI_ATTRIBUTE, UI_MARKS } from "../../../src/contract/types";
+import { HUD_LAYOUT, LAUNCHER, LIST_GLASS, UI_ATTRIBUTE, UI_MARKS } from "../../../src/contract/types";
 
 const CSS_PATH = resolve(dirname(fileURLToPath(import.meta.url)), "../../../src/renderer/hud/hud.css");
 
@@ -22,6 +22,8 @@ const ITEM_STACK = `[${UI_ATTRIBUTE}="item-stack"]`;
 const MENU = `[${UI_ATTRIBUTE}="${UI_MARKS.launcherMenu}"]`;
 const PANEL = `[${UI_ATTRIBUTE}="${UI_MARKS.panel}"]`;
 const PANEL_BACKDROP = `[${UI_ATTRIBUTE}="${UI_MARKS.panelBackdrop}"]`;
+const WIDE_QUERY = `(min-width: ${HUD_LAYOUT.narrowBelowPx}px)`;
+const LIST_ROWS = ".news-item, .chat-select, .notice-select, .task-row, .schedule-row, .todo-row";
 const FAB_DESKTOP_BOTTOM_PX = 18;
 const FAB_NARROW_BOTTOM_PX = 16;
 const STACK_EDGE_PX = 16;
@@ -202,15 +204,15 @@ describe("hud css", () => {
     expect([declaration(HANDLE, "height"), declaration(HANDLE, "border-radius")]).toEqual([`${HUD_LAYOUT.fab.desktopSizePx}px`, "50%"]);
   });
 
-  it("th-css-bottom: チャット欄は高さ 44px、768px 以上で幅 min(640px, 100vw - 192px)、未満で left 10px・right 76px で HUD_LAYOUT.chatBar と合い、item スタックの bottom は --bar-inset を使う", () => {
-    const { heightPx, maxWidthPx, sideRailPx, narrowLeftPx, narrowRightPx, bottomPx } = HUD_LAYOUT.chatBar;
+  it("th-css-bottom: チャット欄は高さ 44px、768px 未満で left 10px・right 76px で HUD_LAYOUT.chatBar と合い、768px 以上の規則（中央・幅）は無く、item スタックの bottom は --bar-inset を使う", () => {
+    const { heightPx, narrowLeftPx, narrowRightPx, bottomPx } = HUD_LAYOUT.chatBar;
     const height = declaration(CHAT_BAR, "height");
-    const wide = declaration(CHAT_BAR, "width");
+    const wide = ["left", "width", "transform"].map((property) => declaration(CHAT_BAR, property));
     const narrow = [declaration(CHAT_BAR, "left", NARROW_QUERY), declaration(CHAT_BAR, "right", NARROW_QUERY)];
     const stackUsesBar = declaration(ITEM_STACK, "bottom")?.includes("var(--bar-inset)") === true;
     expect({ height, wide, narrow, stackUsesBar }).toEqual({
       height: `${heightPx}px`,
-      wide: `min(${maxWidthPx}px, 100vw - ${2 * sideRailPx}px)`,
+      wide: [null, null, null],
       narrow: [`${narrowLeftPx}px`, `${narrowRightPx}px`],
       stackUsesBar: true,
     });
@@ -314,6 +316,70 @@ describe("hud css", () => {
     }).toEqual({
       barLeavesFab: true,
       fabBottom: `calc(max(${FAB_NARROW_BOTTOM_PX}px, env(safe-area-inset-bottom)) + var(--fab-lift))`,
+    });
+  });
+
+  it("th-split-css: 768px 以上で [data-split] の枠は右 20px・下 86px で幅 min(960px, 100vw - 40px)・高さ min(640px, 100dvh - 170px)、.split は 320px と 1fr の 2 列でペインは縦に流れる。767px 以下では詳細を出していない時 .split-detail を隠す", () => {
+    const { maxWidthPx, maxHeightPx, listWidthPx, bottomPx, rightPx, topClearancePx } = HUD_LAYOUT.splitPanel;
+    const wide = (selector: string, property: string): string | null => declaration(selector, property, WIDE_QUERY);
+    expect({
+      frame: ["right", "bottom", "width", "height"].map((property) => wide("[data-split]", property)),
+      columns: [wide(".split", "display"), wide(".split", "grid-template-columns")],
+      scroll: wide(".split-list, .split-detail", "overflow-y"),
+      hiddenDetail: declaration('.split[data-detail="false"] .split-detail', "display", NARROW_QUERY),
+      barRules: rules.filter((rule) => rule.selector === CHAT_BAR && rule.media === WIDE_QUERY).length,
+    }).toEqual({
+      frame: [
+        `${rightPx}px`,
+        `${bottomPx}px`,
+        `min(${maxWidthPx}px, calc(100vw - ${2 * rightPx}px))`,
+        `min(${maxHeightPx}px, calc(100dvh - ${bottomPx}px - ${topClearancePx}px))`,
+      ],
+      columns: ["grid", `${listWidthPx}px 1fr`],
+      scroll: "auto",
+      hiddenDetail: "none",
+      barRules: 0,
+    });
+  });
+
+  it("th-split-css: 分割のパネルの枠は item スタックより手前、右下のボタンより後ろで、右下のボタンの上端より上に収まる", () => {
+    const z = (selector: string): number => Number.parseInt(declaration(selector, "z-index") ?? "", 10);
+    const bottom = Number.parseFloat(declaration(PANEL, "bottom") ?? "");
+    expect({
+      aboveStack: z(PANEL) > z(ITEM_STACK),
+      belowFab: z(PANEL) < z(HANDLE),
+      clearOfFab: bottom >= FAB_DESKTOP_BOTTOM_PX + HUD_LAYOUT.fab.desktopSizePx,
+    }).toEqual({ aboveStack: true, belowFab: true, clearOfFab: true });
+  });
+
+  it("th-list-glass: --list-* の 4 つが LIST_GLASS の値で、[data-list] の背景は透過・blur 16px、行と選んだ行はその色、文字は --list-ink。settings のパネルは --glass-strong のまま", () => {
+    const { panelRgb, panelAlpha, rowAlpha, selectedRgb, selectedAlpha, blurPx, inkRgb, previousPanelAlpha, minContrastOverBlack } = LIST_GLASS;
+    const channel = (value: number): number => {
+      const unit = value / 255;
+      return unit <= 0.03928 ? unit / 12.92 : ((unit + 0.055) / 1.055) ** 2.4;
+    };
+    const luminance = (rgb: readonly number[], alpha: number): number =>
+      0.2126 * channel((rgb[0] ?? 0) * alpha) + 0.7152 * channel((rgb[1] ?? 0) * alpha) + 0.0722 * channel((rgb[2] ?? 0) * alpha);
+    const contrast = (luminance(panelRgb, panelAlpha) + 0.05) / (luminance(inkRgb, 1) + 0.05);
+    const rgba = (rgb: readonly number[], alpha: number): string => `rgba(${rgb.join(", ")}, ${alpha})`;
+    const rows = LIST_ROWS.split(", ").map((row) => `[data-list] ${row}`).join(", ");
+    const selected = LIST_ROWS.split(", ").map((row) => `[data-list] ${row}[aria-pressed="true"]`).join(", ");
+    expect({
+      variables: ["--list-glass-bg", "--list-row-bg", "--list-selected-bg", "--list-ink"].map((name) => declaration(":root", name)),
+      list: [declaration("[data-list]", "background"), declaration("[data-list]", "backdrop-filter"), declaration("[data-list]", "color")],
+      rows: declaration(rows, "background"),
+      selected: declaration(selected, "background"),
+      settings: declaration(PANEL, "background"),
+      lighter: panelAlpha < previousPanelAlpha,
+      readable: contrast >= minContrastOverBlack,
+    }).toEqual({
+      variables: [rgba(panelRgb, panelAlpha), rgba([255, 255, 255], rowAlpha), rgba(selectedRgb, selectedAlpha), `rgb(${inkRgb.join(", ")})`],
+      list: ["var(--list-glass-bg)", `blur(${blurPx}px)`, "var(--list-ink)"],
+      rows: "var(--list-row-bg)",
+      selected: "var(--list-selected-bg)",
+      settings: "var(--glass-strong)",
+      lighter: true,
+      readable: true,
     });
   });
 
