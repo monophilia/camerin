@@ -1,0 +1,12 @@
+    | |     "IOPersonalityPublisher" = "com.apple.iokit.IOHIDFamily"
+    | |     "IOResourceMatch" = "IOBSD"
+    | |     "IOMatchedAtBoot" = Yes
+    | |     "HIDServiceGlobalModifiersUsage" = 1
+    | |     "IOProviderClass" = "IOResources"
+    | |     "IOReportLegendPublic" = Yes
+    | |     "IOProbeScore" = 0
+    | |     "HIDIdleTime" = 301000000000
+    | |     "HIDScrollCountIgnoreMomentumScrolls" = Yes
+    | |     "HIDScrollCountAccelerationFactor" = 163840
+    | |     "HIDServiceSupport" = Yes
+    | |     "HIDScrollCountMouseCanReset" = Yes
