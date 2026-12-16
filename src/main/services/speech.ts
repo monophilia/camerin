@@ -2,6 +2,7 @@ import { MCP } from "../../contract/types";
 import type {
   Clock,
   Expression,
+  FixedLineId,
   LineContext,
   OrcaLinkState,
   PresenceMode,
@@ -46,6 +47,7 @@ export const createSpeechService = (ports: SpeechPorts): SpeechService => {
   const weatherRef: { current: WeatherView | null } = { current: null };
   const indexesRef: { current: RotationIndexes } = { current: { tap: 0 } };
   const deliveryRef: { current: Promise<void> } = { current: Promise.resolve() };
+  const deliveringRef: { current: readonly FixedLineId[] } = { current: [] };
 
   const context = (): LineContext => ({
     hour: new Date(ports.clock.now()).getHours(),
@@ -72,13 +74,23 @@ export const createSpeechService = (ports: SpeechPorts): SpeechService => {
     };
   };
 
+  const settleDelivering = (id: FixedLineId | null): void => {
+    const index = id === null ? -1 : deliveringRef.current.indexOf(id);
+    deliveringRef.current = index < 0 ? deliveringRef.current : deliveringRef.current.toSpliced(index, 1);
+  };
+
   const deliver = (lines: readonly ResolvedLine[]): void => {
     for (const line of lines) {
+      const id = line.fixedLineId;
+      deliveringRef.current = id === null ? deliveringRef.current : [...deliveringRef.current, id];
       deliveryRef.current = deliveryRef.current
         .then(async () => {
           ports.push(await toPayload(line));
         })
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .then(() => {
+          settleDelivering(id);
+        });
     }
   };
 
@@ -105,6 +117,9 @@ export const createSpeechService = (ports: SpeechPorts): SpeechService => {
   const isHeldFixedLine = (line: ResolvedLine): boolean =>
     line.fixedLineId !== null && prune().some((entry) => entry.line.fixedLineId === line.fixedLineId);
 
+  const isPendingFixedLine = (line: ResolvedLine): boolean =>
+    isHeldFixedLine(line) || (line.fixedLineId !== null && deliveringRef.current.includes(line.fixedLineId));
+
   return {
     request: async (trigger) => {
       const line = ports.resolveLine(trigger, context());
@@ -124,7 +139,7 @@ export const createSpeechService = (ports: SpeechPorts): SpeechService => {
     announce: (trigger) => {
       const line = ports.resolveLine(trigger, context());
       if (canPlayNow()) {
-        playNow(line);
+        playNow(...(isPendingFixedLine(line) ? [] : [line]));
         return "played";
       }
       if (!isHeldFixedLine(line)) hold(line);

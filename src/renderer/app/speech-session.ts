@@ -13,7 +13,7 @@ type SessionDeps = {
   canSpeak(): boolean;
 };
 
-type Entry = { readonly payload: Promise<SpeechPayload | null>; readonly interrupts: boolean };
+type Entry = { readonly payload: Promise<SpeechPayload | null>; readonly interrupts: boolean; readonly fixedText: string | null };
 
 type Slot = { readonly entry: Entry };
 
@@ -99,12 +99,15 @@ export const createSpeechSession = (deps: SessionDeps): SpeechSession => {
     begin(entry);
   };
 
+  const isPendingFixedText = (text: string): boolean =>
+    [current.current?.entry, ...waiting.current].some((entry) => entry !== undefined && entry.fixedText === text);
+
   return {
     request: (trigger) => {
       if (!deps.canSpeak()) return;
       const interrupts = INTERRUPTS[trigger.kind];
       const place = interrupts && !held.current ? interrupt : enqueue;
-      place({ payload: deps.fetchSpeech(trigger), interrupts });
+      place({ payload: deps.fetchSpeech(trigger), interrupts, fixedText: null });
     },
     hold: () => {
       held.current = true;
@@ -116,7 +119,9 @@ export const createSpeechSession = (deps: SessionDeps): SpeechSession => {
     },
     push: (payload) => {
       if (!deps.canSpeak()) return;
-      enqueue({ payload: Promise.resolve(payload), interrupts: false });
+      const fixedText = payload.origin === "fixed" ? payload.text : null;
+      if (fixedText !== null && isPendingFixedText(fixedText)) return;
+      enqueue({ payload: Promise.resolve(payload), interrupts: false, fixedText });
     },
     announce: (text) => {
       if (!deps.canSpeak()) return;
@@ -131,7 +136,7 @@ export const createSpeechSession = (deps: SessionDeps): SpeechSession => {
         voiceStatus: "muted",
       };
       const place = held.current ? enqueue : interrupt;
-      place({ payload: Promise.resolve(payload), interrupts: true });
+      place({ payload: Promise.resolve(payload), interrupts: true, fixedText: null });
     },
     tick: (dtMs) => {
       deps.player.tick(dtMs);

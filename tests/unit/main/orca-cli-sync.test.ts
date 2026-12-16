@@ -477,6 +477,34 @@ describe("createOrcaCliSync", () => {
     expect(rig.announce.calls).toEqual(["question-asked:cli:7:e2:0", "needs-you:cli:7:e2:0"]);
   });
 
+  it("tm-sync-announce: 判断が複数ある質問の item が現れた同期でも、質問のセリフと注意は 1 回ずつ", async () => {
+    const decisions = ["一", "二", "三"].map((text) => ({ question: text, replies: [] }));
+    const question = { eventId: "e5", text: "確認", gist: "", decisions };
+    const rig = await setup({ world: { items: ok([cliItem({ status: "needs_you", question })]) } });
+    await rig.sync.syncOnce();
+    expect({
+      announced: rig.announce.calls,
+      stored: rig.store.snapshot().orca.questions.map((stored) => stored.id),
+    }).toEqual({
+      announced: ["question-asked:cli:7:e5:0", "needs-you:cli:7:e5:0"],
+      stored: ["cli:7:e5:0", "cli:7:e5:1", "cli:7:e5:2"],
+    });
+  });
+
+  it("tm-sync-announce: 質問を持つ item が 2 つ同時に現れた同期では、質問のセリフは 1 回、注意は item ごとに 1 回", async () => {
+    const twoDecisions = (eventId: string) => ({ eventId, text: "確認", gist: "", decisions: [{ question: "一", replies: [] }, { question: "二", replies: [] }] });
+    const rig = await setup({
+      world: {
+        items: ok([
+          cliItem({ number: 7, status: "needs_you", question: twoDecisions("e7"), updatedAt: AT + 1 }),
+          cliItem({ number: 8, status: "needs_you", question: twoDecisions("e8") }),
+        ]),
+      },
+    });
+    await rig.sync.syncOnce();
+    expect(rig.announce.calls).toEqual(["question-asked:cli:7:e7:0", "needs-you:cli:7:e7:0", "needs-you:cli:8:e8:0"]);
+  });
+
   it("tm-sync-chat-replied: 会話の末尾が bot の新しいメッセージに変わった同期で、返事のセリフを出す。会話が初めて入った同期では出さない", async () => {
     const rig = await setup();
     await rig.sync.syncOnce();
@@ -493,6 +521,67 @@ describe("createOrcaCliSync", () => {
     await rig.sync.syncOnce();
     await rig.sync.syncOnce();
     expect(rig.announce.calls).toEqual([]);
+  });
+
+  it("tm-sync-chat-replied: 読み取りの窓から古いメッセージが押し出されて件数が減っても、末尾が同じ bot の発言なら出さない", async () => {
+    const rig = await setup({
+      world: { transcripts: { home: transcript("done", entry("user", "一"), entry("assistant", "答え一"), entry("user", "二"), entry("assistant", "答え二")) } },
+    });
+    await rig.sync.syncOnce();
+    rig.world.transcripts.home = transcript("done", entry("assistant", "答え一"), entry("user", "二"), entry("assistant", "答え二"));
+    await rig.sync.syncOnce();
+    rig.world.transcripts.home = transcript("done", entry("user", "二"), entry("assistant", "答え二"));
+    await rig.sync.syncOnce();
+    expect(rig.announce.calls).toEqual([]);
+  });
+
+  it("tm-sync-chat-replied: state が working の間は本文が伸びても出さず、working でなくなった同期で 1 回だけ出す", async () => {
+    const rig = await setup();
+    await rig.sync.syncOnce();
+    const head = [entry("user", "こんにちは"), entry("assistant", "はい"), entry("user", "調べて")];
+    const announcedAfter: (readonly string[])[] = [];
+    for (const [state, text] of [
+      ["working", "途中"],
+      ["working", "途中の続き"],
+      ["done", "途中の続きと結論"],
+      ["done", "途中の続きと結論"],
+    ] as const) {
+      rig.world.transcripts.home = transcript(state, ...head, entry("assistant", text));
+      await rig.sync.syncOnce();
+      announcedAfter.push([...rig.announce.calls]);
+    }
+    expect(announcedAfter).toEqual([[], [], ["chat-replied:home"], ["chat-replied:home"]]);
+  });
+
+  it("tm-sync-chat-replied: working の間に届いた返事が、本文を変えずに working でなくなった同期で 1 回だけ出す", async () => {
+    const rig = await setup();
+    await rig.sync.syncOnce();
+    const replied = [entry("user", "こんにちは"), entry("assistant", "はい"), entry("user", "調べて"), entry("assistant", "結論")];
+    rig.world.transcripts.home = transcript("working", ...replied);
+    await rig.sync.syncOnce();
+    const whileWorking = [...rig.announce.calls];
+    rig.world.transcripts.home = transcript("done", ...replied);
+    await rig.sync.syncOnce();
+    await rig.sync.syncOnce();
+    expect({ whileWorking, after: rig.announce.calls }).toEqual({ whileWorking: [], after: ["chat-replied:home"] });
+  });
+
+  it("tm-sync-chat-replied: 同じ本文の返事でも、メッセージが増えていれば出す", async () => {
+    const rig = await setup();
+    await rig.sync.syncOnce();
+    rig.world.transcripts.home = transcript("done", entry("user", "こんにちは"), entry("assistant", "はい"), entry("user", "もう一度"), entry("assistant", "はい"));
+    await rig.sync.syncOnce();
+    expect(rig.announce.calls).toEqual(["chat-replied:home"]);
+  });
+
+  it("tm-sync-chat-replied: 読み取りの窓が道具の記録で埋まり会話が空になった後に届いた返事は出す", async () => {
+    const rig = await setup();
+    await rig.sync.syncOnce();
+    rig.world.transcripts.home = transcript("working");
+    await rig.sync.syncOnce();
+    rig.world.transcripts.home = transcript("done", entry("assistant", "終わりました"));
+    await rig.sync.syncOnce();
+    expect(rig.announce.calls).toEqual(["chat-replied:home"]);
   });
 
   describe("tm-sync-reply-poll", () => {

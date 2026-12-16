@@ -68,13 +68,18 @@ const chooseBot = (bots: readonly OrcaCliBot[], configured: string): string | nu
 const messagesOf = (store: StoreData, chatId: string): StoreData["orca"]["messages"] =>
   store.orca.messages.filter((message) => message.chatId === chatId);
 
-const replied = (before: StoreData, after: StoreData, chatId: string): boolean => {
-  const previous = messagesOf(before, chatId);
-  const current = messagesOf(after, chatId);
+const isNewReply = (previous: StoreData["orca"]["messages"], current: StoreData["orca"]["messages"], readBefore: boolean): boolean => {
   const last = current.at(-1);
-  if (previous.length === 0 || last === undefined || last.role !== "bot") return false;
-  return last.text !== previous.at(-1)?.text || current.length !== previous.length;
+  if (last === undefined || last.role !== "bot") return false;
+  const prior = previous.at(-1);
+  if (prior === undefined) return readBefore;
+  return prior.role !== "bot" || prior.text !== last.text || current.length > previous.length;
 };
+
+const firstPerItem = (questions: readonly OrcaQuestion[]): readonly OrcaQuestion[] =>
+  questions.filter(
+    (question, index) => question.itemNumber === null || questions.findIndex((other) => other.itemNumber === question.itemNumber) === index,
+  );
 
 const transcriptMirror = (store: StoreData, found: Transcript): OrcaMirror => ({
   items: store.orca.items,
@@ -97,6 +102,8 @@ export const createOrcaCliSync = (ports: OrcaCliSyncPorts): OrcaCliSync => {
   const queueRef: { current: Promise<void> } = { current: Promise.resolve() };
   const queuedRef: { current: Promise<boolean> | null } = { current: null };
   const pollsRef: { current: ReadonlyMap<string, Poll> } = { current: new Map() };
+  const readChatsRef: { current: ReadonlySet<string> } = { current: new Set() };
+  const unannouncedRef: { current: ReadonlySet<string> } = { current: new Set() };
 
   const exclusive = <T>(task: () => Promise<T>): Promise<T> => {
     const run = queueRef.current.then(task);
@@ -140,21 +147,40 @@ export const createOrcaCliSync = (ports: OrcaCliSyncPorts): OrcaCliSync => {
     return read.ok ? [{ chatId, transcript: read.value }, ...others] : others;
   };
 
-  const announceChanges = (before: StoreData, after: StoreData, readChatIds: readonly string[]): void => {
+  const announceQuestions = (before: StoreData, after: StoreData): void => {
     const known = new Set(before.orca.questions.map((question) => question.id));
     const fresh = after.orca.questions.filter((question) => isCliQuestion(question) && !question.answered && !known.has(question.id));
-    for (const question of fresh) {
-      announce.questionAsked(question.id);
-      announce.needsYou(question);
-    }
-    for (const chatId of readChatIds.filter((id) => replied(before, after, id))) announce.chatReplied(chatId);
+    const [first] = fresh;
+    if (first === undefined) return;
+    announce.questionAsked(first.id);
+    for (const question of firstPerItem(fresh)) announce.needsYou(question);
   };
 
-  const reflect = async (mirrorOf: (before: StoreData) => OrcaMirror, readChatIds: readonly string[]): Promise<boolean> => {
+  const replied = (before: StoreData, after: StoreData, { chatId, transcript }: Transcript): boolean => {
+    const current = messagesOf(after, chatId);
+    const fresh = isNewReply(messagesOf(before, chatId), current, readChatsRef.current.has(chatId));
+    readChatsRef.current = new Set([...readChatsRef.current, chatId]);
+    if (transcript.state === "working") {
+      unannouncedRef.current = fresh ? new Set([...unannouncedRef.current, chatId]) : unannouncedRef.current;
+      return false;
+    }
+    const held = unannouncedRef.current.has(chatId);
+    unannouncedRef.current = new Set([...unannouncedRef.current].filter((id) => id !== chatId));
+    return fresh || (held && current.at(-1)?.role === "bot");
+  };
+
+  const announceChanges = (before: StoreData, after: StoreData, reads: readonly Transcript[]): void => {
+    announceQuestions(before, after);
+    for (const read of reads) {
+      if (replied(before, after, read)) announce.chatReplied(read.chatId);
+    }
+  };
+
+  const reflect = async (mirrorOf: (before: StoreData) => OrcaMirror, reads: readonly Transcript[]): Promise<boolean> => {
     const before = store.snapshot();
     const applied = await store.internal({ op: "orca.mirror", mirror: mirrorOf(before) });
     if (!applied.ok) return false;
-    announceChanges(before, applied.value, readChatIds);
+    announceChanges(before, applied.value, reads);
     return true;
   };
 
@@ -183,7 +209,7 @@ export const createOrcaCliSync = (ports: OrcaCliSyncPorts): OrcaCliSync => {
       agents: slow?.agents ?? [],
       transcripts,
     });
-    const reflected = await reflect(() => mirror, transcripts.map((found) => found.chatId));
+    const reflected = await reflect(() => mirror, transcripts);
     if (!reflected) return false;
     if (slow === null) {
       sinceSlowRef.current = sinceSlowRef.current + 1;
@@ -234,7 +260,8 @@ export const createOrcaCliSync = (ports: OrcaCliSyncPorts): OrcaCliSync => {
     const expired = (): boolean => ports.clock.now() - sentAt >= ORCA_CLI.replyPollMaxMs;
     if (ports.mode() === "hidden") return expired();
     const read = await cli.readChat(chatId, ORCA_CLI.readLimit);
-    if (read.ok) await reflect((before) => transcriptMirror(before, { chatId, transcript: read.value }), [chatId]);
+    const found: Transcript | null = read.ok ? { chatId, transcript: read.value } : null;
+    if (found !== null) await reflect((before) => transcriptMirror(before, found), [found]);
     const answered = read.ok && read.value.state !== "working" && read.value.entries.at(-1)?.role === "assistant";
     return answered || expired();
   };

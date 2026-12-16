@@ -64,11 +64,12 @@ const CHAT_REPLIED: SpeechTrigger = { kind: "chat-replied", chatId: "c1" };
 
 type World = { mode: PresenceMode; link: OrcaLinkState; now: number };
 
-const setup = (initial: Partial<World> = {}, lines: SpeechPorts["resolveLine"] = resolveLine) => {
+const IMMEDIATE_VOICE: VoiceService = { obtain: async () => AUDIO, settingsChanged: async () => undefined };
+
+const setup = (initial: Partial<World> = {}, lines: SpeechPorts["resolveLine"] = resolveLine, voice: VoiceService = IMMEDIATE_VOICE) => {
   const world: World = { mode: "hidden", link: "connected", now: START, ...initial };
   const pushed: SpeechPayload[] = [];
   const ids = { count: 0 };
-  const voice: VoiceService = { obtain: async () => AUDIO, settingsChanged: async () => undefined };
   const service = createSpeechService({
     resolveLine: lines,
     store: () => STORE,
@@ -165,6 +166,43 @@ describe("speech-service", () => {
 
     expect(outcomes).toEqual(["queued", "queued"]);
     expect(service.queued()).toBe(1);
+  });
+
+  it("ts-speech-announce-dedupe: 手動表示で、同じ定型セリフの音声を用意している間に届いた知らせは送らない", async () => {
+    const release: { current: () => void } = { current: () => undefined };
+    const gate = new Promise<void>((resolve) => {
+      release.current = resolve;
+    });
+    const slowVoice: VoiceService = {
+      obtain: async () => {
+        await gate;
+        return AUDIO;
+      },
+      settingsChanged: async () => undefined,
+    };
+    const { service, pushed } = setup({ mode: "manual" }, resolveLine, slowVoice);
+
+    const outcomes = [service.announce(CHAT_REPLIED), service.announce(CHAT_REPLIED), service.announce(QUESTION_ASKED)];
+    release.current();
+    await macrotask();
+    const afterDelivery = service.announce(CHAT_REPLIED);
+    await macrotask();
+
+    expect(outcomes).toEqual(["played", "played", "played"]);
+    expect(afterDelivery).toBe("played");
+    expect(texts(pushed)).toEqual([FIXED_LINES["chat-replied"].text, FIXED_LINES["question-asked"].text, FIXED_LINES["chat-replied"].text]);
+  });
+
+  it("ts-speech-announce-dedupe: 待たせた定型セリフと同じ知らせが手動表示で届いた時は、待たせた 1 件だけを送る", async () => {
+    const { service, world, pushed } = setup({ mode: "hidden" });
+
+    service.announce(CHAT_REPLIED);
+    world.mode = "manual";
+    const outcome = service.announce(CHAT_REPLIED);
+    await macrotask();
+
+    expect(outcome).toBe("played");
+    expect(texts(pushed)).toEqual([FIXED_LINES["chat-replied"].text]);
   });
 
   it("ts-speech-queue-full: 知らせが injectedQueueMax 件を超える時は、最も古い 1 件を捨てて件数を保つ", async () => {
