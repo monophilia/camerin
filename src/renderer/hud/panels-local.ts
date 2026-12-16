@@ -150,7 +150,15 @@ const LABELS = {
 
 const MESSAGES = { feedNotHttps: "https の URL を入れてください。" } as const;
 
-const TAB_LABELS: Readonly<Record<SettingsTabId, string>> = { weather: "天気", voice: "音声", display: "表示", news: "ニュース", mcp: "MCP", orca: "Orca" };
+const TAB_LABELS: Readonly<Record<SettingsTabId, string>> = {
+  weather: "天気",
+  voice: "音声",
+  display: "表示",
+  news: "ニュース",
+  mcp: "MCP",
+  orca: "Orca",
+  connection: UI_MESSAGES.connectionTab,
+};
 
 const ENGINE_ATTRIBUTE = "data-engine";
 
@@ -840,7 +848,7 @@ const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): LocalP
   hideWindow.addEventListener("click", () => actions.hideWindow());
   return {
     heading: settingsTabs(selected, choose),
-    body: [tabpanel("weather", selected, [placeSection(current, view.postal, actions)]), form, hideWindow],
+    body: [tabpanel("weather", selected, [placeSection(current, view.postal, actions)]), form, tabpanel("connection", selected, []), hideWindow],
   };
 };
 

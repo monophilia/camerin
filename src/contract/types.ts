@@ -14,6 +14,14 @@ export const APP_PROTOCOL = {
 export const CONTENT_SECURITY_POLICY =
   "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" as const;
 
+export const TAURI_CONTENT_SECURITY_POLICY =
+  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src ipc: http://ipc.localhost; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" as const;
+
+export const RELAY_WEB_CONTENT_SECURITY_POLICY =
+  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" as const;
+
+export const TAURI_CSP_RULE ="Tauri の画面は src-tauri/tauri.conf.json の app.security.csp に TAURI_CONTENT_SECURITY_POLICY をそのまま置く。画面から中継サーバーへの HTTP と WebSocket は PlatformPort（Rust 側の plugin-http・plugin-websocket）を通し、webview の connect-src には ipc だけを許す。モデルの画像と部屋の背景は、PlatformPort の fetch で取ったバイト列から作った blob: の URL で描く" as const;
+
 export const PRESENCE_MODES = ["hidden", "auto", "manual"] as const;
 export type PresenceMode = (typeof PRESENCE_MODES)[number];
 
@@ -452,7 +460,7 @@ export type ModelCatalog = { readonly entries: readonly ModelEntry[]; readonly u
 
 export type ActiveModel = { readonly entry: ModelEntry; readonly requested: ModelRef; readonly problem: ModelProblem | null };
 
-export const MODEL_CATALOG_RULE = "main は、model:list を受けるたびにモデルを探し直す。内蔵は アセットの根 + / + MODEL_CATALOG.builtinDir、ユーザーは userData + / + MODEL_CATALOG.userDir（無ければ空の一覧で、作らない）の直下の項目を見る。名前が . で始まる項目と、シンボリックリンクを解いた先がフォルダでない項目は見ない。並びは内蔵が先、ユーザーが後で、それぞれ名前の UTF-16 の符号単位の昇順。ユーザーのモデルは並べた先頭から maxUserModels 個までを調べ、残りは一覧に出さずにログに書く。各モデルを MODEL_CHECK_RULE で調べ、違反が 0 件なら state が ready で problem が null、1 件以上なら invalid で problem は最初の違反の kind。displayName は model.json が形に合えばその displayName、合わなければフォルダの名前（FIELD_CHAR_LIMITS.displayName で切る）。rootUrl は app://room + APP_PROTOCOL.modelsPrefix + source + / + encodeURIComponent(フォルダの名前) + /。backgroundUrl は、ready でフォルダに MODEL_FILES.background が在れば rootUrl + MODEL_FILES.background、それ以外は app://room + APP_PROTOCOL.assetsPrefix + ASSET_PATHS.defaultBackground。userDir は userData + / + MODEL_CATALOG.userDir の絶対パス。invalid のモデルは、ログに source・id・kind を 1 行ずつ書く（画像の中身・JSON の本文・file の外のパスを書かない）" as const;
+export const MODEL_CATALOG_RULE = "main は、model:list を受けるたびにモデルを探し直す。内蔵は アセットの根 + / + MODEL_CATALOG.builtinDir、ユーザーは userData + / + MODEL_CATALOG.userDir（無ければ空の一覧で、作らない）の直下の項目を見る。名前が . で始まる項目と、シンボリックリンクを解いた先がフォルダでない項目は見ない。並びは内蔵が先、ユーザーが後で、それぞれ名前の UTF-16 の符号単位の昇順。ユーザーのモデルは並べた先頭から maxUserModels 個までを調べ、残りは一覧に出さずにログに書く。各モデルを MODEL_CHECK_RULE で調べ、違反が 0 件なら state が ready で problem が null、1 件以上なら invalid で problem は最初の違反の kind。displayName は model.json が形に合えばその displayName、合わなければフォルダの名前（FIELD_CHAR_LIMITS.displayName で切る）。rootUrl は RELAY.modelsPrefix + source + / + encodeURIComponent(フォルダの名前) + /（中継サーバーの根からのパス）。backgroundUrl は、ready でフォルダに MODEL_FILES.background が在れば rootUrl + MODEL_FILES.background、それ以外は RELAY.assetsPrefix + ASSET_PATHS.defaultBackground。userDir は中継サーバーのデータフォルダ + / + MODEL_CATALOG.userDir の絶対パス。invalid のモデルは、ログに source・id・kind を 1 行ずつ書く（画像の中身・JSON の本文・file の外のパスを書かない）" as const;
 
 export const ACTIVE_MODEL_RULE = "描くモデルは、一覧に settings.display.model と source と id が同じで ready のモデルがあればそれで、problem は null。無ければ DEFAULT_MODEL のモデルで、problem は、同じ source と id のモデルが invalid ならその problem、一覧に無ければ model-not-found。一覧を取れなかった時は、DEFAULT_MODEL の rootUrl と既定の背景で作ったモデルを描く。選んだモデルを renderer が読めなかった時（画像が読めない、検査に通らない、GPU の資源を作れない）は、DEFAULT_MODEL のモデルを読み、problem は model-load-failed（GPU の資源は、作れた分を消してから戻す）。DEFAULT_MODEL も読めなければ、STAGE_STATE_RULE の失敗。problem が null でない時、settings.display.model は書き換えない" as const;
 
@@ -460,7 +468,7 @@ export const MODEL_SWITCH_RULE = "renderer は、起動した時と、保存デ�
 
 export const MODEL_PROTOCOL_RULE = "app://room + APP_PROTOCOL.modelsPrefix + source + / + id + / + 残りのパスの要求は、source が MODEL_SOURCES、id が MODEL_NAME.pattern に合う時だけ扱う。残りのパスは URL のデコードをした後で、空でなく、NUL と \\ を含まず、/ で分けたどの部分も空・.・.. でなく、拡張子（最後の . から後）が .json・.png・.jpg のどれか。モデルの根は、builtin ならアセットの根 + / + MODEL_CATALOG.builtinDir、user なら userData + / + MODEL_CATALOG.userDir。ファイルの実パス（シンボリックリンクを解いたもの）が、モデルの根の実パス + 区切り + id の下に無ければ、または実パスがふつうのファイルでなければ 404。renderer と assets の配信も、ファイルの実パスがそれぞれの根の実パスの下に無ければ 404。どの応答にも CONTENT_SECURITY_POLICY を付け、その値は変えない" as const;
 
-export const MODEL_PANEL_RULE = "設定のパネルの表示の欄に、画角の選択に続けて、モデルの選択（目印 model-select）、いまの状態（目印 model-status）、再読込のボタン（目印 model-reload）、ユーザーのモデルのフォルダの案内（目印 model-folder。UI_MESSAGES.modelFolderGuide と、一覧の userDir を出す）、フォルダを開くボタン（目印 model-folder-open）を置く。選択の項目は一覧の並びで、文は displayName（ユーザーのモデルは続けて UI_MESSAGES.modelUserSuffix）。invalid のモデルは押せない項目にし、文の後ろに（MODEL_PROBLEM_MESSAGES[problem]）を付ける。settings.display.model と同じモデルが一覧に無い時は、先頭に UI_MESSAGES.modelMissing + id の押せない項目を置いて選んだ状態にする。項目を選ぶと、settings.display.model をそのモデルの source と id にして直ちに保存する。状態は、problem が null なら UI_MESSAGES.modelShowing + displayName、null でなければ UI_MESSAGES.modelFallbackStatus + MODEL_PROBLEM_MESSAGES[problem]。再読込は、一覧を取り直して、描くモデルを読み直す（同じモデルでも読み直す）。読み直している間は再読込を押せない。フォルダを開くは、main が userDir を作ってから OS のファイルの画面で開き、失敗したら UI_MESSAGES.modelFolderFailed を吹き出しに出す。一覧を取れない間は、選択に DEFAULT_MODEL だけを出す" as const;
+export const MODEL_PANEL_RULE = "設定のパネルの表示の欄に、画角の選択に続けて、モデルの選択（目印 model-select）、いまの状態（目印 model-status）、再読込のボタン（目印 model-reload）、ユーザーのモデルのフォルダの案内（目印 model-folder。UI_MESSAGES.modelFolderGuide と、一覧の userDir を出す）、フォルダを開くボタン（目印 model-folder-open）を置く。選択の項目は一覧の並びで、文は displayName（ユーザーのモデルは続けて UI_MESSAGES.modelUserSuffix）。invalid のモデルは押せない項目にし、文の後ろに（MODEL_PROBLEM_MESSAGES[problem]）を付ける。settings.display.model と同じモデルが一覧に無い時は、先頭に UI_MESSAGES.modelMissing + id の押せない項目を置いて選んだ状態にする。項目を選ぶと、settings.display.model をそのモデルの source と id にして直ちに保存する。状態は、problem が null なら UI_MESSAGES.modelShowing + displayName、null でなければ UI_MESSAGES.modelFallbackStatus + MODEL_PROBLEM_MESSAGES[problem]。再読込は、一覧を取り直して、描くモデルを読み直す（同じモデルでも読み直す）。読み直している間は再読込を押せない。フォルダを開くは、PlatformPort の capabilities().openModelsFolder が true の時（デスクトップで接続の mode が local の時）だけ出し、PlatformPort.openModelsFolder がデータフォルダの下の MODEL_CATALOG.userDir を作ってから OS のファイルの画面で開き、失敗したら UI_MESSAGES.modelFolderFailed を吹き出しに出す。一覧を取れない間は、選択に DEFAULT_MODEL だけを出す" as const;
 
 export const MODEL_PROBLEM_MESSAGES: Readonly<Record<ModelProblem, string>> = {
   "file-missing": "必要なファイルが足りません",
@@ -619,21 +627,44 @@ export const HUD_LAYOUT = {
   topBar: { heightPx: { regular: 40, compact: 36, tight: 32 }, gapPx: 8, edgePx: 16, bubbleGapPx: 8 },
   chatBar: { heightPx: 44, maxWidthPx: 640, sideRailPx: 96, narrowLeftPx: 10, narrowRightPx: 76, bottomPx: 12, gapPx: 8 },
   panel: { widthPx: 368, rightPx: 20, clearancePx: 12 },
+  splitPanel: { maxWidthPx: 960, maxHeightPx: 640, listWidthPx: 320, bottomPx: 86, rightPx: 20, topClearancePx: 84 },
 } as const;
+
+export const SPLIT_PANEL_IDS = ["chat", "news", "notices"] as const;
+export type SplitPanelId = (typeof SPLIT_PANEL_IDS)[number];
+
+export const LIST_PANEL_IDS = ["schedule", "news", "tasks", "notices", "chat", "todo"] as const;
+export type ListPanelId = (typeof LIST_PANEL_IDS)[number];
+
+export const LIST_GLASS = {
+  panelRgb: [255, 252, 248],
+  panelAlpha: 0.56,
+  rowAlpha: 0.42,
+  selectedRgb: [239, 231, 250],
+  selectedAlpha: 0.7,
+  blurPx: 16,
+  inkRgb: [36, 26, 54],
+  previousPanelAlpha: 0.91,
+  minContrastOverBlack: 4.5,
+} as const;
+
+export const LIST_GLASS_RULE = "LIST_PANEL_IDS のパネルの枠（目印 panel。属性 data-panel にパネルの id、data-list に true）の背景は rgba(panelRgb, panelAlpha)、backdrop-filter は blur(blurPx)。パネルの中の行のボタン（news-item・chat-select・notice-select・task-row・schedule の行・todo の行）の背景は rgba(255, 255, 255, rowAlpha)、選んだ行は rgba(selectedRgb, selectedAlpha)。文字の色は inkRgb。値は hud.css の CSS 変数 --list-glass-bg・--list-row-bg・--list-selected-bg・--list-ink に置き、tests/unit/hud/hud-css.test.ts が LIST_GLASS と突き合わせる。panelAlpha は previousPanelAlpha より小さく、inkRgb と、panelRgb を panelAlpha で黒の上に重ねた色のコントラスト比は minContrastOverBlack 以上。settings のパネルの背景は変えない" as const;
+
+export const SPLIT_PANEL_RULE = "SPLIT_PANEL_IDS のパネルは、幅が narrowBelowPx 以上の時、一覧と詳細の 2 ペイン（目印 split-list・split-detail）で開く。枠は右 splitPanel.rightPx・下 splitPanel.bottomPx に置き、幅 min(splitPanel.maxWidthPx, 画面の幅 − 2 × splitPanel.rightPx)、高さ min(splitPanel.maxHeightPx, 画面の高さ − splitPanel.bottomPx − splitPanel.topClearancePx)。左ペインの幅は splitPanel.listWidthPx で、左右のペインはそれぞれ縦にスクロールする。item スタックはパネルの後ろに重なってよく、右下のボタンとは重ならない。左ペインの行を押すとその項目を選び、右ペインに詳細を出す。選んでいる項目は aria-pressed が true。選んでいない時と選んだ項目が一覧から消えた時は、一覧の先頭を選ぶ。一覧が空なら、右ペインは空の案内だけ。chat: 左はチャットの一覧（ホームを先頭、ホームの印つき）、右は選んだチャットの会話の履歴と、その下の送信のフォーム（目印 chat-pane-form。中に 1 行の入力 chat-pane-input と送信のボタン chat-pane-send）。送信は CHAT_BAR_RULE の送信と同じ決まり（前後の空白を除く・空は送らない・送っている間は押せない・成功で空にする・失敗で本文を残し UI_MESSAGES.chatSendFailed）で、送り先は右ペインのチャット。news: 左はニュースの一覧（タグと題）、右は詳細（目印 news-detail。題・タグ・publishedAt を日付と時刻にしたもの・summary・reactionText。null の欄は出さない）、反応のボタン（目印 news-react。news-reaction のセリフを要求する）、url が https の時だけ元の記事を開くボタン（目印 news-open-link。PlatformPort.openExternal で開く）。notices: 左は通知の一覧（種類と題）、右は詳細（目印 notice-detail。題・種類・本文・createdAt を日付と時刻にしたもの・item の番号）。幅が narrowBelowPx 未満の時、news と notices は一覧だけを出し、行を押すと同じシートの中で詳細に替え、詳細の先頭に一覧へ戻るボタン（目印 split-back）を置く。chat は、幅が narrowBelowPx 未満の時、これまでどおり一覧と履歴を縦に積み、送信のフォームを置かない。選んだ項目と、狭い幅で詳細を出しているかは、パネルを描き直しても保つ" as const;
 
 export const WINDOW = { widthPx: 1280, heightPx: 800, minWidthPx: 480, minHeightPx: 560 } as const;
 
 export const WINDOW_RULE = "ウィンドウは widthPx × heightPx で作り、利用者が minWidthPx × minHeightPx より小さくできないようにする。アプリは、作った後にウィンドウの位置と大きさを変えない" as const;
 
-export const LAUNCHER_RULE = "右下の円形のボタン（目印 launcher-handle）を押すと、ボタンの真上に、項目の行（左にピル型のラベル、右に円形のアイコン）が並んだメニュー（目印 launcher-menu）が開く。行は上から、LAUNCHER_SECTIONS.local の見出し、LAUNCHER_PANEL_IDS の順の local の項目、LAUNCHER_SECTIONS.orca の見出し、LAUNCHER_PANEL_IDS の順の orca の項目。todo はメニューに置かない。開く時は、ボタンに近い行から順に staggerMs ずつ遅らせて、transform と opacity だけを slideMs で変える。メニューの背景は透明で、メニューの外の全面に薄い幕（目印 launcher-backdrop）を置く。幕のクリック、Esc、項目の選択、ボタンの再クリックで閉じる。閉じている間、メニューの中の要素は操作とフォーカスの対象にならない。開いた時は先頭の項目へ、閉じた時はボタンへフォーカスを移す。項目を選ぶとそのパネルを開く。パネルは、幅が narrowBelowPx 以上ならボタンのすぐ上にボタンと重ならずに幕なしで開き、未満なら下部のチャット欄のすぐ上から出るシートとして幕（目印 panel-backdrop）つきで開く。未接続の間は、orca の見出しと項目を DOM に置かない。バッジは、ボタンにも項目のアイコンにも右上に置く。ボタンのバッジは未読の通知の件数（maxCount を超えたら overflowText）、通知の項目のバッジは点。件数が 0 の時と未接続の時は、どちらのバッジも DOM に置かない" as const;
+export const LAUNCHER_RULE = "右下の円形のボタン（目印 launcher-handle）を押すと、ボタンの真上に、項目の行（左にピル型のラベル、右に円形のアイコン）が並んだメニュー（目印 launcher-menu）が開く。行は上から、LAUNCHER_SECTIONS.local の見出し、LAUNCHER_PANEL_IDS の順の local の項目、LAUNCHER_SECTIONS.orca の見出し、LAUNCHER_PANEL_IDS の順の orca の項目。todo はメニューに置かない。開く時は、ボタンに近い行から順に staggerMs ずつ遅らせて、transform と opacity だけを slideMs で変える。メニューの背景は透明で、メニューの外の全面に薄い幕（目印 launcher-backdrop）を置く。幕のクリック、Esc、項目の選択、ボタンの再クリックで閉じる。閉じている間、メニューの中の要素は操作とフォーカスの対象にならない。開いた時は先頭の項目へ、閉じた時はボタンへフォーカスを移す。項目を選ぶとそのパネルを開く。パネルは、幅が narrowBelowPx 以上ならボタンのすぐ上にボタンと重ならずに幕なしで開き（SPLIT_PANEL_IDS のパネルは SPLIT_PANEL_RULE の 2 ペインの枠）、未満なら下部のチャット欄のすぐ上から出るシートとして幕（目印 panel-backdrop）つきで開く。未接続の間は、orca の見出しと項目を DOM に置かない。バッジは、ボタンにも項目のアイコンにも右上に置く。ボタンのバッジは未読の通知の件数（maxCount を超えたら overflowText）、通知の項目のバッジは点。件数が 0 の時と未接続の時は、どちらのバッジも DOM に置かない" as const;
 
 export const TOP_BAR_RULE = "画面の最上部に 1 行（目印 top-bar）を置き、左から、時刻と日付のピル、Todo の丸いボタン（目印 todo-button）、読み上げの丸いボタン（目印 voice-toggle）、右端に天気のウィジェットを並べる。4 つは同じ高さで、行は折り返さない。高さは、幅が narrowBelowPx 以上で topBar.heightPx.regular、tightBelowPx 以上 narrowBelowPx 未満で compact、tightBelowPx 未満で tight。時刻と日付のピルと 2 つのボタンは隣り合わせで、ウィンドウの中央に寄せる。空きが足りない幅では左へ寄ってよいが、4 つは互いに重ならず、時刻は欠けない。読み上げのボタンは、aria-pressed が settings.voice.enabled、aria-label が ON の時 UI_MESSAGES.voiceToggleOn・OFF の時 voiceToggleOff で、ON と OFF で違うアイコンを出す。押すと voice.enabled を反転して保存し、OFF にした時は再生中と待ち行列のセリフを止める。日付は、幅が narrowBelowPx 以上で「2026年12月15日（火）」の形、未満で「12/15（火）」の形。吹き出しは、この行の下に bubbleGapPx 空けて置く。幅が狭いほど、日付の文字・Todo のボタン・天気のウィジェット・余白・吹き出しの文字を小さくし、時刻の文字を最後に小さくする。天気の再試行のボタンは、この行の中でウィジェットの左隣に置く。Todo のボタンを押すと todo のパネルを開き、開いている時に押すと閉じる。Todo のボタンと読み上げのボタンは、接続の状態によらず出す" as const;
 
-export const CHAT_BAR_RULE = "接続中は、画面の下端に、すりガラス調の入力欄（目印 chat-bar。中に、送り先を示すボタン chat-target、1 行の入力 chat-input、送信のボタン chat-send）を常に置く。未接続の間は DOM に置かない。送り先は、利用者がチャットのパネルで選んだチャット。選んでいないか、選んだチャットが一覧から消えた時は、ホームチャット（isHome が true）。ホームチャットも無い時は一覧の先頭。チャットが 1 つも無い時は、入力と送信を押せなくし、UI_MESSAGES.chatNoDestination を入力欄の案内に出す。Enter（変換の確定の Enter を除く）か送信のボタンで、前後の空白を除いた本文を送る。空の本文は送らない。送っている間は入力と送信を押せなくする。成功したら入力を空にする。失敗したら本文を残し、UI_MESSAGES.chatSendFailed を吹き出しに出す。chat-target を押すとチャットのパネルを開く。チャットのパネルは、チャットの一覧（ホームチャットを先頭、ホームの印つき）と、選んだチャットの会話の履歴を出す。パネルに入力欄は置かない" as const;
+export const CHAT_BAR_RULE = "接続中で、画面の幅が narrowBelowPx 未満の間は、画面の下端に、すりガラス調の入力欄（目印 chat-bar。中に、送り先を示すボタン chat-target、1 行の入力 chat-input、送信のボタン chat-send）を常に置く。未接続の間と、幅が narrowBelowPx 以上の間は DOM に置かない（幅 narrowBelowPx 以上での送信は SPLIT_PANEL_RULE のチャットの右ペインから行う）。幅が境目をまたいだら、その時に置くか外すかを決め直す。送り先は、利用者がチャットのパネルで選んだチャット。選んでいないか、選んだチャットが一覧から消えた時は、ホームチャット（isHome が true）。ホームチャットも無い時は一覧の先頭。チャットが 1 つも無い時は、入力と送信を押せなくし、UI_MESSAGES.chatNoDestination を入力欄の案内に出す。Enter（変換の確定の Enter を除く）か送信のボタンで、前後の空白を除いた本文を送る。空の本文は送らない。送っている間は入力と送信を押せなくする。成功したら入力を空にする。失敗したら本文を残し、UI_MESSAGES.chatSendFailed を吹き出しに出す。chat-target を押すとチャットのパネルを開く。チャットのパネルは SPLIT_PANEL_RULE のとおり。幅が narrowBelowPx 未満の時のチャットのパネルは、チャットの一覧（ホームチャットを先頭、ホームの印つき）と、選んだチャットの会話の履歴を出し、入力欄は置かない" as const;
 
-export const BOTTOM_LAYOUT_RULE = "パネルを開いていない時、画面の下の部品（チャット欄・item スタック・右下のボタンとメニュー）は互いに重ならない。チャット欄は、幅が narrowBelowPx 以上なら中央に、幅 min(chatBar.maxWidthPx, 画面の幅 − 2 × chatBar.sideRailPx) で置く。未満なら左 chatBar.narrowLeftPx・右 chatBar.narrowRightPx を空けて置き、右下のボタンと同じ行に並べる。item スタックはチャット欄のすぐ上（チャット欄が無い時は下端）に置く。幅が midBelowPx 以上なら中央、narrowBelowPx 以上 midBelowPx 未満なら左に寄せて、右端がパネルの左端より panel.clearancePx 以上左に収まる幅にする。narrowBelowPx 未満なら左右いっぱいに置き、スタックが在る時は、右下のボタンとメニューを、下端がスタックの上端より上になるまで（チャット欄の占める高さ + スタックの高さの分だけ）上へ逃がす。スタックが無い時は逃がさない。パネルのシート（narrowBelowPx 未満）は幕つきでチャット欄のすぐ上から出す。シートはチャット欄と重ならず、チャット欄はシートの幕より手前に置く。スタックと右下のボタンは、シートの幕の後ろに重なってよい。描画先の下端の空き（setBottomInset）は、チャット欄とスタックが占める高さの和" as const;
+export const BOTTOM_LAYOUT_RULE = "パネルを開いていない時、画面の下の部品（チャット欄・item スタック・右下のボタンとメニュー）は互いに重ならない。チャット欄は幅が narrowBelowPx 未満の時だけ置き（CHAT_BAR_RULE）、左 chatBar.narrowLeftPx・右 chatBar.narrowRightPx を空けて、右下のボタンと同じ行に並べる。item スタックはチャット欄のすぐ上（チャット欄が無い時は下端）に置く。幅が midBelowPx 以上なら中央、narrowBelowPx 以上 midBelowPx 未満なら左に寄せて、右端がパネルの左端より panel.clearancePx 以上左に収まる幅にする。narrowBelowPx 未満なら左右いっぱいに置き、スタックが在る時は、右下のボタンとメニューを、下端がスタックの上端より上になるまで（チャット欄の占める高さ + スタックの高さの分だけ）上へ逃がす。スタックが無い時は逃がさない。パネルのシート（narrowBelowPx 未満）は幕つきでチャット欄のすぐ上から出す。シートはチャット欄と重ならず、チャット欄はシートの幕より手前に置く。スタックと右下のボタンは、シートの幕の後ろに重なってよい。描画先の下端の空き（setBottomInset）は、チャット欄とスタックが占める高さの和" as const;
 
-export const ORCA_ONLY_UI = ["launcher:tasks", "launcher:chat", "launcher:notices", "item-stack", "item-stack-toggle", "question-card", "chat-view", "orca-open-button", "chat-bar", "todo-send"] as const;
+export const ORCA_ONLY_UI = ["launcher:tasks", "launcher:chat", "launcher:notices", "item-stack", "item-stack-toggle", "question-card", "chat-view", "orca-open-button", "chat-bar", "chat-pane-form", "todo-send"] as const;
 
 export const FIXED_LINES = {
   "greet-morning": { text: "おはようございます。今日の予定から確認しましょうか？", expression: "happy" },
@@ -644,7 +675,7 @@ export const FIXED_LINES = {
   "tap-3": { text: "もう、ついつんつんしすぎです。メニューも見てくださいね。", expression: "pout" },
   "open-tasks": { text: "いま動いているタスクの一覧です。", expression: "happy" },
   "open-news": { text: "新着ニュースをピックアップしました。気になる項目を押してみてください。", expression: "neutral" },
-  "open-chat": { text: "チャットの履歴です。下の欄からいつでも送れます。", expression: "wink" },
+  "open-chat": { text: "チャットの履歴です。いつでもメッセージを送れます。", expression: "wink" },
   "open-notices": { text: "届いている通知の一覧です。", expression: "neutral" },
   "chat-replied": { text: "チャットに返事が届きました。", expression: "starry" },
   "question-asked": { text: "確認したいことがあります。下のカードを見てください。", expression: "neutral" },
@@ -1027,7 +1058,7 @@ export const ORCA_LINK_RULE = "接続中は、次のどちらかが成り立つ�
 
 export const ORCA_CLI = {
   binRelativePath: "Contents/Resources/bin/orca",
-  envKeys: ["HOME", "PATH", "LANG"],
+  envKeys: ["HOME", "PATH", "LANG", "ORCA_ENVIRONMENT", "ORCA_PAIRING_CODE"],
   commandTimeoutMs: 10000,
   maxStdoutBytes: 4194304,
   readLimit: 100,
@@ -1074,7 +1105,7 @@ export const ORCA_CLI_COMMANDS = {
   sendChat: ["agent", "send", "{session}", "--text={text}", "--json"],
 } as const;
 
-export const ORCA_CLI_ADAPTER_RULE = "CLI の実行ファイルは、設定の orca.appPath + / + ORCA_CLI.binRelativePath。app.isPackaged が false で環境変数 DEV_ENV.orcaCli が在れば、その値を使う。ファイルが無ければ orca-cli-missing。シェルを通さず、ORCA_CLI_COMMANDS の引数の並び（{bot} はボットの名前、{session} は ORCA_CLI.sessionIdPrefix + チャットの id、{limit} は件数、{text} は本文）で実行する。ボットの名前と本文は、--bot= と --text= に続けた 1 つの引数で渡す（-- で始まる値を、CLI がフラグとして読まない形）。子プロセスに渡す環境変数は、ORCA_CLI.envKeys の名前のものだけ。commandTimeoutMs を過ぎたら止めて orca-cli-timeout。標準出力が maxStdoutBytes を超えたら止めて orca-cli-too-large。終了コードが 0 でないか、標準出力の JSON の ok が true でなければ orca-cli-failed。JSON として読めないか、使う欄の型が合わなければ orca-cli-bad-output。使う欄は次のとおりで、ほかの欄は読まない。listBots は result.bots[] の name・paused。listChats は result.chats[] の id・title・lastActivityAt・lastAsked・lastSaid・home・closed。listItems は result.items[] の number・title・description・doneMeans・status・chat.id・question（eventId・text・gist・decisions[] の question と replies[] の label・recommended。decisions の鍵が無ければ空）・updatedAt。listWork は result.items[] の id・title・agent・state・startedAt。listAgents は result.agents[] の orcaSessionId・kind・state。readChat は result.state と、result.entries[] のうち kind が message で role が user か assistant のものの role・text（並びは古い順のまま）。sendChat は result.status が accepted なら成功。標準出力と本文をログに書かない" as const;
+export const ORCA_CLI_ADAPTER_RULE = "CLI の実行ファイルは、中継サーバーの設定 RelayConfig.orcaCliPath が null でなければその値、null なら設定の orca.appPath + / + ORCA_CLI.binRelativePath。ORCA_ENVIRONMENT と ORCA_PAIRING_CODE は、中継サーバーの環境変数に在る時だけ子プロセスへ渡し、値をログに書かない。ファイルが無ければ orca-cli-missing。シェルを通さず、ORCA_CLI_COMMANDS の引数の並び（{bot} はボットの名前、{session} は ORCA_CLI.sessionIdPrefix + チャットの id、{limit} は件数、{text} は本文）で実行する。ボットの名前と本文は、--bot= と --text= に続けた 1 つの引数で渡す（-- で始まる値を、CLI がフラグとして読まない形）。子プロセスに渡す環境変数は、ORCA_CLI.envKeys の名前のものだけ。commandTimeoutMs を過ぎたら止めて orca-cli-timeout。標準出力が maxStdoutBytes を超えたら止めて orca-cli-too-large。終了コードが 0 でないか、標準出力の JSON の ok が true でなければ orca-cli-failed。JSON として読めないか、使う欄の型が合わなければ orca-cli-bad-output。使う欄は次のとおりで、ほかの欄は読まない。listBots は result.bots[] の name・paused。listChats は result.chats[] の id・title・lastActivityAt・lastAsked・lastSaid・home・closed。listItems は result.items[] の number・title・description・doneMeans・status・chat.id・question（eventId・text・gist・decisions[] の question と replies[] の label・recommended。decisions の鍵が無ければ空）・updatedAt。listWork は result.items[] の id・title・agent・state・startedAt。listAgents は result.agents[] の orcaSessionId・kind・state。readChat は result.state と、result.entries[] のうち kind が message で role が user か assistant のものの role・text（並びは古い順のまま）。sendChat は result.status が accepted なら成功。標準出力と本文をログに書かない" as const;
 
 export type OrcaMirror = {
   readonly items: readonly OrcaItem[];
@@ -1405,6 +1436,218 @@ export interface PreloadApi {
 
 export const PRELOAD_GLOBAL = "characterRoom" as const;
 
+export const RELAY = {
+  defaultHost: "127.0.0.1",
+  defaultPort: 47821,
+  healthPath: "/health",
+  apiPrefix: "/api/v1",
+  eventsPath: "/api/v1/events",
+  mcpPath: "/mcp",
+  assetsPrefix: "/assets/",
+  modelsPrefix: "/assets/models/",
+  wsProtocol: "camerin.v1",
+  wsTokenProtocolPrefix: "camerin.token.",
+  maxClients: 5,
+  maxWsMessageBytes: 1048576,
+  maxApiBodyBytes: 262144,
+  maxAssetBytes: 16777216,
+  tokenBytes: 32,
+  tokenFileMode: 0o600,
+  clientTokenFile: "client-token",
+  audioCacheMax: 32,
+  audioTtlMs: 120000,
+  shutdownGraceMs: 5000,
+} as const;
+
+export const RELAY_ENV = {
+  dataDir: "CAMERIN_DATA_DIR",
+  assetRoot: "CAMERIN_ASSET_ROOT",
+  host: "CAMERIN_HOST",
+  port: "CAMERIN_PORT",
+  allowedHosts: "CAMERIN_ALLOWED_HOSTS",
+  publicUrl: "CAMERIN_PUBLIC_URL",
+  orcaCli: "CAMERIN_ORCA_CLI",
+  webRoot: "CAMERIN_WEB_ROOT",
+} as const;
+
+export type RelayConfig = {
+  readonly dataDir: string;
+  readonly assetRoot: string;
+  readonly host: string;
+  readonly port: number;
+  readonly allowedHosts: readonly string[];
+  readonly publicUrl: string;
+  readonly orcaCliPath: string | null;
+  readonly webRoot: string | null;
+};
+
+export const RELAY_CONFIG_FAILURES = ["relay-config-data-dir", "relay-config-asset-root", "relay-config-port", "relay-config-host", "relay-config-public-url"] as const;
+export type RelayConfigFailure = (typeof RELAY_CONFIG_FAILURES)[number];
+
+export const RELAY_CONFIG_RULE = "中継サーバーの設定は環境変数 RELAY_ENV から作る純関数 parseRelayConfig(env) が決める。dataDir は RELAY_ENV.dataDir（必須。絶対パスでなければ relay-config-data-dir）。assetRoot は RELAY_ENV.assetRoot（必須。絶対パスでなければ relay-config-asset-root）。host は RELAY_ENV.host、無ければ RELAY.defaultHost（空なら relay-config-host）。port は RELAY_ENV.port を 10 進の整数として読んだ値、無ければ RELAY.defaultPort（1〜65535 の整数でなければ relay-config-port）。allowedHosts は、host:port・127.0.0.1:port・localhost:port に、RELAY_ENV.allowedHosts をカンマで分け前後の空白を除いた空でない値を足し、重複を除いたもの（比べる時は小文字）。publicUrl は RELAY_ENV.publicUrl、無ければ http:// + host + : + port（http: か https: の URL で、パス・クエリ・フラグメント・利用者情報が無ければ末尾の / を除いて採る。そうでなければ relay-config-public-url）。orcaCliPath は RELAY_ENV.orcaCli（空なら null）。webRoot は RELAY_ENV.webRoot（空なら null）。設定の失敗は、標準エラーに失敗コードを 1 行書き、終了コード 1 で終わる。値（パス・トークン）をログに書かない" as const;
+
+export const RELAY_AUTH_RULE = "中継サーバーは、データフォルダの MCP.tokenFile（MCP のトークン。AI エージェント用）と RELAY.clientTokenFile（クライアントのトークン。画面用）を、起動の時に読み、無いか形が合わなければ RELAY.tokenBytes バイトの乱数を base64url にした値で作り、モード RELAY.tokenFileMode で一時ファイルに書いて改名で置き換える。2 つのトークンは別の値で、比較は長さが同じ時だけ定数時間で行う。どの要求も、Host ヘッダ（小文字）が RelayConfig.allowedHosts に無ければ 403。RELAY.mcpPath は MCP のトークンだけ、RELAY.apiPrefix・RELAY.eventsPath・RELAY.assetsPrefix はクライアントのトークンだけを受け、Authorization の Bearer が合わなければ 401 と www-authenticate: Bearer。WebSocket（RELAY.eventsPath）は、Sec-WebSocket-Protocol に RELAY.wsProtocol と RELAY.wsTokenProtocolPrefix + クライアントのトークンの 2 つが在る時だけ受け、応答のサブプロトコルは RELAY.wsProtocol。RELAY.healthPath は認証なしで { ok: true } だけを返す。トークンと要求の本文をログに書かない。MCP のトークンの再発行（mcpRegenerateToken）はクライアントのトークンを変えない" as const;
+
+export const RELAY_LIMIT_RULE = "RELAY.apiPrefix の要求の本文は RELAY.maxApiBodyBytes まで（超えたら 413、content-length の前判定と受けた量の累計の両方）。WebSocket の 1 つのメッセージは RELAY.maxWsMessageBytes まで（超えたら閉じる。閉じのコード 1009）。同時に開いている WebSocket は RELAY.maxClients まで（超えた要求は昇格の前に 503）。RELAY.mcpPath は、これまでの MCP の決まり（本文 MCP.maxBodyBytes、60 秒の窓で MCP.maxCallsPerMinute 回、JSON-RPC の batch は要素の数で数える、POST 以外は 405）。settings.mcp.enabled が false の間、RELAY.mcpPath は 404" as const;
+
+export type SpeechMeta = Omit<SpeechPayload, "wav"> & { readonly audioPath: string | null };
+
+export const RELAY_AUDIO_RULE = "中継サーバーは、SpeechPayload の wav が null でなければ、その WAV を RELAY.audioCacheMax 件・RELAY.audioTtlMs の保持に入れ、SpeechMeta.audioPath を RELAY.apiPrefix + /speech/audio/ + utteranceId（encodeURIComponent）にして送る。wav が null なら audioPath は null。保持の外や期限切れの audioPath は 404。応答の content-type は audio/wav。クライアントは audioPath の WAV を取ってから SpeechPayload に戻して再生に渡し、取れなければ wav を null、voiceStatus を unavailable にする" as const;
+
+export type RelayServerEvent =
+  | { readonly type: "hello"; readonly store: StoreData; readonly link: OrcaLinkState; readonly tts: TtsInstallStatus }
+  | { readonly type: "store-changed"; readonly store: StoreData }
+  | { readonly type: "speech"; readonly speech: SpeechMeta }
+  | { readonly type: "link-changed"; readonly link: OrcaLinkState }
+  | { readonly type: "tts-install-changed"; readonly tts: TtsInstallStatus }
+  | { readonly type: "attention"; readonly attention: AttentionNotice };
+
+export type RelayClientEvent = { readonly type: "presence"; readonly mode: PresenceMode };
+
+export type AttentionNotice = { readonly kind: "needs-you" | "error" | "question"; readonly title: string; readonly body: string | null };
+
+export const RELAY_EVENTS_RULE = "WebSocket を受けたら、最初に hello（その時点の保存データ・接続の状態・Irodori の導入の状態）を 1 回送る。その後、保存データが変わるたびに store-changed、セリフを出す時に speech（RELAY_AUDIO_RULE）、接続の状態が変わったら link-changed、Irodori の導入の状態が変わったら tts-install-changed、OS の通知に当たる知らせ（hidden の時の needs-you・error の通知と、質問）を attention として、開いているすべての WebSocket へ送る。メッセージは RelayServerEvent の JSON の文字列 1 つ。クライアントからは RelayClientEvent の presence だけを受け、JSON として読めないか形が合わないメッセージは捨てる（閉じない）。中継サーバーの在席は、開いている WebSocket の最後の presence のうち manual が 1 つでもあれば manual、無くて auto があれば auto、それ以外（WebSocket が 0 本を含む）は hidden。presence を送る前の WebSocket は hidden として数える。在席は、Orca の CLI の同期の間隔、会話を読むか、OS の通知に当たる知らせを出すか、get_status の mode に使う" as const;
+
+export const RELAY_ROUTES = {
+  storeSnapshot: { method: "GET", path: "/api/v1/store" },
+  storeMutate: { method: "POST", path: "/api/v1/store/mutate" },
+  speechRequest: { method: "POST", path: "/api/v1/speech/request" },
+  speechAudio: { method: "GET", path: "/api/v1/speech/audio/:id" },
+  weatherGet: { method: "GET", path: "/api/v1/weather" },
+  newsRaw: { method: "GET", path: "/api/v1/news/raw" },
+  mcpInfo: { method: "GET", path: "/api/v1/mcp/info" },
+  mcpRegenerateToken: { method: "POST", path: "/api/v1/mcp/regenerate-token" },
+  clientReady: { method: "POST", path: "/api/v1/client/ready" },
+  orcaSendChat: { method: "POST", path: "/api/v1/orca/send-chat" },
+  orcaAnswer: { method: "POST", path: "/api/v1/orca/answer" },
+  orcaSendTodo: { method: "POST", path: "/api/v1/orca/send-todo" },
+  orcaWatchChat: { method: "POST", path: "/api/v1/orca/watch-chat" },
+  placeLookupPostal: { method: "GET", path: "/api/v1/place/postal" },
+  ttsInstallStatus: { method: "GET", path: "/api/v1/tts/install" },
+  ttsInstallStart: { method: "POST", path: "/api/v1/tts/install/start" },
+  ttsInstallCancel: { method: "POST", path: "/api/v1/tts/install/cancel" },
+  ttsInstallRemove: { method: "POST", path: "/api/v1/tts/install/remove" },
+  modelList: { method: "GET", path: "/api/v1/models" },
+} as const;
+export type RelayRouteId = keyof typeof RELAY_ROUTES;
+
+export const RELAY_ROUTE_RULE = "RELAY_ROUTES の要求は、本文（GET はクエリ。weatherGet は refresh=1 で refresh が true、placeLookupPostal は postal）を、これまでの IPC と同じ型ガード（src/shared/guards/ipc.ts）で確かめ、通らなければ 400 と { ok: false, code: relay-invalid-payload }。通れば、これまでの IPC の受け口と同じ service を呼び、戻り値の JSON を 200 で返す。Result の失敗も 200 で返す（失敗は本文の code で表す）。clientReady は RendererBoot から presence を除いた { link } を返し、セリフの待ち行列を流す。どの応答にも cache-control: no-store と x-content-type-options: nosniff を付ける。5xx の本文は { ok: false, code: relay-internal } だけで、内部の文言を含めない" as const;
+
+export const RELAY_ASSET_RULE = "GET RELAY.modelsPrefix + source + / + id + / + 残りのパスは、source が MODEL_SOURCES、id が MODEL_NAME.pattern に合う時だけ扱う。残りのパスは URL のデコードをした後で、空でなく、NUL と \\ を含まず、/ で分けたどの部分も空・.・.. でなく、拡張子が .json・.png・.jpg のどれか。モデルの根は、builtin なら RelayConfig.assetRoot + / + MODEL_CATALOG.builtinDir、user なら RelayConfig.dataDir + / + MODEL_CATALOG.userDir。GET RELAY.assetsPrefix + 残りのパス（models/ で始まるものを除く）は RelayConfig.assetRoot の下の ASSET_PATHS.defaultBackground だけを扱う。ファイルの実パス（シンボリックリンクを解いたもの）が、根の実パス + 区切り（models は + id + 区切り）の下に無いか、ふつうのファイルでないか、大きさが RELAY.maxAssetBytes を超えれば 404。content-type は拡張子から application/json・image/png・image/jpeg。RelayConfig.webRoot が null でない時だけ、GET / と RELAY.apiPrefix・RELAY.assetsPrefix・RELAY.mcpPath・RELAY.healthPath の外のパスを webRoot の下のファイルとして同じ実パスの決まりで返し、応答に RELAY_WEB_CONTENT_SECURITY_POLICY を付ける" as const;
+
+export const RELAY_FAILURES = ["relay-unauthorized", "relay-unreachable", "relay-bad-response", "relay-invalid-payload", "relay-not-configured"] as const;
+export type RelayFailure = (typeof RELAY_FAILURES)[number];
+
+export const RELAY_CONNECTION_STATES = ["connecting", "open", "reconnecting", "unauthorized", "not-configured"] as const;
+export type RelayConnectionState = (typeof RELAY_CONNECTION_STATES)[number];
+
+export const RELAY_CLIENT = { reconnectInitialMs: 1000, reconnectMaxMs: 30000, reconnectFactor: 2 } as const;
+
+export interface RelayClient {
+  readonly api: RoomApi;
+  reconnect(): Promise<void>;
+}
+
+export const RELAY_CLIENT_RULE = "画面は RelayClient を 1 つだけ作り、その api を画面の全体に渡す。接続先（baseUrl とクライアントのトークン）は、作る時と reconnect のたびに PlatformPort.relayEndpoint で読み直す。reconnect は、接続の世代を進めてから、いまのソケットを閉じ、開き直しの待ちを取り消し、接続先を読み直して開き直す（以後の api の呼び出しは新しい baseUrl とトークンを使う）。接続のための非同期の処理（接続先の読み出し、ソケットを開く、ソケットの知らせ、閉じた時と開けなかった時に呼ぶ storeSnapshot）は始めた時の世代を持ち、その続きは、いまの世代でなければ捨てる（状態を変えず、開き直しを予約しない。後から開いたソケットは閉じる）。RELAY_ROUTES を Hono の hc（base は baseUrl。RELAY_ROUTES の path は RELAY.apiPrefix を含む。fetch は PlatformPort.fetch）で呼び、RELAY.eventsPath を PlatformPort.openSocket で開く。接続先が無ければ not-configured で、接続の画面（SETTINGS の connection のタブ）だけを出し、api の呼び出しは relay-unreachable を返す。onConnectionChanged は、登録の時にいまの状態でリスナーを 1 回呼ぶ。WebSocket が開いて最初の hello で保存データと接続の状態を置き換えるまで connecting、置き換えたら open、閉じたら reconnecting にして RELAY_CLIENT の間隔（初回 reconnectInitialMs、失敗のたびに reconnectFactor 倍、上限 reconnectMaxMs）で開き直す。開き直したら hello で保存データと接続の状態を置き換える。WebSocket が開けなかった時と閉じた時は、開き直す前に storeSnapshot を呼び、HTTP が 401 なら unauthorized にして開き直さない（WebSocket の失敗からは 401 を見分けない）。HTTP の呼び出しが 401 を返した時も、呼んだ時の世代がいまの世代なら unauthorized にして開き直さない。open 以外の間は、画面の上端に UI_MESSAGES.relayDisconnected の帯（目印 relay-banner）を出す。HTTP の失敗は、到達できなければ relay-unreachable、401 なら relay-unauthorized、JSON として読めないか形が合わなければ relay-bad-response の Result にして返し、例外を投げない" as const;
+
+export interface RoomApi {
+  storeSnapshot(): Promise<Result<StoreData, RelayFailure>>;
+  storeMutate(mutation: StoreMutation): Promise<Result<StoreData, StoreFailure | RelayFailure>>;
+  speechRequest(trigger: SpeechTrigger): Promise<Result<SpeechPayload, RelayFailure>>;
+  weatherGet(refresh: boolean): Promise<Result<WeatherView, FeedFailure | RelayFailure>>;
+  newsRaw(): Promise<Result<readonly RawFeed[], FeedFailure | RelayFailure>>;
+  mcpInfo(): Promise<Result<McpInfo, RelayFailure>>;
+  mcpRegenerateToken(): Promise<Result<McpInfo, RelayFailure>>;
+  clientReady(): Promise<Result<{ readonly link: OrcaLinkState }, RelayFailure>>;
+  orcaSendChat(request: OrcaSendChatRequest): Promise<Result<true, OrcaSendFailure | StoreFailure | RelayFailure>>;
+  orcaAnswer(request: OrcaAnswerRequest): Promise<Result<true, OrcaSendFailure | StoreFailure | RelayFailure>>;
+  orcaSendTodo(request: OrcaSendTodoRequest): Promise<Result<true, OrcaSendFailure | StoreFailure | RelayFailure>>;
+  orcaWatchChat(request: OrcaWatchChatRequest): Promise<Result<true, RelayFailure>>;
+  placeLookupPostal(request: PostalLookupRequest): Promise<Result<readonly PlaceCandidate[], PostalFailure | RelayFailure>>;
+  ttsInstallStatus(): Promise<Result<TtsInstallStatus, RelayFailure>>;
+  ttsInstallStart(): Promise<Result<true, TtsInstallFailure | RelayFailure>>;
+  ttsInstallCancel(): Promise<Result<true, RelayFailure>>;
+  ttsInstallRemove(): Promise<Result<true, TtsInstallFailure | RelayFailure>>;
+  modelList(): Promise<Result<ModelCatalog, RelayFailure>>;
+  fetchAsset(path: string): Promise<Result<Blob, RelayFailure>>;
+  sendPresence(mode: PresenceMode): void;
+  onConnectionChanged(listener: (state: RelayConnectionState) => void): void;
+  onTtsInstallChanged(listener: (status: TtsInstallStatus) => void): () => void;
+  onLinkChanged(listener: (state: OrcaLinkState) => void): void;
+  onStoreChanged(listener: (store: StoreData) => void): void;
+  onSpeechPush(listener: (payload: SpeechPayload) => void): void;
+  onAttention(listener: (notice: AttentionNotice) => void): void;
+}
+
+export const PLATFORM_KINDS = ["desktop", "mobile", "web"] as const;
+export type PlatformKind = (typeof PLATFORM_KINDS)[number];
+
+export type PlatformCapabilities = {
+  readonly presence: boolean;
+  readonly tray: boolean;
+  readonly localRelay: boolean;
+  readonly openModelsFolder: boolean;
+  readonly openOrcaApp: boolean;
+  readonly windowControl: boolean;
+};
+
+export const CONNECTION_MODES = ["local", "remote"] as const;
+export type ConnectionMode = (typeof CONNECTION_MODES)[number];
+
+export type ConnectionConfig = { readonly mode: ConnectionMode; readonly url: string; readonly token: string };
+
+export type RelayEndpoint = { readonly baseUrl: string; readonly token: string };
+
+export const CONNECTION_FAILURES = ["connection-invalid-url", "connection-invalid-token", "connection-local-unsupported", "connection-io", "local-relay-failed"] as const;
+export type ConnectionFailure = (typeof CONNECTION_FAILURES)[number];
+
+export const CONNECTION_RULE = "接続の設定（ConnectionConfig）は端末ごとに Rust 側がアプリの設定フォルダの connection.json に置き、画面は PlatformPort.loadConnection・saveConnection で読み書きする。url は http: か https: の URL で、利用者情報・クエリ・フラグメントが無く、パスが空か / のもの（末尾の / を除いて保つ。合わなければ connection-invalid-url）。token は 43 文字の base64url（合わなければ connection-invalid-token）。mode が local の時、url と token は空文字で、capabilities().localRelay が false の端末では connection-local-unsupported。connection.json が無い時、デスクトップは mode が local、モバイルは未設定（loadConnection が null）。relayEndpoint は、local ならローカルの中継サーバー（sidecar）を起動して RELAY.healthPath が 200 を返すまで最大 10 秒待ち、baseUrl を http://127.0.0.1: + RELAY.defaultPort、token をデータフォルダの RELAY.clientTokenFile の値にする（起動できないか待ちきれなければ local-relay-failed）。remote なら url と token をそのまま返し、sidecar は起動しない。設定を保存したら、画面は接続を開き直す。トークンは画面に伏せ字で出し、ログに書かない" as const;
+
+export const LOCAL_RELAY_RULE = "デスクトップで mode が local の時だけ、Rust 側は同梱の中継サーバーの実行ファイル（sidecar の camerin-relay）を、環境変数 RELAY_ENV.dataDir = OS のデータフォルダ + /character-room、RELAY_ENV.assetRoot = 同梱のリソースの assets、RELAY_ENV.host = RELAY.defaultHost、RELAY_ENV.port = RELAY.defaultPort で起動する。開発の時（debug のビルド）は、RELAY_ENV の値が Rust 側の環境変数に在ればそれを使う。アプリを終える時は SIGTERM を送り、RELAY.shutdownGraceMs 待っても終わらなければ止める。中継サーバーは SIGTERM・SIGINT を受けたら、同期・MCP・音声のエンジン・WebSocket を止めて終了コード 0 で終わる。sidecar が途中で終わったら、画面の接続は reconnecting になり、Rust 側は起動し直さない" as const;
+
+export type PresenceSample = { readonly idleSeconds: number; readonly locked: boolean; readonly onBattery: boolean };
+
+export const PRESENCE_SUSPEND_GAP_MS = 30000 as const;
+
+export const TRAY_COMMANDS = ["open", "close", "quit"] as const;
+export type TrayCommand = (typeof TRAY_COMMANDS)[number];
+
+export interface PlatformSocket {
+  send(text: string): void;
+  close(): void;
+}
+
+export type PlatformSocketHandlers = {
+  readonly onOpen: () => void;
+  readonly onMessage: (text: string) => void;
+  readonly onClose: () => void;
+};
+
+export interface PlatformPort {
+  readonly kind: PlatformKind;
+  capabilities(): PlatformCapabilities;
+  loadConnection(): Promise<Result<ConnectionConfig | null, ConnectionFailure>>;
+  saveConnection(config: ConnectionConfig): Promise<Result<true, ConnectionFailure>>;
+  relayEndpoint(): Promise<Result<RelayEndpoint | null, ConnectionFailure>>;
+  fetch(input: string, init: RequestInit): Promise<Response>;
+  openSocket(url: string, protocols: readonly string[], handlers: PlatformSocketHandlers): Promise<Result<PlatformSocket, RelayFailure>>;
+  onPresenceSample(listener: (sample: PresenceSample) => void): void;
+  onTrayCommand(listener: (command: TrayCommand) => void): void;
+  onCloseRequested(listener: () => void): void;
+  onSecondInstance(listener: () => void): void;
+  showWindow(focus: boolean): Promise<void>;
+  hideWindow(): Promise<void>;
+  setTrayTitle(title: string): Promise<void>;
+  notify(notice: AttentionNotice): Promise<void>;
+  openExternal(url: string): Promise<Result<true, "open-failed">>;
+  openOrcaApp(appPath: string): Promise<Result<true, OrcaFailure>>;
+  openModelsFolder(): Promise<Result<true, ModelFolderFailure>>;
+  copyText(text: string): Promise<boolean>;
+  quit(): Promise<void>;
+}
+
+export const PLATFORM_RULE = "画面の外の操作（通信・ウィンドウ・トレイ・通知・外部の画面を開く・在席の観測・接続の設定）は PlatformPort だけを通す。src/renderer/platform/tauri.ts が Tauri の実装（デスクトップは presence・tray・localRelay・openOrcaApp・windowControl が true で、openModelsFolder は接続の設定の mode が local の時だけ true。capabilities() は起動の時と saveConnection が成功した時に読み直した接続の設定から返す。モバイルはすべて false）、src/renderer/platform/web.ts が E2E 用の実装（ブラウザの fetch と WebSocket。接続先はページの URL のフラグメントの relay と token。capabilities は presence と windowControl だけ true で、在席の観測とウィンドウの操作はテストのフック window.__camerinTest から与え、記録する）。どちらを使うかはビルドの定数 __CAMERIN_PLATFORM__（tauri か web）で決め、tauri のビルドに web.ts を含めない。capabilities が false の操作は呼ばず、その操作の部品（トレイの題、フォルダを開くボタン、Orca を開くボタン、在席による表示と非表示）を置かない。openExternal は https: の URL だけを開く。デスクトップの在席は、Rust 側が PRESENCE_TIMING.pollIntervalMs ごとに PresenceSample（idleSeconds は ioreg の IOHIDSystem の HIDIdleTime を秒にしたもの、locked は ioreg の IOConsoleUsers の CGSSessionScreenIsLocked、onBattery は pmset -g batt が Battery Power を含むか）を送り、画面が PRESENCE_TRANSITIONS で遷移を決めて showWindow・hideWindow を呼び、在席を RoomApi.sendPresence で中継サーバーへ送る。前の PresenceSample を受けた時から壁時計で PRESENCE_SUSPEND_GAP_MS を超えて次の PresenceSample が届いたら（機械のスリープからの復帰）、その sample を当てる前に suspend の遷移を当てる。ウィンドウを隠している間も画面の処理が止まらないよう、Tauri のウィンドウの backgroundThrottling を disabled にする。モバイルとウィンドウが見えている間の在席は、ページが見えていれば manual、見えなければ hidden。トレイの open は open-manual、close は close、quit は PlatformPort.quit。ウィンドウを閉じる操作（閉じるボタンと Cmd+Q）は onCloseRequested で close として扱い、アプリを終えない。2 つ目の起動と、macOS で Dock のアイコンを押した時（RunEvent::Reopen）は、どちらも onSecondInstance で open-manual" as const;
+
 export const FORBIDDEN_IMPORTS = ["@babylonjs/", "babylonjs", "three", "@pixi/", "pixi.js", "pixi-live2d-display", "phaser", "playcanvas", "ogl", "regl", "twgl.js", "meshoptimizer", "@gltf-transform/"] as const;
 
 export const FORBIDDEN_IMPORT_RULE = "FORBIDDEN_IMPORTS の値が / で終わる時は、import の指定子がその値で始まれば一致。それ以外は、指定子がその値と同じか、その値 + / で始まれば一致。src と scripts のどの層も、一致する import を持たない。renderer の描画は WebGL2RenderingContext を直接使う" as const;
@@ -1589,15 +1832,35 @@ export const UI_MARKS = {
   modelReload: "model-reload",
   modelFolder: "model-folder",
   modelFolderOpen: "model-folder-open",
+  splitList: "split-list",
+  splitDetail: "split-detail",
+  splitBack: "split-back",
+  chatPaneForm: "chat-pane-form",
+  chatPaneInput: "chat-pane-input",
+  chatPaneSend: "chat-pane-send",
+  newsDetail: "news-detail",
+  newsReact: "news-react",
+  newsOpenLink: "news-open-link",
+  noticeSelect: "notice-select",
+  noticeDetail: "notice-detail",
+  relayBanner: "relay-banner",
+  connectionForm: "connection-form",
+  connectionMode: "connection-mode",
+  connectionUrl: "connection-url",
+  connectionToken: "connection-token",
+  connectionSave: "connection-save",
+  connectionStatus: "connection-status",
 } as const;
+
+export const CONNECTION_TAB_RULE = "設定のパネルの connection のタブは、ほかのタブと別の form（目印 connection-form）で、接続先の種類（目印 connection-mode。capabilities().localRelay が true の端末だけ local と remote の 2 つ、false の端末は remote だけ）、URL の入力（目印 connection-url。mode が remote の時だけ）、トークンの入力（目印 connection-token。type は password。mode が remote の時だけ）、保存のボタン（目印 connection-save）、いまの接続の状態（目印 connection-status。RelayConnectionState を UI_MESSAGES の connection の文にしたもの）を置く。保存で PlatformPort.saveConnection を呼び、成功したら接続を開き直し、失敗したら失敗コードを UI_MESSAGES の文にして connection-status に出す。接続が not-configured か unauthorized の間は、設定のパネルをこのタブで開いた状態にし、ほかのパネルとメニューは開けない。保存が成功したら、capabilities() と接続の状態を読み直して描き直す。画面の起動は 2 つに分ける。パネル・接続の帯・設定のパネルはすぐに組む。最初のモデルの一覧と描くモデルの読み込み、clientReady、キャラクターの動きの開始は、接続が最初に open になった時に 1 回だけ行う（それまでは canvas に何も描かず、読み込みの失敗として扱わない。再読込と保存データの変更によるモデルの切り替えも、それまでは始めない。最初の読み込みは、その時点の保存データの settings.display.model で行う。clientReady が失敗しても、キャラクターの動きの開始へ進む）。2 回目以降に open になった時は、hello で保存データと接続の状態を置き換えるだけにする" as const;
 
 export const DEV_ENV = { assetRoot: "CHARACTER_ROOM_ASSET_ROOT", userData: "CHARACTER_ROOM_USER_DATA", orcaCli: "CHARACTER_ROOM_ORCA_CLI", rule: "app.isPackaged が false の時だけ読む" } as const;
 
 export type Json = string | number | boolean | null | readonly Json[] | { readonly [key: string]: Json };
 
-export const UI_MESSAGES = { sceneFailed: "お部屋を読み込めませんでした。", weatherFailed: "天気を取得できませんでした。", weatherLoading: "天気を取得中", weatherRetry: "再試行", weatherRefresh: "更新", windowHide: "お部屋を閉じる", newsEmpty: "ニュースはまだありません。", outboxQueued: "送信待ち", outboxPulled: "回収済み", outboxAcked: "受領済み", openOrca: "Orca を開く", weatherFailedShort: "取得失敗", chatPlaceholder: "Orca へメッセージを送る", chatNoDestination: "送り先のチャットがありません", chatSend: "送信", chatSendFailed: "送れませんでした。Orca の状態を確かめてください。", chatUntitled: "無題のチャット", chatHome: "ホーム", chatEmpty: "まだ会話がありません。", todoButton: "Todo", todoEmpty: "Todo はまだありません。", todoSend: "Orca ホームチャットへ送る", todoSent: "送信済み", todoSendFailed: "Todo を送れませんでした。", answerFailed: "回答を送れませんでした。", postalInvalid: "郵便番号は 7 桁の数字で入れてください。", postalNotFound: "該当する郵便番号がありません。都道府県から選んでください。", postalFailed: "検索できませんでした。都道府県から選んでください。", postalSearching: "検索中", prefectureNone: "都道府県を選ぶ", ttsEngineAivis: "AivisSpeech", ttsEngineIrodori: "Irodori-TTS", ttsDownload: "ダウンロード（約 1.7 GB）", ttsCancel: "取り消す", ttsRemove: "削除して容量を空ける", ttsRemoveConfirm: "もう一度押すと、実行ファイルとモデルを削除します", ttsConsent: "利用の条件に同意する", ttsUnsupported: "この機械では自動ダウンロードに対応していません。実行ファイルとモデルのパスを指定すると使えます。", ttsEthics: "Irodori-TTS の利用の条件: 本人の同意なく声をまねること、人をだます音声を作ることは禁じられています。", ttsLicense: "speech.cpp と Irodori-TTS のモデルは MIT License、irodori-cpu は Apache License 2.0 です。", modelLabel: "モデル・衣装", modelReload: "再読込", modelFolderGuide: "自分のモデルや衣装は、次のフォルダに 1 体ずつフォルダを作って置きます:", modelFolderOpen: "フォルダを開く", modelFolderFailed: "フォルダを開けませんでした。", modelFallback: "選んだモデルを読み込めなかったので、いつものモデルで表示しています。", modelShowing: "表示中: ", modelFallbackStatus: "選んだモデルを読み込めないため、既定のモデルで表示しています: ", modelUserSuffix: "（追加）", modelMissing: "見つからないモデル: ", voiceToggleOn: "読み上げをオフにする", voiceToggleOff: "読み上げをオンにする", ttsTest: "試し聞き", ttsTestRunning: "音声を用意しています。", ttsTestPlayed: "次のエンジンで再生しました: ", ttsTestFailed: "音声を出せませんでした。エンジンの導入状態やパスを確認してください。", ttsTestMuted: "読み上げがオフのため、音声を出しませんでした。", ttsTestSaveFailed: "設定を保存できなかったため、試し聞きできませんでした。" } as const;
+export const UI_MESSAGES = { sceneFailed: "お部屋を読み込めませんでした。", weatherFailed: "天気を取得できませんでした。", weatherLoading: "天気を取得中", weatherRetry: "再試行", weatherRefresh: "更新", windowHide: "お部屋を閉じる", newsEmpty: "ニュースはまだありません。", outboxQueued: "送信待ち", outboxPulled: "回収済み", outboxAcked: "受領済み", openOrca: "Orca を開く", weatherFailedShort: "取得失敗", chatPlaceholder: "Orca へメッセージを送る", chatNoDestination: "送り先のチャットがありません", chatSend: "送信", chatSendFailed: "送れませんでした。Orca の状態を確かめてください。", chatUntitled: "無題のチャット", chatHome: "ホーム", chatEmpty: "まだ会話がありません。", todoButton: "Todo", todoEmpty: "Todo はまだありません。", todoSend: "Orca ホームチャットへ送る", todoSent: "送信済み", todoSendFailed: "Todo を送れませんでした。", answerFailed: "回答を送れませんでした。", postalInvalid: "郵便番号は 7 桁の数字で入れてください。", postalNotFound: "該当する郵便番号がありません。都道府県から選んでください。", postalFailed: "検索できませんでした。都道府県から選んでください。", postalSearching: "検索中", prefectureNone: "都道府県を選ぶ", ttsEngineAivis: "AivisSpeech", ttsEngineIrodori: "Irodori-TTS", ttsDownload: "ダウンロード（約 1.7 GB）", ttsCancel: "取り消す", ttsRemove: "削除して容量を空ける", ttsRemoveConfirm: "もう一度押すと、実行ファイルとモデルを削除します", ttsConsent: "利用の条件に同意する", ttsUnsupported: "この機械では自動ダウンロードに対応していません。実行ファイルとモデルのパスを指定すると使えます。", ttsEthics: "Irodori-TTS の利用の条件: 本人の同意なく声をまねること、人をだます音声を作ることは禁じられています。", ttsLicense: "speech.cpp と Irodori-TTS のモデルは MIT License、irodori-cpu は Apache License 2.0 です。", modelLabel: "モデル・衣装", modelReload: "再読込", modelFolderGuide: "自分のモデルや衣装は、次のフォルダに 1 体ずつフォルダを作って置きます:", modelFolderOpen: "フォルダを開く", modelFolderFailed: "フォルダを開けませんでした。", modelFallback: "選んだモデルを読み込めなかったので、いつものモデルで表示しています。", modelShowing: "表示中: ", modelFallbackStatus: "選んだモデルを読み込めないため、既定のモデルで表示しています: ", modelUserSuffix: "（追加）", modelMissing: "見つからないモデル: ", voiceToggleOn: "読み上げをオフにする", voiceToggleOff: "読み上げをオンにする", ttsTest: "試し聞き", ttsTestRunning: "音声を用意しています。", ttsTestPlayed: "次のエンジンで再生しました: ", ttsTestFailed: "音声を出せませんでした。エンジンの導入状態やパスを確認してください。", ttsTestMuted: "読み上げがオフのため、音声を出しませんでした。", ttsTestSaveFailed: "設定を保存できなかったため、試し聞きできませんでした。", splitBack: "一覧へ戻る", splitEmpty: "項目を選んでください。", newsReact: "読み上げて反応する", newsOpenLink: "元の記事を開く", newsOpenFailed: "記事を開けませんでした。", noticeItemPrefix: "item #", relayDisconnected: "中継サーバーにつながっていません。再接続しています。", relayUnauthorized: "中継サーバーのトークンが違います。接続の設定を確かめてください。", connectionTab: "接続", connectionLocal: "この Mac の中継サーバー", connectionRemote: "別の機械の中継サーバー", connectionUrl: "中継サーバーの URL", connectionToken: "クライアントのトークン", connectionSave: "保存して接続", connectionStateConnecting: "接続しています", connectionStateOpen: "接続しています（正常）", connectionStateReconnecting: "再接続しています", connectionStateUnauthorized: "トークンが違います", connectionStateNotConfigured: "接続先が未設定です", connectionInvalidUrl: "URL は http:// か https:// で始まる、パスの無い形で入れてください。", connectionInvalidToken: "トークンは 43 文字の英数字と - _ で入れてください。", connectionLocalUnsupported: "この端末ではローカルの中継サーバーを使えません。", connectionIo: "接続の設定を保存できませんでした。", connectionLocalFailed: "ローカルの中継サーバーを起動できませんでした。" } as const;
 
-export const SETTINGS_TAB_IDS = ["weather", "voice", "display", "news", "mcp", "orca"] as const;
+export const SETTINGS_TAB_IDS = ["weather", "voice", "display", "news", "mcp", "orca", "connection"] as const;
 export type SettingsTabId = (typeof SETTINGS_TAB_IDS)[number];
 
 export const TTS_PHASE_MESSAGES: Readonly<Record<TtsInstallPhase, string>> = { unsupported: "未対応", absent: "未導入", "downloading-runtime": "実行ファイルを取得中", "downloading-model": "モデルを取得中", verifying: "検証中", ready: "導入済み", failed: "失敗" } as const;

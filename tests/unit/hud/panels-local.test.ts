@@ -9,6 +9,7 @@ import {
   NEWS_FEED,
   PANEL_IDS,
   POSTAL,
+  SETTINGS_TAB_IDS,
   STORE_LIMITS,
   TTS_FAILURE_MESSAGES,
   TTS_PHASE_MESSAGES,
@@ -552,7 +553,7 @@ const selectedTabs = (host: ParentNode): readonly (string | null)[] =>
   Array.from(host.querySelectorAll('[role="tab"][aria-selected="true"]'), (tab) => tab.getAttribute(UI_ATTRIBUTE));
 
 describe("設定のパネル: タブ", () => {
-  it("th-settings-tabs: 見出しは 天気・音声・表示・ニュース・MCP・Orca の 6 つのタブで、各タブは aria-controls で tabpanel を指し、tabpanel は aria-labelledby でタブを指す", () => {
+  it("th-settings-tabs: 見出しは 天気・音声・表示・ニュース・MCP・Orca・接続 の 7 つのタブで、各タブは aria-controls で tabpanel を指し、tabpanel は aria-labelledby でタブを指す", () => {
     const { host, heading } = mount("settings");
     const tabs = Array.from(heading?.querySelectorAll('[role="tab"]') ?? []);
     const links = tabs.map((tab) => {
@@ -568,9 +569,9 @@ describe("設定のパネル: タブ", () => {
       links,
       fieldsets: host.querySelectorAll("fieldset, legend, .panel-fieldset").length,
     }).toEqual({
-      labels: ["天気", "音声", "表示", "ニュース", "MCP", "Orca"],
-      marks: TAB_ORDER.map((tab) => `${UI_MARKS.settingsTabPrefix}${tab}`),
-      links: TAB_ORDER.map(() => ({ role: "tabpanel", back: true })),
+      labels: ["天気", "音声", "表示", "ニュース", "MCP", "Orca", "接続"],
+      marks: SETTINGS_TAB_IDS.map((tab) => `${UI_MARKS.settingsTabPrefix}${tab}`),
+      links: SETTINGS_TAB_IDS.map(() => ({ role: "tabpanel", back: true })),
       fieldsets: 0,
     });
   });
@@ -641,17 +642,17 @@ describe("設定のパネル: タブ", () => {
     tabOf(host, "weather")?.focus();
     pressTabKey(tabOf(host, "weather"), "ArrowLeft");
     const wrapped = focused();
-    pressTabKey(tabOf(host, "orca"), "ArrowRight");
+    pressTabKey(tabOf(host, "connection"), "ArrowRight");
     const forward = focused();
     pressTabKey(tabOf(host, "weather"), "End");
     const end = focused();
-    pressTabKey(tabOf(host, "orca"), "Home");
+    pressTabKey(tabOf(host, "connection"), "Home");
     expect({ wrapped, forward, end, home: focused(), calls: selectSettingsTab.mock.calls.map(([tab]) => tab), shown: shownTabpanels(host) }).toEqual({
-      wrapped: `${UI_MARKS.settingsTabPrefix}orca`,
+      wrapped: `${UI_MARKS.settingsTabPrefix}connection`,
       forward: `${UI_MARKS.settingsTabPrefix}weather`,
-      end: `${UI_MARKS.settingsTabPrefix}orca`,
+      end: `${UI_MARKS.settingsTabPrefix}connection`,
       home: `${UI_MARKS.settingsTabPrefix}weather`,
-      calls: ["orca", "weather", "orca", "weather"],
+      calls: ["connection", "weather", "connection", "weather"],
       shown: [`${UI_MARKS.settingsTabpanelPrefix}weather`],
     });
   });
