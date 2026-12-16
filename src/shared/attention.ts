@@ -1,5 +1,5 @@
-import { SYSTEM_NOTIFICATION_KINDS, TRAY } from "../../contract/types";
-import type { NoticeKind, OrcaLinkState, PresenceMode, StoreData } from "../../contract/types";
+import { SYSTEM_NOTIFICATION_KINDS, TRAY } from "../contract/types";
+import type { NoticeKind, OrcaLinkState, PresenceMode, StoreData } from "../contract/types";
 
 export const unreadCount = (store: StoreData): number =>
   store.orca.notices.filter((notice) => !notice.read).length +

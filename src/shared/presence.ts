@@ -1,5 +1,5 @@
-import { PRESENCE_TIMING, PRESENCE_TRANSITIONS } from "../../contract/types";
-import type { PresenceEffect, PresenceEvent, PresenceState } from "../../contract/types";
+import { PRESENCE_TIMING, PRESENCE_TRANSITIONS } from "../contract/types";
+import type { PresenceEffect, PresenceEvent, PresenceState } from "../contract/types";
 
 export const classifyIdleSample = (idleSec: number, locked: boolean): PresenceEvent => {
   if (locked) return "locked";

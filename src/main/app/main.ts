@@ -37,7 +37,9 @@ import type {
   StoreData,
 } from "../../contract/types";
 import { APP_DISPLAY_NAME } from "../../shared/app-identity";
+import { shouldSystemNotify, trayTitleFor } from "../../shared/attention";
 import { isStoreData } from "../../shared/guards/store";
+import { classifyIdleSample, reducePresence } from "../../shared/presence";
 import { createAivisEngine } from "../adapters/aivis-engine";
 import { spawnEngine } from "../adapters/engine-process";
 import { createFileStore } from "../adapters/file-store";
@@ -57,7 +59,6 @@ import { createTray } from "../adapters/tray";
 import { createTtsInstallFiles } from "../adapters/tts-install-files";
 import { createVoiceFiles } from "../adapters/voice-files";
 import { registerIpc } from "../ipc/register";
-import { shouldSystemNotify, trayTitleFor } from "../services/attention";
 import { createEngineLifecycle } from "../services/engine-lifecycle";
 import { cachedFeed } from "../services/feed-cache";
 import { createSynthesis, parseWorkerLine, synthesizeLine, workerArgs } from "../services/irodori-protocol";
@@ -66,7 +67,6 @@ import { createOrcaCliSync } from "../services/orca-cli-sync";
 import { createLinkTracker } from "../services/orca-link";
 import { createOrcaSend } from "../services/orca-send";
 import { pullOutbox } from "../services/outbox";
-import { classifyIdleSample, reducePresence } from "../services/presence";
 import { createSpeechService } from "../services/speech";
 import { countOpenSchedule, resolveLine } from "../services/speech-lines";
 import { createStoreService } from "../services/store-service";

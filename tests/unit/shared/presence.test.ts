@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PresenceState } from "../../../src/contract/types";
-import { classifyIdleSample, reducePresence } from "../../../src/main/services/presence";
+import { classifyIdleSample, reducePresence } from "../../../src/shared/presence";
 
 const auto: PresenceState = { mode: "auto", intent: "autonomous" };
 const manual: PresenceState = { mode: "manual", intent: "attentive" };
