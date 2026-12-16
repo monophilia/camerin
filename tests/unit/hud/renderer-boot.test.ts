@@ -544,7 +544,7 @@ const createApi = (
 ) => {
   const requests: SpeechTrigger[] = [];
   const mutations: StoreMutation[] = [];
-  const calls = { mcpInfo: 0, clientReady: 0, modelList: 0 };
+  const calls = { mcpInfo: 0, clientReady: 0, modelList: 0, newsRaw: 0 };
   const assets: string[] = [];
   const sentPresence: PresenceMode[] = [];
   const connection = { current: initial.connection };
@@ -626,7 +626,10 @@ const createApi = (
       await gating.weatherGate;
       return weather.reply;
     },
-    newsRaw: async () => ({ ok: true, value: [{ url: "https://example.com/feed", xml: RSS }] }),
+    newsRaw: async () => {
+      calls.newsRaw += 1;
+      return { ok: true, value: [{ url: "https://example.com/feed", xml: RSS }] };
+    },
     mcpInfo: async () => {
       calls.mcpInfo += 1;
       return { ok: true, value: mcp.current };
@@ -2796,6 +2799,57 @@ describe("renderer の組み立て: 中継サーバーとの接続と起動の 2
       modelList: 1,
       bootCalls: [MINI_ENTRY.rootUrl],
       stage: STAGE_STATE.ready,
+    });
+  });
+
+  it("tw-boot: 最初の open の前に開いた設定のパネルは、open で mcpInfo を読み直して描き直す。2 回目以降の open では読み直さない", async () => {
+    const { api } = await boot({ connection: "connecting" });
+    const mcpUrl = (): string | null => document.querySelector(".mcp-url")?.textContent ?? null;
+    click("launcher:settings");
+    await sleep(20);
+    const before = { url: mcpUrl(), calls: api.calls.mcpInfo };
+    api.mcp.current = { state: "listening", url: "http://127.0.0.1:47822/mcp", token: "token-1" };
+    api.emit.connection("open");
+    await sleep(20);
+    const opened = { url: mcpUrl(), calls: api.calls.mcpInfo };
+    api.emit.connection("reconnecting");
+    api.emit.connection("open");
+    await sleep(20);
+    expect({ before, opened, reopened: api.calls.mcpInfo }).toEqual({
+      before: { url: "http://127.0.0.1:47821/mcp", calls: 1 },
+      opened: { url: "http://127.0.0.1:47822/mcp", calls: 2 },
+      reopened: 2,
+    });
+  });
+
+  it("tw-boot: 最初の open の前に開いたニュースのパネルは、open で newsRaw を読み直す", async () => {
+    const { api } = await boot({ connection: "connecting" });
+    click("launcher:news");
+    await sleep(20);
+    const before = api.calls.newsRaw;
+    api.emit.connection("open");
+    await sleep(20);
+    expect({ before, after: api.calls.newsRaw }).toEqual({ before: 1, after: 2 });
+  });
+
+  it("tw-boot: 最初の open の前に開いていないパネルの情報は、open で読みに行かない", async () => {
+    const { api } = await boot({ connection: "connecting" });
+    api.emit.connection("open");
+    await sleep(20);
+    expect({ mcpInfo: api.calls.mcpInfo, newsRaw: api.calls.newsRaw }).toEqual({ mcpInfo: 0, newsRaw: 0 });
+  });
+
+  it("tw-boot: connecting の間は手動で表示しても天気を取らず、取得中の表示のまま。最初の open で取ってウィジェットに出す", async () => {
+    const { api } = await boot({ connection: "connecting", presence: MANUAL });
+    const label = (): string | null => mark(UI_MARKS.weatherWidget)?.getAttribute("aria-label") ?? null;
+    await sleep(20);
+    const before = { calls: api.weather.calls.length, label: label() };
+    api.emit.connection("open");
+    await sleep(20);
+    expect({ before, calls: api.weather.calls, city: widgetCity() }).toEqual({
+      before: { calls: 0, label: UI_MESSAGES.weatherLoading },
+      calls: [false],
+      city: WEATHER_VIEW.city,
     });
   });
 

@@ -119,10 +119,21 @@ const start = async (endpoint: RelayEndpoint | null, prepare: (fake: FakePlatfor
   fake.respond.current = async (request) => relayApp().request(request);
   prepare(fake);
   const client = await createRelayClient({ platform: fake.platform, timers: clock.timers });
+  await settle();
   const states: RelayConnectionState[] = [];
   client.api.onConnectionChanged((state) => states.push(state));
-  await settle();
   return { fake, clock, client, api: client.api, states };
+};
+
+const startHeld = async () => {
+  const fake = createFakePlatform(ENDPOINT);
+  const clock = createFakeTimers();
+  fake.respond.current = async (request) => relayApp().request(request);
+  fake.holdEndpoint.current = true;
+  const created = await Promise.race([createRelayClient({ platform: fake.platform, timers: clock.timers }), settle().then(() => null)]);
+  const states: RelayConnectionState[] = [];
+  created?.api.onConnectionChanged((state) => states.push(state));
+  return { fake, clock, created, states };
 };
 
 afterEach(() => {
@@ -513,6 +524,61 @@ describe("tb-reconnect-endpoint", () => {
     expect(fake.openCalls.current).toBe(0);
     expect(fake.requests).toEqual([]);
     expect(states).toEqual(["not-configured"]);
+  });
+
+  it("接続先の読み出しが返らない間も createRelayClient は返り、登録で connecting を 1 回受ける。その間の api は relay-unreachable で要求を出さず、unauthorized にも開き直しの予約にもならない。読み出しが返るとソケットを開き、hello で open", async () => {
+    const { fake, clock, created, states } = await startHeld();
+    expect(created).not.toBeNull();
+
+    const during = await created?.api.storeSnapshot();
+    await clock.advance(RELAY_CLIENT.reconnectMaxMs);
+    const whileReading = { during, states: [...states], requests: fake.requests.length, opens: fake.openCalls.current, delays: [...clock.delays] };
+    fake.heldEndpoints[0]?.();
+    await settle();
+    fake.sockets[0]?.receive(HELLO);
+
+    expect(whileReading).toEqual({ during: { ok: false, code: "relay-unreachable" }, states: ["connecting"], requests: 0, opens: 0, delays: [] });
+    expect(fake.sockets.map((socket) => socket.url)).toEqual(["ws://127.0.0.1:47821/api/v1/events"]);
+    expect(states).toEqual(["connecting", "open"]);
+  });
+
+  it("作成の時に始めた接続先の読み出しが reconnect の後に返っても捨て、新しい接続先を使う", async () => {
+    const { fake, created, states } = await startHeld();
+    expect(created).not.toBeNull();
+
+    fake.endpoint.current = NEW_ENDPOINT;
+    const current = created?.reconnect();
+    fake.heldEndpoints[1]?.();
+    await current;
+    await settle();
+    fake.heldEndpoints[0]?.();
+    await settle();
+    fake.sockets[0]?.receive(HELLO);
+    await created?.api.storeSnapshot();
+
+    expect(fake.sockets.map((socket) => socket.url)).toEqual(["ws://192.168.0.120:47821/api/v1/events"]);
+    expect(fake.requests.map((request) => request.url)).toEqual(["http://192.168.0.120:47821/api/v1/store"]);
+    expect(states.at(-1)).toBe("open");
+  });
+
+  it("reconnect で接続先を読み出している間の api は relay-unreachable で、前の接続先へ要求を出さず、unauthorized にしない", async () => {
+    const { fake, client, api, states } = await start(ENDPOINT);
+    fake.sockets[0]?.receive(HELLO);
+    fake.holdEndpoint.current = true;
+    fake.respond.current = async () => new Response(null, { status: 401 });
+
+    const reconnecting = client.reconnect();
+    const during = await api.storeSnapshot();
+    const whileReading = { during, requests: fake.requests.length, state: states.at(-1) };
+    fake.respond.current = async (request) => relayApp().request(request);
+    fake.heldEndpoints[0]?.();
+    await reconnecting;
+    await settle();
+    fake.sockets[1]?.receive(HELLO);
+
+    expect(whileReading).toEqual({ during: { ok: false, code: "relay-unreachable" }, requests: 0, state: "connecting" });
+    expect(states).not.toContain("unauthorized");
+    expect(states.at(-1)).toBe("open");
   });
 
   it("reconnect は接続先を読み直し、古いソケットを閉じ、以後の api を新しい baseUrl とトークンで呼び、閉じたソケットの知らせを捨てる", async () => {

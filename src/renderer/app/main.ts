@@ -734,9 +734,21 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     draw("settings", null);
   };
 
+  const rereadOpenPanel = (): Promise<void> => {
+    switch (shell.openedPanel()) {
+      case "settings":
+        return redrawForStore(true);
+      case "news":
+        return refreshNews();
+      default:
+        return Promise.resolve();
+    }
+  };
+
   const goLive = async (): Promise<void> => {
     if (liveStarted.current) return;
     liveStarted.current = true;
+    void rereadOpenPanel();
     const started = await session.apply(store.current.settings.display.model, false);
     const runtime = character.current ?? mountRuntime(null);
     if (started === "failed") {

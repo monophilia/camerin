@@ -363,6 +363,7 @@ export const createRelayClient = async (deps: { platform: PlatformPort; timers: 
     const generation = generationRef.current;
     const socket = socketRef.current;
     socketRef.current = null;
+    connectionRef.current = null;
     socket?.close();
     stopRetry();
     delayRef.current = RELAY_CLIENT.reconnectInitialMs;
@@ -417,6 +418,6 @@ export const createRelayClient = async (deps: { platform: PlatformPort; timers: 
     onAttention: (listener) => void attentionListeners.add(listener),
   };
 
-  await reconnect();
+  void reconnect();
   return { api, reconnect };
 };

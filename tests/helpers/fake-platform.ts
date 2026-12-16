@@ -19,8 +19,11 @@ export type FakeSocket = {
   readonly drop: () => void;
 };
 
+export type PlatformReceiver = "presence-sample" | "tray-command" | "close-requested" | "second-instance";
+
 export type FakePlatform = {
   readonly platform: PlatformPort;
+  readonly receivers: PlatformReceiver[];
   readonly endpoint: { current: RelayEndpoint | null };
   readonly respond: { current: (request: Request) => Promise<Response> };
   readonly socketOpens: { current: boolean };
@@ -58,8 +61,9 @@ export const settle = async (rounds = SETTLE_ROUNDS): Promise<void> => {
   return rounds > 1 ? settle(rounds - 1) : undefined;
 };
 
-export const createFakePlatform = (initial: RelayEndpoint | null): FakePlatform => {
+export const createFakePlatform = (initial: RelayEndpoint | null, capabilities: Partial<PlatformCapabilities> = {}): FakePlatform => {
   const endpoint: { current: RelayEndpoint | null } = { current: initial };
+  const receivers: PlatformReceiver[] = [];
   const respond: FakePlatform["respond"] = { current: async () => new Response(null, { status: 404 }) };
   const socketOpens = { current: true };
   const openCalls = { current: 0 };
@@ -96,7 +100,7 @@ export const createFakePlatform = (initial: RelayEndpoint | null): FakePlatform 
 
   const platform: PlatformPort = {
     kind: "web",
-    capabilities: () => NO_CAPABILITIES,
+    capabilities: () => ({ ...NO_CAPABILITIES, ...capabilities }),
     loadConnection: async () => ({ ok: true, value: null }),
     saveConnection: async () => ({ ok: true, value: true }),
     relayEndpoint: () => {
@@ -122,10 +126,10 @@ export const createFakePlatform = (initial: RelayEndpoint | null): FakePlatform 
         opens ? ({ ok: true, value: attach(url, protocols, handlers) } as const) : ({ ok: false, code: "relay-unreachable" } as const),
       );
     },
-    onPresenceSample: () => undefined,
-    onTrayCommand: () => undefined,
-    onCloseRequested: () => undefined,
-    onSecondInstance: () => undefined,
+    onPresenceSample: () => void receivers.push("presence-sample"),
+    onTrayCommand: () => void receivers.push("tray-command"),
+    onCloseRequested: () => void receivers.push("close-requested"),
+    onSecondInstance: () => void receivers.push("second-instance"),
     showWindow: async () => undefined,
     hideWindow: async () => undefined,
     setTrayTitle: async () => undefined,
@@ -137,7 +141,7 @@ export const createFakePlatform = (initial: RelayEndpoint | null): FakePlatform 
     quit: async () => undefined,
   };
 
-  return { platform, endpoint, respond, socketOpens, openCalls, holdEndpoint, heldEndpoints, holdSocket, heldSockets, requests, sockets };
+  return { platform, receivers, endpoint, respond, socketOpens, openCalls, holdEndpoint, heldEndpoints, holdSocket, heldSockets, requests, sockets };
 };
 
 type PendingTimer = { readonly handle: number; readonly at: number; readonly cb: () => void };
