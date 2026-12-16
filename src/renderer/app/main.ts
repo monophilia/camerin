@@ -2,8 +2,6 @@ import { EMPTY_STORE, HUD_LAYOUT, LAUNCHER_ITEMS, STAGE_STATE, UI_ATTRIBUTE, UI_
 import type {
   AudioPort,
   McpInfo,
-  ORCA_ONLY_UI,
-  OrcaData,
   OrcaLinkState,
   PanelId,
   PlaceCandidate,
@@ -77,8 +75,6 @@ const POSTAL_LOOKUP_THREW: Result<readonly PlaceCandidate[], PostalFailure | Rel
 const VOICE_TEST_IDLE: VoiceTestState = { phase: "idle" };
 const VOICE_TEST_RUNNING: VoiceTestState = { phase: "running" };
 const VOICE_TEST_UNAVAILABLE: VoiceTestState = { phase: "unavailable" };
-
-const ORCA_OPEN_MARK: (typeof ORCA_ONLY_UI)[number] = "orca-open-button";
 
 const LOCKED_CONNECTIONS: readonly RelayConnectionState[] = ["not-configured", "unauthorized"];
 
@@ -311,11 +307,6 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const panelFrame = (): HTMLElement | null =>
     deps.hudRoot.querySelector<HTMLElement>(`[${UI_ATTRIBUTE}="${UI_MARKS.panel}"]`);
 
-  const dropUnavailableParts = (): void => {
-    if (platform.capabilities().openOrcaApp) return;
-    for (const element of deps.hudRoot.querySelectorAll(`[${UI_ATTRIBUTE}="${ORCA_OPEN_MARK}"]`)) element.remove();
-  };
-
   const syncWatch = (): void => {
     const wanted = shell.openedPanel() === "chat" ? selectedChat.current : null;
     if (wanted === watchedChat.current) return;
@@ -413,6 +404,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
               narrow: isNarrow(),
               selectedNoticeId: selectedNotice.current,
               noticeDetailOpen: noticeDetailOpen.current,
+              canOpenOrca: platform.capabilities().openOrcaApp,
             },
             orcaActions,
           ),
@@ -445,7 +437,6 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     staleDrafts.current = new Set();
     const content = contentOf(panel);
     shell.openPanel(panel, content.body, content.heading);
-    dropUnavailableParts();
     const frame = panelFrame();
     if (kept !== null && frame !== null) restorePanelState(frame, kept);
     if (panel === "settings" && frame !== null) syncSettingsPanel(frame);
@@ -636,7 +627,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
       void session.apply(next.settings.display.model, false);
     }
     refreshChatBar();
-    renderStack(next.orca, link.current);
+    itemStack.render(next.orca, link.current);
     launcher.setBadge(unreadNotices(next));
     presence.updateTray(next, link.current);
     void redrawForStore(mcpSettingsChanged(previous, next));
@@ -648,7 +639,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     presence.updateTray(store.current, state);
     launcher.setLink(state);
     refreshChatBar();
-    renderStack(store.current.orca, state);
+    itemStack.render(store.current.orca, state);
     const opened = shell.openedPanel();
     if (state === "disconnected" && opened !== null && isOrcaPanel(opened)) shell.closePanel();
     if (opened === "todo") void redrawForStore(false);
@@ -664,11 +655,6 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     character.current?.applyPresence(notice);
     pushModelNotice();
     syncWeatherVisibility();
-  };
-
-  const renderStack = (orca: OrcaData, state: OrcaLinkState): void => {
-    itemStack.render(orca, state);
-    dropUnavailableParts();
   };
 
   const banner = deps.hudRoot.ownerDocument.createElement("div");
@@ -778,6 +764,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     answer: (questionId, selected, freeText) =>
       deliveredOnce(`question:${questionId}`, () => api.orcaAnswer({ questionId, selected, freeText }), UI_MESSAGES.answerFailed),
     openOrca: orcaActions.openOrca,
+    canOpenOrca: platform.capabilities().openOrcaApp,
     onHeight: (px) => {
       stackHeight.current = px;
       applyInsets();
