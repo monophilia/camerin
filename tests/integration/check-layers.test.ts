@@ -187,6 +187,19 @@ describe("層の向きと import の検査", () => {
     expect(result.output).toContain("scripts/tool.ts:2");
   });
 
+  it("tl-type-only: renderer.bridge は main.http を import type で読めて、値の import は「型だけ読める」を出して exit 1", () => {
+    const base = { "src/main/http/y.ts": ["export type A = { readonly id: string };"] };
+    const typeOnlyRun = run(
+      makeRoot({ ...base, "src/renderer/bridge/x.ts": ['import type { A } from "../../main/http/y";'] }),
+    );
+    const valueRun = run(makeRoot({ ...base, "src/renderer/bridge/x.ts": ['import { A } from "../../main/http/y";'] }));
+
+    expect(typeOnlyRun.exitCode).toBe(0);
+    expect(valueRun.exitCode).toBe(1);
+    expect(valueRun.output).toContain("src/renderer/bridge/x.ts:1");
+    expect(valueRun.output).toContain("型だけ読める");
+  });
+
   it.each([
     { name: "存在しない --root", target: () => join(makeRoot({}), "missing") },
     { name: ".ts ファイルが 1 つも無い --root", target: () => makeRoot({ "README.md": ["# readme"] }) },
