@@ -1,6 +1,6 @@
 import type { Locator } from "@playwright/test";
 import { LAUNCHER_ITEMS, UI_MARKS } from "../../../src/contract/types";
-import type { PanelId } from "../../../src/contract/types";
+import type { PanelId, SettingsTabId } from "../../../src/contract/types";
 import { expect, ui } from "./room";
 import type { Room } from "./room";
 
@@ -22,6 +22,14 @@ export const openPanel = async (room: Room, id: PanelId): Promise<Locator> => {
   await page.locator(ui(`${UI_MARKS.launcherItemPrefix}${id}`)).click();
   await expect(panel).toHaveAccessibleName(LAUNCHER_ITEMS[id].title);
   await expect(page.locator(ui(UI_MARKS.launcherMenu)).locator('[role="menuitem"]').first()).toHaveCSS("opacity", FULLY_TRANSPARENT);
+  return panel;
+};
+
+export const openSettingsTab = async (room: Room, tab: SettingsTabId): Promise<Locator> => {
+  const panel = await openPanel(room, "settings");
+  const button = room.page.locator(ui(`${UI_MARKS.settingsTabPrefix}${tab}`));
+  await button.click();
+  await expect(button).toHaveAttribute("aria-selected", "true");
   return panel;
 };
 

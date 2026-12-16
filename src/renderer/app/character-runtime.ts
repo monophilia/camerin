@@ -25,6 +25,8 @@ export type CharacterRuntime = {
   applyPresence(notice: PresenceNotice): void;
   requestSpeech(trigger: SpeechTrigger): void;
   pushSpeech(payload: SpeechPayload): void;
+  playSpeech(payload: SpeechPayload): void;
+  stopSpeech(): void;
   announce(text: string): void;
 };
 
@@ -105,6 +107,8 @@ export const createCharacterRuntime = (stage: StageHandles | null, deps: Runtime
     },
     requestSpeech: (trigger) => session.request(trigger),
     pushSpeech: (payload) => session.push(payload),
+    playSpeech: (payload) => session.play(payload),
+    stopSpeech: () => session.discard(),
     announce: (text) => session.announce(text),
   };
 };

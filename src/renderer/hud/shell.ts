@@ -42,6 +42,7 @@ export const createHudShell = (root: HTMLElement, clock: () => Date) => {
   const width: { current: number } = { current: HUD_LAYOUT.narrowBelowPx };
   const closedListeners: (() => void)[] = [];
   const todoListeners: (() => void)[] = [];
+  const voiceListeners: (() => void)[] = [];
 
   const clockElement = markedElement(doc, "div", UI_MARKS.clock);
   const dateElement = markedElement(doc, "div", UI_MARKS.date);
@@ -57,10 +58,23 @@ export const createHudShell = (root: HTMLElement, clock: () => Date) => {
     for (const listener of todoListeners) listener();
   });
 
+  const voiceButton = markedElement(doc, "button", UI_MARKS.voiceToggle);
+  voiceButton.setAttribute("type", "button");
+  voiceButton.addEventListener("click", () => {
+    for (const listener of voiceListeners) listener();
+  });
+
+  const setVoiceEnabled = (enabled: boolean): void => {
+    voiceButton.setAttribute("aria-pressed", String(enabled));
+    voiceButton.setAttribute("aria-label", enabled ? UI_MESSAGES.voiceToggleOn : UI_MESSAGES.voiceToggleOff);
+    voiceButton.replaceChildren(createIcon(doc, enabled ? "voice-on" : "voice-off"));
+  };
+  setVoiceEnabled(true);
+
   const weatherSlot = classedElement(doc, "weather-slot");
 
   const topBar = markedElement(doc, "div", UI_MARKS.topBar);
-  topBar.append(clockPill, todoButton, weatherSlot);
+  topBar.append(clockPill, todoButton, voiceButton, weatherSlot);
 
   const bubble = markedElement(doc, "div", UI_MARKS.bubble);
   bubble.setAttribute("role", "status");
@@ -90,14 +104,19 @@ export const createHudShell = (root: HTMLElement, clock: () => Date) => {
     for (const listener of closedListeners) listener();
   };
 
-  const createFrame = (panel: PanelId, content: readonly HTMLElement[]): HTMLElement => {
+  const titleHeading = (title: string): HTMLElement => {
+    const heading = doc.createElement("h2");
+    heading.append(doc.createTextNode(title));
+    return heading;
+  };
+
+  const createFrame = (panel: PanelId, content: readonly HTMLElement[], custom: HTMLElement | null): HTMLElement => {
     const { title } = LAUNCHER_ITEMS[panel];
     const frame = markedElement(doc, "section", UI_MARKS.panel);
     frame.setAttribute("role", "dialog");
     frame.setAttribute("aria-label", title);
 
-    const heading = doc.createElement("h2");
-    heading.append(doc.createTextNode(title));
+    const heading = custom ?? titleHeading(title);
     const closeButton = markedElement(doc, "button", UI_MARKS.panelClose);
     closeButton.setAttribute("type", "button");
     closeButton.setAttribute("aria-label", CLOSE_LABEL);
@@ -132,13 +151,17 @@ export const createHudShell = (root: HTMLElement, clock: () => Date) => {
     onTodoToggle(listener: () => void): void {
       todoListeners.push(listener);
     },
+    onVoiceToggle(listener: () => void): void {
+      voiceListeners.push(listener);
+    },
+    setVoiceEnabled,
     setBubble(text: string, speaking: boolean): void {
       setText(bubble, text);
       bubble.setAttribute("data-speaking", String(speaking));
     },
-    openPanel(panel: PanelId, content: readonly HTMLElement[]): void {
+    openPanel(panel: PanelId, content: readonly HTMLElement[], heading: HTMLElement | null = null): void {
       if (opened.current !== null) removeOpened(opened.current);
-      const frame = createFrame(panel, content);
+      const frame = createFrame(panel, content, heading);
       const backdrop = markedElement(doc, "div", UI_MARKS.panelBackdrop);
       backdrop.setAttribute("aria-hidden", "true");
       backdrop.addEventListener("click", closePanel);

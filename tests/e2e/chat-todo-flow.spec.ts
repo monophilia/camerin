@@ -2,7 +2,7 @@ import { readdir } from "node:fs/promises";
 import { ORCA_ONLY_UI, TODO_SEND, UI_MARKS, UI_MESSAGES } from "../../src/contract/types";
 import type { Json } from "../../src/contract/types";
 import { ORCA_FIXTURE } from "./helpers/fake-orca";
-import { LINK_WAIT_MS, closePanel, expandItemStack, openPanel, openTodoPanel, showRoom, waitForLink } from "./helpers/flow";
+import { LINK_WAIT_MS, closePanel, expandItemStack, openPanel, openSettingsTab, openTodoPanel, showRoom, waitForLink } from "./helpers/flow";
 import { expect, test, ui } from "./helpers/room";
 
 const TODO_TITLE = "牛乳を買う";
@@ -54,7 +54,7 @@ test("te-cli-link: 偽の CLI が在ると、MCP を呼ばなくても接続に�
   const listCalls = async (): Promise<number> => (await room.orca.calls()).filter(({ argv }) => argv.join(" ") === BOT_LIST_ARGV).length;
   const callsBefore = await listCalls();
   await closePanel(room);
-  const settings = await openPanel(room, "settings");
+  const settings = await openSettingsTab(room, "orca");
   await settings.locator('input[name="orca-bot-name"]').fill(ORCA_FIXTURE.bot);
   await settings.locator('button[name="save"]').click();
   await expect.poll(async () => (await listCalls()) > callsBefore, { timeout: RESYNC_WAIT_MS }).toBe(true);

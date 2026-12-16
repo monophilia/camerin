@@ -83,7 +83,7 @@ button:focus-visible {
   left: var(--top-edge);
   z-index: 10;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto minmax(auto, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto auto auto minmax(auto, 1fr);
   grid-template-rows: var(--top-h);
   column-gap: var(--top-gap);
   align-items: center;
@@ -155,9 +155,41 @@ button:focus-visible {
   height: var(--top-icon-size);
 }
 
+[data-ui="voice-toggle"] {
+  display: inline-flex;
+  grid-column: 4;
+  grid-row: 1;
+  align-items: center;
+  justify-content: center;
+  width: var(--top-h);
+  height: var(--top-h);
+  padding: 0;
+  border: 1px solid var(--glass-border);
+  border-radius: 50%;
+  background: var(--glass-bg);
+  box-shadow: var(--shadow-btn);
+  backdrop-filter: blur(14px);
+  color: var(--accent);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+[data-ui="voice-toggle"]:hover {
+  background: #fff;
+}
+
+[data-ui="voice-toggle"][aria-pressed="false"] {
+  color: var(--ink-muted);
+}
+
+[data-ui="voice-toggle"] svg {
+  width: var(--top-icon-size);
+  height: var(--top-icon-size);
+}
+
 .weather-slot {
   display: flex;
-  grid-column: 4;
+  grid-column: 5;
   grid-row: 1;
   align-items: center;
   justify-self: end;
@@ -605,7 +637,49 @@ button:focus-visible {
   font-weight: 700;
 }
 
+.settings-tabs {
+  display: flex;
+  flex: 1 1 auto;
+  gap: 0;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  white-space: nowrap;
+}
+
+.settings-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.settings-tabs [role="tab"] {
+  flex-shrink: 0;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.settings-tabs [role="tab"]:hover {
+  background: var(--accent-soft);
+}
+
+.settings-tabs [role="tab"][aria-selected="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.settings-tabs [role="tab"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 [data-ui="panel-close"] {
+  flex-shrink: 0;
   width: 30px;
   height: 30px;
   padding: 0;
@@ -860,14 +934,14 @@ button:focus-visible {
   gap: 8px;
 }
 
-.panel-fieldset {
+.panel-body [hidden] {
+  display: none;
+}
+
+.settings-tabpanel {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin: 0;
-  padding: 8px 12px 12px;
-  border: 1px solid var(--accent-border);
-  border-radius: 12px;
 }
 
 .panel-list {
@@ -958,10 +1032,6 @@ button:focus-visible {
   overflow-wrap: anywhere;
 }
 
-.panel-body > .panel-fieldset {
-  margin-bottom: 12px;
-}
-
 .place-form {
   margin-bottom: 0;
 }
@@ -1017,6 +1087,23 @@ button:focus-visible {
   color: var(--ink-muted);
   font-size: 11px;
   overflow-wrap: anywhere;
+}
+
+.tts-install {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tts-test {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.tts-test-status {
+  margin: 0;
 }
 
 .tts-install-title {

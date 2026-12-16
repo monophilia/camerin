@@ -2,7 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DEFAULT_MODEL, MODEL_CATALOG, MODEL_FILES, MODEL_PROBLEM_MESSAGES, STAGE_STATE, UI_MARKS, UI_MESSAGES } from "../../src/contract/types";
 import type { ModelRef, StoreData } from "../../src/contract/types";
-import { openPanel, showRoom } from "./helpers/flow";
+import { openSettingsTab, showRoom } from "./helpers/flow";
 import { countMagenta, jpegOf } from "./helpers/pixels";
 import { SEED_SETTINGS, SEED_STORE, expect, prepareUserData, test, ui } from "./helpers/room";
 import { solidPng } from "./helpers/solid-png";
@@ -40,7 +40,7 @@ test("te-model-switch: userData/models/mini-costume を組み立てて起動し�
   await showRoom(first);
   await expect(canvas).toHaveAttribute(STAGE_STATE.modelAttribute, labelOf(DEFAULT_MODEL), { timeout: STAGE_WAIT_MS });
 
-  const panel = await openPanel(first, "settings");
+  const panel = await openSettingsTab(first, "display");
   await panel.locator(ui(UI_MARKS.modelSelect)).selectOption({ label: `${MINI_COSTUME_NAME}${UI_MESSAGES.modelUserSuffix}` });
   await expect(canvas).toHaveAttribute(STAGE_STATE.modelAttribute, labelOf(MINI_COSTUME), { timeout: STAGE_WAIT_MS });
   await expect(panel.locator(ui(UI_MARKS.modelStatus))).toHaveText(`${UI_MESSAGES.modelShowing}${MINI_COSTUME_NAME}`);
@@ -73,7 +73,7 @@ test("te-model-reload: 設定のパネルの再読込を押すと、userData/mod
   await showRoom(room);
   await expect(canvas).toHaveAttribute(STAGE_STATE.modelAttribute, labelOf(MINI_COSTUME), { timeout: STAGE_WAIT_MS });
 
-  const panel = await openPanel(room, "settings");
+  const panel = await openSettingsTab(room, "display");
   const reloadButton = panel.locator(ui(UI_MARKS.modelReload));
   const modelDir = join(userData, MODEL_CATALOG.userDir, MINI_COSTUME.id);
   const reload = async (): Promise<void> => {
@@ -108,7 +108,7 @@ test("te-model-fallback: 保存データが読めないモデル user:broken-cli
   await expect(canvas).toHaveAttribute(STAGE_STATE.modelAttribute, labelOf(DEFAULT_MODEL), { timeout: STAGE_WAIT_MS });
   await expect(bubble).toHaveText(UI_MESSAGES.modelFallback, { timeout: NOTICE_WAIT_MS });
 
-  const panel = await openPanel(room, "settings");
+  const panel = await openSettingsTab(room, "display");
   await expect(panel.locator(ui(UI_MARKS.modelStatus))).toHaveText(`${UI_MESSAGES.modelFallbackStatus}${MODEL_PROBLEM_MESSAGES["clip-chain"]}`);
 
   expect({ saved: (await room.readStore()).settings.display.model, problems: room.problems }).toEqual({

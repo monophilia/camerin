@@ -1,7 +1,7 @@
 import type { Locator } from "@playwright/test";
 import { LAUNCHER_ITEMS, MCP, ORCA_ONLY_UI, UI_MARKS } from "../../src/contract/types";
 import type { McpToolInputs, OrcaItem } from "../../src/contract/types";
-import { STACK_TOGGLE, closePanel, expandItemStack, openPanel, showRoom, waitForLink } from "./helpers/flow";
+import { STACK_TOGGLE, closePanel, expandItemStack, openPanel, openSettingsTab, showRoom, waitForLink } from "./helpers/flow";
 import { captureLayouts } from "./helpers/layout-shots";
 import { SEED_SETTINGS, expect, freePort, test, ui } from "./helpers/room";
 
@@ -50,8 +50,7 @@ test("te-orca-flow: 未接続では Orca の UI が 0 件で、設定から MCP 
   await expect(handle).toBeVisible();
   expect(await orcaUiCount()).toBe(0);
 
-  await handle.click();
-  await page.locator(ui(`${UI_MARKS.launcherItemPrefix}settings`)).click();
+  await openSettingsTab(room, "mcp");
   await expect(panel).toHaveAccessibleName(LAUNCHER_ITEMS.settings.title);
   await panel.locator('input[name="mcp-enabled"]').check();
   await panel.locator('input[name="mcp-port"]').fill(String(port));

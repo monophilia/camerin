@@ -429,6 +429,7 @@ const createApi = (
     current: () => ({ ok: true, value: latest.current }),
   };
   const orcaOpenReply: { current: Result<true, OrcaFailure> } = { current: { ok: true, value: true } };
+  const speechReply: { current: ((trigger: SpeechTrigger) => Promise<Result<SpeechPayload, IpcFailure>>) | null } = { current: null };
   const mcp: { current: McpInfo } = { current: { state: "disabled", url: "http://127.0.0.1:47821/mcp", token: "token-0" } };
   const listeners = {
     link: [] as ((state: OrcaLinkState) => void)[],
@@ -464,6 +465,8 @@ const createApi = (
     speechRequest: async (trigger) => {
       requests.push(trigger);
       await gates.get(trigger.kind);
+      const replaced = speechReply.current;
+      if (replaced !== null) return replaced(trigger);
       const line = lineOf(trigger);
       return { ok: true, value: studio.payloadOf(line.text, line.expression) };
     },
@@ -561,7 +564,7 @@ const createApi = (
       for (const listener of tts.listeners) listener(status);
     },
   };
-  return { api, requests, mutations, weather, calls, gates, mutateReply, orcaOpenReply, mcp, emit, orca, postal, tts };
+  return { api, requests, mutations, weather, calls, gates, mutateReply, orcaOpenReply, speechReply, mcp, emit, orca, postal, tts };
 };
 
 type StageResult = Result<StageHandles, StageBootFailure>;
@@ -2218,5 +2221,232 @@ describe("renderer の組み立て: 天気の地点", () => {
     await flush();
     api.emit.store(withWeather(hokkaido?.latitude ?? 0, hokkaido?.longitude ?? 0, "北海道"));
     expect({ candidates: candidateTexts(), saves: settingsUpdates(api.mutations).length }).toEqual({ candidates: [], saves: 1 });
+  });
+});
+
+const withVoice = (store: StoreData, voice: Partial<StoreData["settings"]["voice"]>): StoreData => ({
+  ...store,
+  settings: { ...store.settings, voice: { ...store.settings.voice, ...voice } },
+});
+
+const settingsTab = (tab: string): string => `${UI_MARKS.settingsTabPrefix}${tab}`;
+
+const selectedSettingsTab = (): string | null =>
+  document.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute(UI_ATTRIBUTE) ?? null;
+
+const hiddenOf = (element: Element | null | undefined): boolean | null => (element === null || element === undefined ? null : element.hasAttribute("hidden"));
+
+const lastSettings = (mutations: readonly StoreMutation[]) => {
+  const last = settingsUpdates(mutations).at(-1);
+  return last?.op === "settings.update" ? last.settings : null;
+};
+
+describe("renderer の組み立て: 読み上げのボタン", () => {
+  it("th-boot-voice-toggle: 読み上げのボタンは保存データの voice.enabled を出し、押すと voice.enabled だけを反転した settings.update を送る。未接続でも在る", async () => {
+    const { api } = await boot({ store: EMPTY_STORE, link: "disconnected" });
+    const button = (): HTMLElement | null => mark(UI_MARKS.voiceToggle);
+    const initial = [button()?.getAttribute("aria-pressed"), button()?.getAttribute("aria-label")];
+    click(UI_MARKS.voiceToggle);
+    await flush();
+    const sent = lastSettings(api.mutations);
+    api.emit.store(withVoice(EMPTY_STORE, { enabled: false }));
+    expect({
+      initial,
+      sent,
+      after: [button()?.getAttribute("aria-pressed"), button()?.getAttribute("aria-label")],
+    }).toEqual({
+      initial: ["true", UI_MESSAGES.voiceToggleOn],
+      sent: withVoice(EMPTY_STORE, { enabled: false }).settings,
+      after: ["false", UI_MESSAGES.voiceToggleOff],
+    });
+  });
+
+  it("th-boot-voice-off-stops: 読み上げが OFF になると、再生中のセリフを止め、待っていたセリフも流さない。ON のままの変化では止めない", async () => {
+    const { studio, api, advance } = await boot({ presence: AUTO });
+    api.emit.push(studio.payloadOf("一つ目"));
+    api.emit.push(studio.payloadOf("二つ目"));
+    await advance(300);
+    api.emit.store(withFraming(EMPTY_STORE, "chest"));
+    await advance(100);
+    const stopsWhileOn = studio.audioStops();
+    api.emit.store(withVoice(EMPTY_STORE, { enabled: false }));
+    await advance(4000);
+    expect({ stopsWhileOn, played: studio.playedTexts() }).toEqual({ stopsWhileOn: 0, played: ["一つ目（中断）"] });
+  });
+
+  it("th-boot-voice-stale: 設定のパネルを開いている間に読み上げのボタンで OFF にすると、読み上げを使うのチェックは外れ、試し聞きのボタンは押せなくなる", async () => {
+    const { api } = await boot();
+    click("launcher:settings");
+    await sleep(20);
+    click(settingsTab("voice"));
+    click(UI_MARKS.voiceToggle);
+    await flush();
+    api.emit.store(withVoice(EMPTY_STORE, { enabled: false }));
+    await flush();
+    expect({
+      checked: field("voice-enabled")?.checked,
+      testDisabled: mark<HTMLButtonElement>(UI_MARKS.ttsTest)?.disabled,
+      tab: selectedSettingsTab(),
+    }).toEqual({ checked: false, testDisabled: true, tab: settingsTab("voice") });
+  });
+});
+
+describe("renderer の組み立て: 設定のタブ", () => {
+  const openSettings = async () => {
+    const harness = await boot();
+    click("launcher:settings");
+    await sleep(20);
+    return harness;
+  };
+
+  it("th-boot-settings-tab: 選んだタブは、保存データの変化での描き直しでも、閉じて開き直しても残る。最初は天気のタブ", async () => {
+    const { api } = await openSettings();
+    const initial = selectedSettingsTab();
+    click(settingsTab("mcp"));
+    api.emit.store(withFraming(EMPTY_STORE, "chest"));
+    await flush();
+    const afterRedraw = selectedSettingsTab();
+    click(UI_MARKS.panelClose);
+    click("launcher:settings");
+    await sleep(20);
+    expect({
+      initial,
+      afterRedraw,
+      afterReopen: selectedSettingsTab(),
+      shown: hiddenOf(mark(`${UI_MARKS.settingsTabpanelPrefix}mcp`)),
+      header: document.querySelector(".panel-header")?.contains(mark(UI_MARKS.settingsTabs)),
+    }).toEqual({ initial: settingsTab("weather"), afterRedraw: settingsTab("mcp"), afterReopen: settingsTab("mcp"), shown: false, header: true });
+  });
+
+  it("th-boot-settings-sync: エンジンの選択の書きかけを irodori にしたまま描き直すと、Irodori-TTS の欄を出したまま、aivis の欄は隠れたまま", async () => {
+    const { api } = await openSettings();
+    click(settingsTab("voice"));
+    fill(mark<HTMLSelectElement>(UI_MARKS.ttsEngineSelect), "irodori", "change");
+    api.emit.store(withFraming(EMPTY_STORE, "chest"));
+    await flush();
+    expect({
+      engine: mark<HTMLSelectElement>(UI_MARKS.ttsEngineSelect)?.value,
+      irodori: hiddenOf(mark(UI_MARKS.irodoriModelPath)?.closest("label")),
+      install: hiddenOf(mark("tts-install")),
+      aivis: hiddenOf(field("voice-engine-path")?.closest("label")),
+    }).toEqual({ engine: "irodori", irodori: false, install: false, aivis: true });
+  });
+
+  it("th-boot-tts-install-tab: 音声のタブ以外を出している間に導入の状態が変わっても、導入の欄は描き直され、エンジンを替えると出る", async () => {
+    const { api } = await openSettings();
+    click(settingsTab("display"));
+    api.emit.tts({ phase: "downloading-model", receivedBytes: 823745648, totalBytes: IRODORI_MODEL.bytes, failure: null, installedPaths: null });
+    click(settingsTab("voice"));
+    fill(mark<HTMLSelectElement>(UI_MARKS.ttsEngineSelect), "irodori", "change");
+    expect({ progress: text(UI_MARKS.ttsInstallProgress), install: hiddenOf(mark("tts-install")) }).toEqual({
+      progress: "50% 823.7 / 1647.5 MB",
+      install: false,
+    });
+  });
+});
+
+describe("renderer の組み立て: 試し聞き", () => {
+  const openVoiceTab = async (options: BootOptions = {}) => {
+    const harness = await boot(options);
+    click("launcher:settings");
+    await sleep(20);
+    click(settingsTab("voice"));
+    return harness;
+  };
+
+  const payloadWith = (voiceStatus: SpeechPayload["voiceStatus"]): SpeechPayload => ({
+    utteranceId: "voice-test-1",
+    text: "音声のテストです。ちゃんと聞こえていますか？",
+    expression: "happy",
+    origin: "template",
+    wav: null,
+    timeline: null,
+    voiceStatus,
+  });
+
+  it("th-boot-tts-test: 押すと、音声の欄の書きかけを保存データの settings に重ねて保存し、その後に voice-test のセリフを要求して直ちに再生し、使ったエンジンを出す", async () => {
+    const { api, studio, advance } = await openVoiceTab({ presence: AUTO });
+    fill(mark<HTMLSelectElement>(UI_MARKS.ttsEngineSelect), "irodori", "change");
+    fill(mark<HTMLInputElement>(UI_MARKS.irodoriModelPath), "/opt/model.gguf");
+    fill(field("orca-app-path"), "/書きかけ/Orca.app");
+    const requestsBefore = api.requests.length;
+    click(UI_MARKS.ttsTest);
+    await sleep(20);
+    await advance(200);
+    const sent = lastSettings(api.mutations);
+    expect({
+      sent,
+      requests: api.requests.slice(requestsBefore),
+      started: studio.startedTexts().at(-1),
+      status: text(UI_MARKS.ttsTestStatus),
+    }).toEqual({
+      sent: withVoice(EMPTY_STORE, { engine: "irodori", irodori: { ...EMPTY_STORE.settings.voice.irodori, modelPath: "/opt/model.gguf" } }).settings,
+      requests: [{ kind: "voice-test" }],
+      started: "voice-test",
+      status: `${UI_MESSAGES.ttsTestPlayed}${UI_MESSAGES.ttsEngineIrodori}`,
+    });
+  });
+
+  it("th-boot-tts-test: 結果が出るまでは準備中の文を出して押せず、保存データの変化で描き直しても準備中のまま", async () => {
+    const { api } = await openVoiceTab();
+    const held = gate();
+    api.gates.set("voice-test", held.promise);
+    click(UI_MARKS.ttsTest);
+    await sleep(20);
+    api.emit.store(withFraming(EMPTY_STORE, "chest"));
+    await sleep(20);
+    const whileRunning = { status: text(UI_MARKS.ttsTestStatus), disabled: mark<HTMLButtonElement>(UI_MARKS.ttsTest)?.disabled };
+    held.open();
+    await sleep(20);
+    expect({ whileRunning, after: mark<HTMLButtonElement>(UI_MARKS.ttsTest)?.disabled }).toEqual({
+      whileRunning: { status: UI_MESSAGES.ttsTestRunning, disabled: true },
+      after: false,
+    });
+  });
+
+  it.each([
+    ["unavailable", async () => ({ ok: true, value: payloadWith("unavailable") }) as const, UI_MESSAGES.ttsTestFailed],
+    ["muted", async () => ({ ok: true, value: payloadWith("muted") }) as const, UI_MESSAGES.ttsTestMuted],
+    ["IPC の失敗", async () => ({ ok: false, code: "ipc-invalid-payload" }) as const, UI_MESSAGES.ttsTestFailed],
+    [
+      "例外",
+      async () => {
+        throw new Error("ipc down");
+      },
+      UI_MESSAGES.ttsTestFailed,
+    ],
+  ] as const)("th-boot-tts-test: セリフの応答が %s の時は、音声を鳴らさず、状態の欄にその旨を出す", async (_name, reply, status) => {
+    const { api, studio } = await openVoiceTab();
+    api.speechReply.current = reply;
+    const startedBefore = studio.startedTexts().length;
+    click(UI_MARKS.ttsTest);
+    await sleep(20);
+    expect({ status: text(UI_MARKS.ttsTestStatus), started: studio.startedTexts().length - startedBefore }).toEqual({ status, started: 0 });
+  });
+
+  it("th-boot-tts-test: 保存に失敗すると、セリフを要求せず、保存できなかった旨を出す", async () => {
+    const { api } = await openVoiceTab();
+    api.mutateReply.current = () => ({ ok: false, code: "store-limit-exceeded" });
+    const requestsBefore = api.requests.length;
+    click(UI_MARKS.ttsTest);
+    await sleep(20);
+    expect({ status: text(UI_MARKS.ttsTestStatus), requests: api.requests.length - requestsBefore }).toEqual({
+      status: UI_MESSAGES.ttsTestSaveFailed,
+      requests: 0,
+    });
+  });
+
+  it("th-boot-tts-test: 結果は設定のパネルを閉じて開き直すと消える", async () => {
+    await openVoiceTab();
+    click(UI_MARKS.ttsTest);
+    await sleep(20);
+    const shown = text(UI_MARKS.ttsTestStatus);
+    click(UI_MARKS.panelClose);
+    click("launcher:settings");
+    await sleep(20);
+    expect({ shown, reopened: text(UI_MARKS.ttsTestStatus) }).toEqual({
+      shown: `${UI_MESSAGES.ttsTestPlayed}${UI_MESSAGES.ttsEngineAivis}`,
+      reopened: "",
+    });
   });
 });

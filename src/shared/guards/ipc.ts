@@ -51,6 +51,7 @@ const TRIGGER_GUARDS: { readonly [Kind in SpeechTrigger["kind"]]: Guard<TriggerO
   notice: shape<TriggerOf<"notice">>({ kind: literal("notice"), noticeId: limited("noticeId") }),
   "question-asked": shape<TriggerOf<"question-asked">>({ kind: literal("question-asked"), questionId: limited("questionId") }),
   "chat-replied": shape<TriggerOf<"chat-replied">>({ kind: literal("chat-replied"), chatId: limited("chatId") }),
+  "voice-test": shape<TriggerOf<"voice-test">>({ kind: literal("voice-test") }),
 };
 
 export const isStoreMutation = (value: unknown): value is StoreMutation => Object.values(MUTATION_GUARDS).some((guard) => guard(value));

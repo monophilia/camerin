@@ -584,7 +584,8 @@ export type SpeechTrigger =
   | { readonly kind: "news-reaction"; readonly newsId: string }
   | { readonly kind: "notice"; readonly noticeId: string }
   | { readonly kind: "question-asked"; readonly questionId: string }
-  | { readonly kind: "chat-replied"; readonly chatId: string };
+  | { readonly kind: "chat-replied"; readonly chatId: string }
+  | { readonly kind: "voice-test" };
 
 export const PANEL_IDS = ["schedule", "news", "settings", "tasks", "notices", "chat", "todo"] as const;
 export type PanelId = (typeof PANEL_IDS)[number];
@@ -626,7 +627,7 @@ export const WINDOW_RULE = "ウィンドウは widthPx × heightPx で作り、�
 
 export const LAUNCHER_RULE = "右下の円形のボタン（目印 launcher-handle）を押すと、ボタンの真上に、項目の行（左にピル型のラベル、右に円形のアイコン）が並んだメニュー（目印 launcher-menu）が開く。行は上から、LAUNCHER_SECTIONS.local の見出し、LAUNCHER_PANEL_IDS の順の local の項目、LAUNCHER_SECTIONS.orca の見出し、LAUNCHER_PANEL_IDS の順の orca の項目。todo はメニューに置かない。開く時は、ボタンに近い行から順に staggerMs ずつ遅らせて、transform と opacity だけを slideMs で変える。メニューの背景は透明で、メニューの外の全面に薄い幕（目印 launcher-backdrop）を置く。幕のクリック、Esc、項目の選択、ボタンの再クリックで閉じる。閉じている間、メニューの中の要素は操作とフォーカスの対象にならない。開いた時は先頭の項目へ、閉じた時はボタンへフォーカスを移す。項目を選ぶとそのパネルを開く。パネルは、幅が narrowBelowPx 以上ならボタンのすぐ上にボタンと重ならずに幕なしで開き、未満なら下部のチャット欄のすぐ上から出るシートとして幕（目印 panel-backdrop）つきで開く。未接続の間は、orca の見出しと項目を DOM に置かない。バッジは、ボタンにも項目のアイコンにも右上に置く。ボタンのバッジは未読の通知の件数（maxCount を超えたら overflowText）、通知の項目のバッジは点。件数が 0 の時と未接続の時は、どちらのバッジも DOM に置かない" as const;
 
-export const TOP_BAR_RULE = "画面の最上部に 1 行（目印 top-bar）を置き、左から、時刻と日付のピル、Todo の丸いボタン（目印 todo-button）、右端に天気のウィジェットを並べる。3 つは同じ高さで、行は折り返さない。高さは、幅が narrowBelowPx 以上で topBar.heightPx.regular、tightBelowPx 以上 narrowBelowPx 未満で compact、tightBelowPx 未満で tight。時刻と日付のピルと Todo のボタンは隣り合わせで、ウィンドウの中央に寄せる。空きが足りない幅では左へ寄ってよいが、3 つは互いに重ならず、時刻は欠けない。日付は、幅が narrowBelowPx 以上で「2026年12月15日（火）」の形、未満で「12/15（火）」の形。吹き出しは、この行の下に bubbleGapPx 空けて置く。幅が狭いほど、日付の文字・Todo のボタン・天気のウィジェット・余白・吹き出しの文字を小さくし、時刻の文字を最後に小さくする。天気の再試行のボタンは、この行の中でウィジェットの左隣に置く。Todo のボタンを押すと todo のパネルを開き、開いている時に押すと閉じる。Todo のボタンは、接続の状態によらず出す" as const;
+export const TOP_BAR_RULE = "画面の最上部に 1 行（目印 top-bar）を置き、左から、時刻と日付のピル、Todo の丸いボタン（目印 todo-button）、読み上げの丸いボタン（目印 voice-toggle）、右端に天気のウィジェットを並べる。4 つは同じ高さで、行は折り返さない。高さは、幅が narrowBelowPx 以上で topBar.heightPx.regular、tightBelowPx 以上 narrowBelowPx 未満で compact、tightBelowPx 未満で tight。時刻と日付のピルと 2 つのボタンは隣り合わせで、ウィンドウの中央に寄せる。空きが足りない幅では左へ寄ってよいが、4 つは互いに重ならず、時刻は欠けない。読み上げのボタンは、aria-pressed が settings.voice.enabled、aria-label が ON の時 UI_MESSAGES.voiceToggleOn・OFF の時 voiceToggleOff で、ON と OFF で違うアイコンを出す。押すと voice.enabled を反転して保存し、OFF にした時は再生中と待ち行列のセリフを止める。日付は、幅が narrowBelowPx 以上で「2026年12月15日（火）」の形、未満で「12/15（火）」の形。吹き出しは、この行の下に bubbleGapPx 空けて置く。幅が狭いほど、日付の文字・Todo のボタン・天気のウィジェット・余白・吹き出しの文字を小さくし、時刻の文字を最後に小さくする。天気の再試行のボタンは、この行の中でウィジェットの左隣に置く。Todo のボタンを押すと todo のパネルを開き、開いている時に押すと閉じる。Todo のボタンと読み上げのボタンは、接続の状態によらず出す" as const;
 
 export const CHAT_BAR_RULE = "接続中は、画面の下端に、すりガラス調の入力欄（目印 chat-bar。中に、送り先を示すボタン chat-target、1 行の入力 chat-input、送信のボタン chat-send）を常に置く。未接続の間は DOM に置かない。送り先は、利用者がチャットのパネルで選んだチャット。選んでいないか、選んだチャットが一覧から消えた時は、ホームチャット（isHome が true）。ホームチャットも無い時は一覧の先頭。チャットが 1 つも無い時は、入力と送信を押せなくし、UI_MESSAGES.chatNoDestination を入力欄の案内に出す。Enter（変換の確定の Enter を除く）か送信のボタンで、前後の空白を除いた本文を送る。空の本文は送らない。送っている間は入力と送信を押せなくする。成功したら入力を空にする。失敗したら本文を残し、UI_MESSAGES.chatSendFailed を吹き出しに出す。chat-target を押すとチャットのパネルを開く。チャットのパネルは、チャットの一覧（ホームチャットを先頭、ホームの印つき）と、選んだチャットの会話の履歴を出す。パネルに入力欄は置かない" as const;
 
@@ -662,6 +663,7 @@ export const TEMPLATE_LINES = {
   "notice-info": { template: "「{title}」のお知らせです。", params: ["title"], expression: "neutral" },
   "open-todo": { template: "やることは残り{count}件です。", params: ["count"], expression: "neutral" },
   "news-reaction": { template: "「{title}」というニュースです。", params: ["title"], expression: "neutral" },
+  "voice-test": { template: "音声のテストです。ちゃんと聞こえていますか？", params: [], expression: "happy" },
 } as const;
 export type TemplateLineId = keyof typeof TEMPLATE_LINES;
 
@@ -1554,6 +1556,7 @@ export const UI_MARKS = {
   weatherRetry: "weather-retry",
   topBar: "top-bar",
   todoButton: "todo-button",
+  voiceToggle: "voice-toggle",
   chatBar: "chat-bar",
   chatTarget: "chat-target",
   chatInput: "chat-input",
@@ -1576,6 +1579,11 @@ export const UI_MARKS = {
   irodoriVoicePath: "irodori-voice-path",
   irodoriBinaryPath: "irodori-binary-path",
   irodoriModelPath: "irodori-model-path",
+  ttsTest: "tts-test",
+  ttsTestStatus: "tts-test-status",
+  settingsTabs: "settings-tabs",
+  settingsTabPrefix: "settings-tab:",
+  settingsTabpanelPrefix: "settings-tabpanel:",
   modelSelect: "model-select",
   modelStatus: "model-status",
   modelReload: "model-reload",
@@ -1587,7 +1595,10 @@ export const DEV_ENV = { assetRoot: "CHARACTER_ROOM_ASSET_ROOT", userData: "CHAR
 
 export type Json = string | number | boolean | null | readonly Json[] | { readonly [key: string]: Json };
 
-export const UI_MESSAGES = { sceneFailed: "お部屋を読み込めませんでした。", weatherFailed: "天気を取得できませんでした。", weatherLoading: "天気を取得中", weatherRetry: "再試行", weatherRefresh: "更新", windowHide: "お部屋を閉じる", newsEmpty: "ニュースはまだありません。", outboxQueued: "送信待ち", outboxPulled: "回収済み", outboxAcked: "受領済み", openOrca: "Orca を開く", weatherFailedShort: "取得失敗", chatPlaceholder: "Orca へメッセージを送る", chatNoDestination: "送り先のチャットがありません", chatSend: "送信", chatSendFailed: "送れませんでした。Orca の状態を確かめてください。", chatUntitled: "無題のチャット", chatHome: "ホーム", chatEmpty: "まだ会話がありません。", todoButton: "Todo", todoEmpty: "Todo はまだありません。", todoSend: "Orca ホームチャットへ送る", todoSent: "送信済み", todoSendFailed: "Todo を送れませんでした。", answerFailed: "回答を送れませんでした。", postalInvalid: "郵便番号は 7 桁の数字で入れてください。", postalNotFound: "該当する郵便番号がありません。都道府県から選んでください。", postalFailed: "検索できませんでした。都道府県から選んでください。", postalSearching: "検索中", prefectureNone: "都道府県を選ぶ", ttsEngineAivis: "AivisSpeech", ttsEngineIrodori: "Irodori-TTS", ttsDownload: "ダウンロード（約 1.7 GB）", ttsCancel: "取り消す", ttsRemove: "削除して容量を空ける", ttsRemoveConfirm: "もう一度押すと、実行ファイルとモデルを削除します", ttsConsent: "利用の条件に同意する", ttsUnsupported: "この機械では自動ダウンロードに対応していません。実行ファイルとモデルのパスを指定すると使えます。", ttsEthics: "Irodori-TTS の利用の条件: 本人の同意なく声をまねること、人をだます音声を作ることは禁じられています。", ttsLicense: "speech.cpp と Irodori-TTS のモデルは MIT License、irodori-cpu は Apache License 2.0 です。", modelLabel: "モデル・衣装", modelReload: "再読込", modelFolderGuide: "自分のモデルや衣装は、次のフォルダに 1 体ずつフォルダを作って置きます:", modelFolderOpen: "フォルダを開く", modelFolderFailed: "フォルダを開けませんでした。", modelFallback: "選んだモデルを読み込めなかったので、いつものモデルで表示しています。", modelShowing: "表示中: ", modelFallbackStatus: "選んだモデルを読み込めないため、既定のモデルで表示しています: ", modelUserSuffix: "（追加）", modelMissing: "見つからないモデル: " } as const;
+export const UI_MESSAGES = { sceneFailed: "お部屋を読み込めませんでした。", weatherFailed: "天気を取得できませんでした。", weatherLoading: "天気を取得中", weatherRetry: "再試行", weatherRefresh: "更新", windowHide: "お部屋を閉じる", newsEmpty: "ニュースはまだありません。", outboxQueued: "送信待ち", outboxPulled: "回収済み", outboxAcked: "受領済み", openOrca: "Orca を開く", weatherFailedShort: "取得失敗", chatPlaceholder: "Orca へメッセージを送る", chatNoDestination: "送り先のチャットがありません", chatSend: "送信", chatSendFailed: "送れませんでした。Orca の状態を確かめてください。", chatUntitled: "無題のチャット", chatHome: "ホーム", chatEmpty: "まだ会話がありません。", todoButton: "Todo", todoEmpty: "Todo はまだありません。", todoSend: "Orca ホームチャットへ送る", todoSent: "送信済み", todoSendFailed: "Todo を送れませんでした。", answerFailed: "回答を送れませんでした。", postalInvalid: "郵便番号は 7 桁の数字で入れてください。", postalNotFound: "該当する郵便番号がありません。都道府県から選んでください。", postalFailed: "検索できませんでした。都道府県から選んでください。", postalSearching: "検索中", prefectureNone: "都道府県を選ぶ", ttsEngineAivis: "AivisSpeech", ttsEngineIrodori: "Irodori-TTS", ttsDownload: "ダウンロード（約 1.7 GB）", ttsCancel: "取り消す", ttsRemove: "削除して容量を空ける", ttsRemoveConfirm: "もう一度押すと、実行ファイルとモデルを削除します", ttsConsent: "利用の条件に同意する", ttsUnsupported: "この機械では自動ダウンロードに対応していません。実行ファイルとモデルのパスを指定すると使えます。", ttsEthics: "Irodori-TTS の利用の条件: 本人の同意なく声をまねること、人をだます音声を作ることは禁じられています。", ttsLicense: "speech.cpp と Irodori-TTS のモデルは MIT License、irodori-cpu は Apache License 2.0 です。", modelLabel: "モデル・衣装", modelReload: "再読込", modelFolderGuide: "自分のモデルや衣装は、次のフォルダに 1 体ずつフォルダを作って置きます:", modelFolderOpen: "フォルダを開く", modelFolderFailed: "フォルダを開けませんでした。", modelFallback: "選んだモデルを読み込めなかったので、いつものモデルで表示しています。", modelShowing: "表示中: ", modelFallbackStatus: "選んだモデルを読み込めないため、既定のモデルで表示しています: ", modelUserSuffix: "（追加）", modelMissing: "見つからないモデル: ", voiceToggleOn: "読み上げをオフにする", voiceToggleOff: "読み上げをオンにする", ttsTest: "試し聞き", ttsTestRunning: "音声を用意しています。", ttsTestPlayed: "次のエンジンで再生しました: ", ttsTestFailed: "音声を出せませんでした。エンジンの導入状態やパスを確認してください。", ttsTestMuted: "読み上げがオフのため、音声を出しませんでした。", ttsTestSaveFailed: "設定を保存できなかったため、試し聞きできませんでした。" } as const;
+
+export const SETTINGS_TAB_IDS = ["weather", "voice", "display", "news", "mcp", "orca"] as const;
+export type SettingsTabId = (typeof SETTINGS_TAB_IDS)[number];
 
 export const TTS_PHASE_MESSAGES: Readonly<Record<TtsInstallPhase, string>> = { unsupported: "未対応", absent: "未導入", "downloading-runtime": "実行ファイルを取得中", "downloading-model": "モデルを取得中", verifying: "検証中", ready: "導入済み", failed: "失敗" } as const;
 

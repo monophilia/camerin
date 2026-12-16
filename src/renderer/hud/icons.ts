@@ -1,6 +1,6 @@
 import type { PanelId, WeatherIcon } from "../../contract/types";
 
-type IconName = PanelId | WeatherIcon | "menu" | "close" | "refresh" | "send" | "check";
+type IconName = PanelId | WeatherIcon | "menu" | "close" | "refresh" | "send" | "check" | "voice-on" | "voice-off";
 type Shape = readonly [tag: "path" | "circle" | "line", attributes: Readonly<Record<string, string>>];
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -20,6 +20,8 @@ const box = (x: number, y: number, width: number, height: number, r: number): Sh
     `M${x + r} ${y}h${width - 2 * r}a${r} ${r} 0 0 1 ${r} ${r}v${height - 2 * r}a${r} ${r} 0 0 1-${r} ${r}` +
       `h-${width - 2 * r}a${r} ${r} 0 0 1-${r}-${r}v-${height - 2 * r}a${r} ${r} 0 0 1 ${r}-${r}Z`,
   );
+
+const SPEAKER = "M11 5L6 9H3v6h3l5 4V5Z";
 
 const SHAPES: Readonly<Record<IconName, readonly Shape[]>> = {
   schedule: [box(3, 5, 18, 16, 2.5), path("M16 3v4M8 3v4M3 10h18M8 14h4M8 17h7")],
@@ -53,6 +55,8 @@ const SHAPES: Readonly<Record<IconName, readonly Shape[]>> = {
     path("M21.854 2.147L10.914 13.086"),
   ],
   check: [path("M20 6L9 17l-5-5")],
+  "voice-on": [path(SPEAKER), path("M15.5 8.5a5 5 0 0 1 0 7"), path("M18.5 5.5a9 9 0 0 1 0 13")],
+  "voice-off": [path(SPEAKER), line(16, 9, 22, 15), line(22, 9, 16, 15)],
 };
 
 const SVG_ATTRIBUTES: Readonly<Record<string, string>> = {

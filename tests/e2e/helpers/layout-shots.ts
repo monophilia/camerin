@@ -14,8 +14,8 @@ const RESTORE_WIDTH_PX = SHOT_WIDTHS_PX[0];
 const FULLY_OPAQUE = "1";
 const FULLY_TRANSPARENT = "0";
 
-const LOCAL_VIEWS = ["base", "menu", "weather", "panel", "todo", "settings"] as const;
-const CONNECTED_VIEWS = ["base", "menu", "weather", "panel", "todo", "chat", "settings"] as const;
+const LOCAL_VIEWS = ["base", "menu", "weather", "panel", "todo", "settings", "settings-voice"] as const;
+const CONNECTED_VIEWS = ["base", "menu", "weather", "panel", "todo", "chat", "settings", "settings-voice"] as const;
 
 export const shotDirectory = (): string | null => {
   const directory = process.env[SHOTS_ENV];
@@ -72,7 +72,10 @@ export const captureLayouts = async (room: Room, name: string, connected = false
     }
 
     await openPanel(room, "settings");
+    await page.locator(ui(`${UI_MARKS.settingsTabPrefix}weather`)).click();
     await shot(width, "settings");
+    await page.locator(ui(`${UI_MARKS.settingsTabPrefix}voice`)).click();
+    await shot(width, "settings-voice");
     await closePanel(room);
   }
   await room.resize(RESTORE_WIDTH_PX, HEIGHT_PX);

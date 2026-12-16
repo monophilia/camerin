@@ -79,6 +79,33 @@ describe("speech-session", () => {
     expect(rig.played).toEqual(["チャットに返事が届きました。", "チャットに返事が届きました。"]);
   });
 
+  it("ts-session-play: play は再生中のセリフを止めて渡したセリフをすぐ再生し、待ち行列はその後に続ける", async () => {
+    const rig = setup();
+    rig.push("再生中の知らせ");
+    await macrotask();
+    rig.push("待っている知らせ", "template");
+    rig.session.play(payload("音声のテストです。", "template", "test-1"));
+    await macrotask();
+    const interrupted = [...rig.played];
+    await rig.finish();
+    await rig.finish();
+    expect([interrupted, rig.played]).toEqual([
+      ["再生中の知らせ", "音声のテストです。"],
+      ["再生中の知らせ", "音声のテストです。", "待っている知らせ"],
+    ]);
+  });
+
+  it("ts-session-discard: discard は再生中のセリフを止め、待ち行列も捨てる", async () => {
+    const rig = setup();
+    rig.push("再生中の知らせ");
+    await macrotask();
+    rig.push("待っている知らせ", "template");
+    rig.session.discard();
+    await rig.finish();
+    await rig.finish();
+    expect([rig.played, rig.session.speaking()]).toEqual([["再生中の知らせ"], false]);
+  });
+
   it("ts-session-fixed-dedupe: 定型でないセリフは、同じ文でも積む", async () => {
     const rig = setup();
     rig.push("同じ注入", "injected");

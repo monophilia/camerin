@@ -20,6 +20,7 @@ type Slot = { readonly entry: Entry };
 export type SpeechSession = {
   request(trigger: SpeechTrigger): void;
   push(payload: SpeechPayload): void;
+  play(payload: SpeechPayload): void;
   announce(text: string): void;
   tick(dtMs: number): void;
   speaking(): boolean;
@@ -37,6 +38,7 @@ const INTERRUPTS: Readonly<Record<SpeechTrigger["kind"], boolean>> = {
   notice: false,
   "question-asked": false,
   "chat-replied": false,
+  "voice-test": true,
 };
 
 export const createSpeechSession = (deps: SessionDeps): SpeechSession => {
@@ -122,6 +124,11 @@ export const createSpeechSession = (deps: SessionDeps): SpeechSession => {
       const fixedText = payload.origin === "fixed" ? payload.text : null;
       if (fixedText !== null && isPendingFixedText(fixedText)) return;
       enqueue({ payload: Promise.resolve(payload), interrupts: false, fixedText });
+    },
+    play: (payload) => {
+      if (!deps.canSpeak()) return;
+      const place = held.current ? enqueue : interrupt;
+      place({ payload: Promise.resolve(payload), interrupts: true, fixedText: null });
     },
     announce: (text) => {
       if (!deps.canSpeak()) return;

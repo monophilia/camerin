@@ -10,6 +10,7 @@ const NARROW_QUERY = `(max-width: ${HUD_LAYOUT.narrowBelowPx - 1}px)`;
 const TIGHT_QUERY = `(max-width: ${HUD_LAYOUT.tightBelowPx - 1}px)`;
 const TOP_BAR = `[${UI_ATTRIBUTE}="${UI_MARKS.topBar}"]`;
 const TODO_BUTTON = `[${UI_ATTRIBUTE}="${UI_MARKS.todoButton}"]`;
+const VOICE_TOGGLE = `[${UI_ATTRIBUTE}="${UI_MARKS.voiceToggle}"]`;
 const BUBBLE = `[${UI_ATTRIBUTE}="${UI_MARKS.bubble}"]`;
 const POPOVER = `[${UI_ATTRIBUTE}="${UI_MARKS.weatherPopover}"]`;
 const HANDLE = `[${UI_ATTRIBUTE}="${UI_MARKS.launcherHandle}"]`;
@@ -90,7 +91,7 @@ describe("hud css", () => {
       .map((media) => declaration(":root", property, media))
       .reduce<readonly number[]>((stages, value) => [...stages, value === null ? (stages.at(-1) ?? Number.NaN) : Number.parseFloat(value)], []);
 
-  it("th-css-top-bar: 最上部の行の高さは 40px・768px 未満 36px・600px 未満 32px で、行は折り返さず 4 列。時計を下げる規則は無い", () => {
+  it("th-css-top-bar: 最上部の行の高さは 40px・768px 未満 36px・600px 未満 32px で、行は折り返さず 5 列。時計を下げる規則は無い", () => {
     const { regular, compact, tight } = HUD_LAYOUT.topBar.heightPx;
     const heights = [null, NARROW_QUERY, TIGHT_QUERY].map((media) => declaration(":root", "--top-h", media));
     const nowrap = declaration(TOP_BAR, "white-space") === "nowrap";
@@ -98,12 +99,12 @@ describe("hud css", () => {
     expect({ heights, nowrap, columns, oldShift: css.includes("+ 44px") }).toEqual({
       heights: [`${regular}px`, `${compact}px`, `${tight}px`],
       nowrap: true,
-      columns: "minmax(0, 1fr) auto auto minmax(auto, 1fr)",
+      columns: "minmax(0, 1fr) auto auto auto minmax(auto, 1fr)",
       oldShift: false,
     });
   });
 
-  it("th-css-top-bar: 行は上端に固定して左右に edgePx、列の間は gapPx。ピル・Todo のボタン・天気は 2・3・4 列目で、天気は右端。吹き出しと詳細は行の下に置く", () => {
+  it("th-css-top-bar: 行は上端に固定して左右に edgePx、列の間は gapPx。ピル・Todo のボタン・読み上げのボタン・天気は 2・3・4・5 列目で、天気は右端。吹き出しと詳細は行の下に置く", () => {
     const { edgePx, gapPx, bubbleGapPx } = HUD_LAYOUT.topBar;
     expect({
       position: declaration(TOP_BAR, "position"),
@@ -113,7 +114,8 @@ describe("hud css", () => {
       bubbleGap: declaration(":root", "--bubble-gap"),
       edges: [declaration(TOP_BAR, "top"), declaration(TOP_BAR, "left"), declaration(TOP_BAR, "right")],
       columnGap: declaration(TOP_BAR, "column-gap"),
-      columns: [".clock-pill", TODO_BUTTON, ".weather-slot"].map((selector) => declaration(selector, "grid-column")),
+      columns: [".clock-pill", TODO_BUTTON, VOICE_TOGGLE, ".weather-slot"].map((selector) => declaration(selector, "grid-column")),
+      voiceSize: [declaration(VOICE_TOGGLE, "width"), declaration(VOICE_TOGGLE, "height"), declaration(VOICE_TOGGLE, "border-radius")],
       slotAlign: declaration(".weather-slot", "justify-self"),
       bubbleTop: declaration(BUBBLE, "top"),
       popoverTop: declaration(POPOVER, "top"),
@@ -126,7 +128,8 @@ describe("hud css", () => {
       bubbleGap: `${bubbleGapPx}px`,
       edges: ["var(--top-edge)", "var(--top-edge)", "var(--top-edge)"],
       columnGap: "var(--top-gap)",
-      columns: ["2", "3", "4"],
+      columns: ["2", "3", "4", "5"],
+      voiceSize: ["var(--top-h)", "var(--top-h)", "50%"],
       slotAlign: "end",
       bubbleTop: "calc(var(--top-edge) + var(--top-h) + var(--bubble-gap))",
       popoverTop: "calc(var(--top-edge) + var(--top-h) + var(--top-gap))",
@@ -151,6 +154,22 @@ describe("hud css", () => {
       "calc(22vh - var(--top-edge) - var(--top-h) - var(--bubble-gap))",
       "auto",
     ]);
+  });
+
+  it("th-css-settings-tabs: 設定のタブの行は折り返さず横にだけ流れてスクロールバーを出さず、閉じるボタンは縮まない。カードの枠の規則は無く、パネルの中の hidden は出さない", () => {
+    expect({
+      tabs: ["white-space", "overflow-x", "scrollbar-width", "min-width"].map((property) => declaration(".settings-tabs", property)),
+      closeShrink: declaration(`[${UI_ATTRIBUTE}="${UI_MARKS.panelClose}"]`, "flex-shrink"),
+      tabShrink: declaration('.settings-tabs [role="tab"]', "flex-shrink"),
+      cardRules: rules.filter((rule) => rule.selector.includes("panel-fieldset")).length,
+      hidden: declaration(".panel-body [hidden]", "display"),
+    }).toEqual({
+      tabs: ["nowrap", "auto", "none", "0"],
+      closeShrink: "0",
+      tabShrink: "0",
+      cardRules: 0,
+      hidden: "none",
+    });
   });
 
   it("th-css-transition: スタイルシートの transition が掛かる属性は transform と opacity だけ", () => {

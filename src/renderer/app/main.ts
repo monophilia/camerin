@@ -12,6 +12,7 @@ import type {
   PreloadApi,
   Result,
   Settings,
+  SettingsTabId,
   SpeechPayload,
   SpeechTrigger,
   StageBootFailure,
@@ -28,8 +29,8 @@ import { normalizePostal } from "../../shared/postal";
 import { createChatBar } from "../hud/chat-bar";
 import { createItemStack } from "../hud/item-stack";
 import { createLauncher } from "../hud/launcher";
-import { refreshTtsInstall, renderLocalPanel, settlePostal } from "../hud/panels-local";
-import type { LocalPanelActions, PostalSearch } from "../hud/panels-local";
+import { refreshTtsInstall, renderLocalPanel, settlePostal, syncSettingsPanel, VOICE_ENABLED_FIELD } from "../hud/panels-local";
+import type { LocalPanelActions, LocalPanelContent, PostalSearch, VoiceTestState } from "../hud/panels-local";
 import { renderOrcaPanel } from "../hud/panels-orca";
 import type { OrcaPanelActions } from "../hud/panels-orca";
 import { parseFeed } from "../hud/rss";
@@ -66,6 +67,9 @@ const LABELS = {
 const POSTAL_IDLE: PostalSearch = { phase: "idle" };
 const POSTAL_SEARCHING: PostalSearch = { phase: "searching" };
 const POSTAL_LOOKUP_THREW: Result<readonly PlaceCandidate[], PostalFailure> = { ok: false, code: "postal-network" };
+const VOICE_TEST_IDLE: VoiceTestState = { phase: "idle" };
+const VOICE_TEST_RUNNING: VoiceTestState = { phase: "running" };
+const VOICE_TEST_UNAVAILABLE: VoiceTestState = { phase: "unavailable" };
 
 const isOrcaPanel = (panel: PanelId): boolean => LAUNCHER_ITEMS[panel].group === "orca";
 
@@ -91,6 +95,9 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const ttsConsent = { current: false };
   const postal: { current: PostalSearch } = { current: POSTAL_IDLE };
   const postalTicket = { current: 0 };
+  const settingsTab: { current: SettingsTabId } = { current: "weather" };
+  const voiceTest: { current: VoiceTestState } = { current: VOICE_TEST_IDLE };
+  const voiceTestTicket = { current: 0 };
   const character: { current: CharacterRuntime | null } = { current: null };
   const openTicket = { current: 0 };
   const redrawTicket = { current: 0 };
@@ -313,6 +320,12 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     openModelFolder: () => {
       void delivered(api.modelOpenFolder(), UI_MESSAGES.modelFolderFailed);
     },
+    selectSettingsTab: (tab) => {
+      settingsTab.current = tab;
+    },
+    testVoice: (voice) => {
+      void testVoice(voice);
+    },
   };
 
   const orcaActions: OrcaPanelActions = {
@@ -328,9 +341,9 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     },
   };
 
-  const contentOf = (panel: PanelId): readonly HTMLElement[] =>
+  const contentOf = (panel: PanelId): LocalPanelContent =>
     isOrcaPanel(panel)
-      ? renderOrcaPanel(panel, { store: store.current, selectedChatId: selectedChat.current }, orcaActions)
+      ? { heading: null, body: renderOrcaPanel(panel, { store: store.current, selectedChatId: selectedChat.current }, orcaActions) }
       : renderLocalPanel(
           panel,
           {
@@ -342,6 +355,8 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
             ttsConsent: ttsConsent.current,
             postal: postal.current,
             models: { catalog: session.catalog(), active: session.active(), reloading: session.reloading() },
+            settingsTab: settingsTab.current,
+            voiceTest: voiceTest.current,
           },
           localActions,
         );
@@ -354,9 +369,11 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const draw = (panel: PanelId, kept: PanelState | null): void => {
     redrawDeferred.current = false;
     staleDrafts.current = new Set();
-    shell.openPanel(panel, contentOf(panel));
+    const content = contentOf(panel);
+    shell.openPanel(panel, content.body, content.heading);
     const frame = panelFrame();
     if (kept !== null && frame !== null) restorePanelState(frame, kept);
+    if (panel === "settings" && frame !== null) syncSettingsPanel(frame);
     syncWatch();
   };
 
@@ -402,6 +419,57 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     redrawSettings();
   };
 
+  const resetVoiceTest = (): void => {
+    voiceTestTicket.current += 1;
+    voiceTest.current = VOICE_TEST_IDLE;
+  };
+
+  const playedOutcome = (payload: SpeechPayload, engine: Settings["voice"]["engine"]): VoiceTestState => {
+    const runtime = character.current;
+    if (runtime === null) return VOICE_TEST_UNAVAILABLE;
+    runtime.playSpeech(payload);
+    return { phase: "played", engine };
+  };
+
+  const voiceTestOutcome = (payload: SpeechPayload | null, engine: Settings["voice"]["engine"]): VoiceTestState => {
+    if (payload === null) return VOICE_TEST_UNAVAILABLE;
+    switch (payload.voiceStatus) {
+      case "audio":
+        return playedOutcome(payload, engine);
+      case "muted":
+        return { phase: "muted" };
+      case "unavailable":
+        return VOICE_TEST_UNAVAILABLE;
+    }
+  };
+
+  const testVoice = async (voice: Settings["voice"]): Promise<void> => {
+    voiceTestTicket.current += 1;
+    const mine = voiceTestTicket.current;
+    const settle = (next: VoiceTestState): void => {
+      if (mine !== voiceTestTicket.current) return;
+      voiceTest.current = next;
+      redrawSettings();
+    };
+    settle(VOICE_TEST_RUNNING);
+    const saved = await send({ op: "settings.update", settings: { ...store.current.settings, voice } }).then(
+      (reply) => reply.ok,
+      () => false,
+    );
+    if (!saved) {
+      settle({ phase: "save-failed" });
+      return;
+    }
+    const payload = await fetchSpeech({ kind: "voice-test" });
+    if (mine !== voiceTestTicket.current) return;
+    settle(voiceTestOutcome(payload, voice.engine));
+  };
+
+  const toggleVoice = (): void => {
+    const settings = store.current.settings;
+    void send({ op: "settings.update", settings: { ...settings, voice: { ...settings.voice, enabled: !settings.voice.enabled } } }).catch(() => undefined);
+  };
+
   const lookupPostal = async (input: string): Promise<void> => {
     postalTicket.current += 1;
     const mine = postalTicket.current;
@@ -433,6 +501,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     widget.closePopover();
     ttsConsent.current = false;
     resetPostal();
+    resetVoiceTest();
     draw(panel, null);
     if (panel === "notices" && unreadNotices(store.current) > 0) mutate({ op: "notice.read-all" });
     requestSpeech({ kind: "panel-open", panel });
@@ -478,8 +547,12 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const applyStore = (next: StoreData): void => {
     const previous = store.current;
     store.current = next;
-    staleDrafts.current =
-      previous.settings.voice.engine === next.settings.voice.engine ? staleDrafts.current : new Set([...staleDrafts.current, UI_MARKS.ttsEngineSelect]);
+    const before = previous.settings.voice;
+    const after = next.settings.voice;
+    const stale = [...(before.engine === after.engine ? [] : [UI_MARKS.ttsEngineSelect]), ...(before.enabled === after.enabled ? [] : [VOICE_ENABLED_FIELD])];
+    staleDrafts.current = stale.length === 0 ? staleDrafts.current : new Set([...staleDrafts.current, ...stale]);
+    shell.setVoiceEnabled(after.enabled);
+    if (before.enabled && !after.enabled) character.current?.stopSpeech();
     weatherSession.setPlace(next.settings.weather);
     stage.current?.setFraming(next.settings.display.framing);
     if (!sameModel(previous.settings.display.model, next.settings.display.model)) {
@@ -574,6 +647,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   shell.onTodoToggle(() => {
     void openFromLauncher("todo");
   });
+  shell.onVoiceToggle(toggleVoice);
 
   const weatherSession = createWeatherSession({
     fetch: (refresh) => api.weatherGet(refresh),

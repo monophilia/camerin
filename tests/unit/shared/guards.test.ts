@@ -157,6 +157,7 @@ const validTriggers: readonly SpeechTrigger[] = [
   { kind: "notice", noticeId: "no1" },
   { kind: "question-asked", questionId: "q1" },
   { kind: "chat-replied", chatId: "c1" },
+  { kind: "voice-test" },
 ];
 
 const legacyLogin = { streakDays: 3, lastClaimDate: "2026-12-14" };

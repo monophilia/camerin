@@ -112,5 +112,7 @@ export const resolveLine = (trigger: SpeechTrigger, context: LineContext): Resol
     case "question-asked":
     case "chat-replied":
       return fixedLine(trigger.kind);
+    case "voice-test":
+      return templateLine("voice-test", {});
   }
 };

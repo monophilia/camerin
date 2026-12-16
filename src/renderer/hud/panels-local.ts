@@ -5,6 +5,7 @@ import {
   MODEL_PROBLEM_MESSAGES,
   POSTAL,
   PREFECTURES,
+  SETTINGS_TAB_IDS,
   STORE_LIMITS,
   TTS_ENGINE_IDS,
   TTS_FAILURE_MESSAGES,
@@ -35,6 +36,7 @@ import type {
   Result,
   ScheduleItem,
   Settings,
+  SettingsTabId,
   SpeechTrigger,
   StoreData,
   StoreMutation,
@@ -50,6 +52,14 @@ export type PostalSearch =
   | { readonly phase: "failed"; readonly code: PostalFailure | IpcFailure }
   | { readonly phase: "choose"; readonly candidates: readonly PlaceCandidate[] };
 
+export type VoiceTestState =
+  | { readonly phase: "idle" }
+  | { readonly phase: "running" }
+  | { readonly phase: "played"; readonly engine: TtsEngineId }
+  | { readonly phase: "unavailable" }
+  | { readonly phase: "muted" }
+  | { readonly phase: "save-failed" };
+
 export type LocalPanelView = {
   readonly store: StoreData;
   readonly now: Date;
@@ -59,7 +69,11 @@ export type LocalPanelView = {
   readonly ttsConsent: boolean;
   readonly postal: PostalSearch;
   readonly models: { readonly catalog: ModelCatalog | null; readonly active: ActiveModel | null; readonly reloading: boolean };
+  readonly settingsTab: SettingsTabId;
+  readonly voiceTest: VoiceTestState;
 };
+
+export type LocalPanelContent = { readonly heading: HTMLElement | null; readonly body: readonly HTMLElement[] };
 
 export type LocalPanelActions = {
   mutate(mutation: StoreMutation): void;
@@ -77,12 +91,16 @@ export type LocalPanelActions = {
   selectModel(ref: ModelRef): void;
   reloadModels(): void;
   openModelFolder(): void;
+  selectSettingsTab(tab: SettingsTabId): void;
+  testVoice(voice: Settings["voice"]): void;
 };
 
 export type TtsInstallActions = Pick<LocalPanelActions, "ttsInstallStart" | "ttsInstallCancel" | "ttsInstallRemove" | "setTtsConsent">;
 
 type Attributes = Readonly<Record<string, string>>;
 type Child = Node | string;
+
+export const VOICE_ENABLED_FIELD = "voice-enabled";
 
 const PLACE_FORM_MARK = "place-form";
 const TTS_INSTALL_MARK = "tts-install";
@@ -127,11 +145,21 @@ const LABELS = {
   irodoriVoiceHint: "空欄のときはモデルまかせの声で読み上げます（.voice.gguf を作ったときだけ入力）。",
   installedPrefix: "導入済み: ",
   save: "保存",
+  settingsTabs: "設定の項目",
 } as const;
 
 const MESSAGES = { feedNotHttps: "https の URL を入れてください。" } as const;
 
-const SECTIONS = { voice: "読み上げ", display: "表示", weather: "天気", news: "ニュース", mcp: "MCP", orca: "Orca" } as const;
+const TAB_LABELS: Readonly<Record<SettingsTabId, string>> = { weather: "天気", voice: "音声", display: "表示", news: "ニュース", mcp: "MCP", orca: "Orca" };
+
+const ENGINE_ATTRIBUTE = "data-engine";
+
+const TAB_KEYS: Readonly<Record<string, (index: number, count: number) => number>> = {
+  ArrowRight: (index, count) => (index + 1) % count,
+  ArrowLeft: (index, count) => (index - 1 + count) % count,
+  Home: () => 0,
+  End: (_index, count) => count - 1,
+};
 
 const ENGINE_LABELS: Readonly<Record<TtsEngineId, string>> = {
   aivis: UI_MESSAGES.ttsEngineAivis,
@@ -209,9 +237,6 @@ const checkbox = (name: string, checked: boolean): HTMLInputElement => {
 
 const button = (name: string, label: string, kind: "button" | "submit" = "button"): HTMLButtonElement =>
   make("button", { type: kind, name }, [label]);
-
-const fieldset = (legend: string, children: readonly Child[]): HTMLFieldSetElement =>
-  make("fieldset", { class: "panel-fieldset" }, [make("legend", {}, [legend]), ...children]);
 
 const empty = (message: string): HTMLElement => make("p", { class: "panel-empty", role: "status" }, [message]);
 
@@ -295,7 +320,7 @@ const newsPanel = (view: LocalPanelView, actions: LocalPanelActions): readonly H
     ? [empty(UI_MESSAGES.newsEmpty)]
     : [make("ul", { class: "panel-list" }, view.store.news.toReversed().map((item) => newsRow(item, actions)))];
 
-const mcpSection = (info: McpInfo, actions: LocalPanelActions, enabled: HTMLInputElement, port: HTMLInputElement): HTMLFieldSetElement => {
+const mcpSection = (info: McpInfo, actions: LocalPanelActions, enabled: HTMLInputElement, port: HTMLInputElement): readonly HTMLElement[] => {
   const latest = { current: info };
   const state = make("span", { class: "mcp-state" });
   const url = make("code", { class: "mcp-url" });
@@ -335,13 +360,13 @@ const mcpSection = (info: McpInfo, actions: LocalPanelActions, enabled: HTMLInpu
   regenerate.addEventListener("blur", () => arm(false));
   sync();
 
-  return fieldset(SECTIONS.mcp, [
+  return [
     make("label", { class: "field-inline" }, [enabled, LABELS.mcpEnabled]),
     labeled(LABELS.mcpPort, port),
     make("p", { class: "mcp-row" }, [make("span", {}, [LABELS.mcpUrl]), state, url]),
     make("p", { class: "mcp-row" }, [make("span", {}, [LABELS.mcpToken]), token]),
     make("div", { class: "mcp-actions" }, [reveal, copy, regenerate]),
-  ]);
+  ];
 };
 
 const pathInput = (mark: string, value: string, limit: number): HTMLInputElement =>
@@ -376,7 +401,7 @@ const syncInstalledPaths = (frame: ParentNode, paths: TtsInstalledPaths | null):
   }
 };
 
-const placeSection = (current: Settings, postal: PostalSearch, actions: LocalPanelActions): HTMLFieldSetElement => {
+const placeSection = (current: Settings, postal: PostalSearch, actions: LocalPanelActions): HTMLFormElement => {
   const selected = prefectureOf(current.weather);
 
   const prefectureSelect = make("select", { [UI_ATTRIBUTE]: UI_MARKS.prefectureSelect }, [
@@ -429,7 +454,7 @@ const placeSection = (current: Settings, postal: PostalSearch, actions: LocalPan
     actions.lookupPostal(postalInput.value);
   });
 
-  return fieldset(SECTIONS.weather, [form]);
+  return form;
 };
 
 const megabytes = (bytes: number): string => (bytes / BYTES_PER_MEGABYTE).toFixed(1);
@@ -519,7 +544,7 @@ const installContent = (status: TtsInstallStatus, consent: boolean, actions: Tts
 };
 
 const installSection = (view: LocalPanelView, actions: TtsInstallActions): HTMLElement =>
-  make("section", { class: "panel-fieldset tts-install", [UI_ATTRIBUTE]: TTS_INSTALL_MARK }, installContent(view.ttsInstall, view.ttsConsent, actions));
+  make("section", { class: "tts-install", [UI_ATTRIBUTE]: TTS_INSTALL_MARK }, installContent(view.ttsInstall, view.ttsConsent, actions));
 
 export const refreshTtsInstall = (frame: HTMLElement, status: TtsInstallStatus, consent: boolean, actions: TtsInstallActions): void => {
   frame.querySelector(`[${UI_ATTRIBUTE}="${TTS_INSTALL_MARK}"]`)?.replaceChildren(...installContent(status, consent, actions));
@@ -580,9 +605,107 @@ const modelSection = (models: LocalPanelView["models"], saved: ModelRef, actions
   return [labeled(UI_MESSAGES.modelLabel, select), status, folder, make("div", { class: "model-actions" }, [reload, openFolder])];
 };
 
-const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): readonly HTMLElement[] => {
+const tabMark = (tab: SettingsTabId): string => `${UI_MARKS.settingsTabPrefix}${tab}`;
+const tabpanelMark = (tab: SettingsTabId): string => `${UI_MARKS.settingsTabpanelPrefix}${tab}`;
+const tabId = (tab: SettingsTabId): string => `settings-tab-${tab}`;
+const tabpanelId = (tab: SettingsTabId): string => `settings-tabpanel-${tab}`;
+const marked = (mark: string): string => `[${UI_ATTRIBUTE}="${mark}"]`;
+
+const tabpanel = (tab: SettingsTabId, selected: SettingsTabId, children: readonly Child[]): HTMLElement => {
+  const panel = make(
+    "div",
+    { class: "settings-tabpanel", role: "tabpanel", id: tabpanelId(tab), "aria-labelledby": tabId(tab), [UI_ATTRIBUTE]: tabpanelMark(tab) },
+    children,
+  );
+  panel.toggleAttribute("hidden", tab !== selected);
+  return panel;
+};
+
+const forEngine = <T extends HTMLElement>(engine: TtsEngineId, selected: TtsEngineId, element: T): T => {
+  element.setAttribute(ENGINE_ATTRIBUTE, engine);
+  element.toggleAttribute("hidden", engine !== selected);
+  return element;
+};
+
+const rootOf = (element: Element): ParentNode => element.closest(marked(UI_MARKS.panel)) ?? element.ownerDocument;
+
+const showSettingsTab = (frame: ParentNode, selected: SettingsTabId): void => {
+  for (const tab of SETTINGS_TAB_IDS) {
+    const button = frame.querySelector(marked(tabMark(tab)));
+    button?.setAttribute("aria-selected", String(tab === selected));
+    button?.setAttribute("tabindex", tab === selected ? "0" : "-1");
+    frame.querySelector(marked(tabpanelMark(tab)))?.toggleAttribute("hidden", tab !== selected);
+  }
+  frame.querySelector('.settings-form button[name="save"]')?.toggleAttribute("hidden", selected === "weather");
+};
+
+const selectedSettingsTab = (frame: ParentNode): SettingsTabId | null => {
+  const selected = frame.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute(UI_ATTRIBUTE) ?? null;
+  return SETTINGS_TAB_IDS.find((tab) => tabMark(tab) === selected) ?? null;
+};
+
+export const syncSettingsPanel = (frame: ParentNode): void => {
+  const selected = selectedSettingsTab(frame);
+  if (selected !== null) showSettingsTab(frame, selected);
+  const engine = frame.querySelector<HTMLSelectElement>(marked(UI_MARKS.ttsEngineSelect))?.value ?? null;
+  for (const element of frame.querySelectorAll(`[${ENGINE_ATTRIBUTE}]`)) element.toggleAttribute("hidden", element.getAttribute(ENGINE_ATTRIBUTE) !== engine);
+  const test = frame.querySelector<HTMLButtonElement>(marked(UI_MARKS.ttsTest));
+  if (test === null) return;
+  const enabled = frame.querySelector<HTMLInputElement>(`.settings-form input[name="${VOICE_ENABLED_FIELD}"]`)?.checked ?? false;
+  test.toggleAttribute("disabled", !enabled || test.getAttribute("aria-busy") === "true");
+};
+
+const settingsTabs = (selected: SettingsTabId, choose: (tab: SettingsTabId, focus: boolean) => void): HTMLElement => {
+  const buttons = SETTINGS_TAB_IDS.map((tab) => {
+    const button = make(
+      "button",
+      {
+        type: "button",
+        role: "tab",
+        id: tabId(tab),
+        "aria-controls": tabpanelId(tab),
+        "aria-selected": String(tab === selected),
+        tabindex: tab === selected ? "0" : "-1",
+        [UI_ATTRIBUTE]: tabMark(tab),
+      },
+      [TAB_LABELS[tab]],
+    );
+    button.addEventListener("click", () => choose(tab, false));
+    return button;
+  });
+  const list = make("div", { class: "settings-tabs", role: "tablist", "aria-label": LABELS.settingsTabs, [UI_ATTRIBUTE]: UI_MARKS.settingsTabs }, buttons);
+  list.addEventListener("keydown", (event) => {
+    const step = TAB_KEYS[event.key];
+    const index = buttons.findIndex((button) => button === event.target);
+    if (step === undefined || index < 0) return;
+    const next = SETTINGS_TAB_IDS.at(step(index, SETTINGS_TAB_IDS.length));
+    if (next === undefined) return;
+    event.preventDefault();
+    choose(next, true);
+  });
+  return list;
+};
+
+const voiceTestText = (state: VoiceTestState): string => {
+  switch (state.phase) {
+    case "idle":
+      return "";
+    case "running":
+      return UI_MESSAGES.ttsTestRunning;
+    case "played":
+      return `${UI_MESSAGES.ttsTestPlayed}${ENGINE_LABELS[state.engine]}`;
+    case "unavailable":
+      return UI_MESSAGES.ttsTestFailed;
+    case "muted":
+      return UI_MESSAGES.ttsTestMuted;
+    case "save-failed":
+      return UI_MESSAGES.ttsTestSaveFailed;
+  }
+};
+
+const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): LocalPanelContent => {
   const current = view.store.settings;
-  const voiceEnabled = checkbox("voice-enabled", current.voice.enabled);
+  const voiceEnabled = checkbox(VOICE_ENABLED_FIELD, current.voice.enabled);
   const volume = make("input", {
     type: "range",
     name: "voice-volume",
@@ -649,21 +772,39 @@ const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): readon
     },
   });
 
-  const form = make("form", { class: "panel-form settings-form" }, [
-    fieldset(SECTIONS.voice, [
+  const selected = view.settingsTab;
+  const engineNow = current.voice.engine;
+  const running = view.voiceTest.phase === "running";
+  const testButton = make("button", { type: "button", [UI_ATTRIBUTE]: UI_MARKS.ttsTest, "aria-busy": String(running) }, [UI_MESSAGES.ttsTest]);
+  testButton.toggleAttribute("disabled", running || !current.voice.enabled);
+  testButton.addEventListener("click", () => {
+    if (testButton.disabled) return;
+    actions.testVoice(collect().voice);
+  });
+  const testStatus = make("p", { class: "field-hint tts-test-status", role: "status", [UI_ATTRIBUTE]: UI_MARKS.ttsTestStatus }, [voiceTestText(view.voiceTest)]);
+  const sync = (element: Element): void => syncSettingsPanel(rootOf(element));
+  voiceEnabled.addEventListener("change", () => sync(voiceEnabled));
+  engine.addEventListener("change", () => sync(engine));
+
+  const save = button("save", LABELS.save, "submit");
+  save.toggleAttribute("hidden", selected === "weather");
+  const form = make("form", { class: "panel-form settings-form", novalidate: "" }, [
+    tabpanel("voice", selected, [
       make("label", { class: "field-inline" }, [voiceEnabled, LABELS.voiceEnabled]),
       labeled(LABELS.volume, volume),
-      labeled(LABELS.speakerStyle, style),
       labeled(LABELS.ttsEngine, engine),
-      labeled(LABELS.enginePath, enginePath),
-      hintedField(LABELS.irodoriVoicePath, irodoriVoice, LABELS.irodoriVoiceHint),
-      hintedField(LABELS.irodoriBinaryPath, irodoriBinary, LABELS.irodoriBinaryHint, [installedLine()]),
-      hintedField(LABELS.irodoriModelPath, irodoriModel, LABELS.irodoriModelHint, [installedLine()]),
+      make("div", { class: "tts-test" }, [testButton, testStatus]),
+      forEngine("aivis", engineNow, labeled(LABELS.speakerStyle, style)),
+      forEngine("aivis", engineNow, labeled(LABELS.enginePath, enginePath)),
+      forEngine("irodori", engineNow, installSection(view, actions)),
+      forEngine("irodori", engineNow, hintedField(LABELS.irodoriVoicePath, irodoriVoice, LABELS.irodoriVoiceHint)),
+      forEngine("irodori", engineNow, hintedField(LABELS.irodoriBinaryPath, irodoriBinary, LABELS.irodoriBinaryHint, [installedLine()])),
+      forEngine("irodori", engineNow, hintedField(LABELS.irodoriModelPath, irodoriModel, LABELS.irodoriModelHint, [installedLine()])),
     ]),
-    fieldset(SECTIONS.display, [labeled(LABELS.framing, framing), ...modelSection(view.models, current.display.model, actions)]),
-    fieldset(SECTIONS.news, feeds),
-    mcpSection(view.mcp, actions, mcpEnabled, mcpPort),
-    fieldset(SECTIONS.orca, [
+    tabpanel("display", selected, [labeled(LABELS.framing, framing), ...modelSection(view.models, current.display.model, actions)]),
+    tabpanel("news", selected, feeds),
+    tabpanel("mcp", selected, mcpSection(view.mcp, actions, mcpEnabled, mcpPort)),
+    tabpanel("orca", selected, [
       labeled(LABELS.orcaPath, orcaPath),
       make("label", { class: "field" }, [
         make("span", {}, [LABELS.botName]),
@@ -671,37 +812,53 @@ const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): readon
         make("small", { class: "field-hint" }, [LABELS.botNameHint]),
       ]),
     ]),
-    button("save", LABELS.save, "submit"),
+    save,
   ]);
   syncInstalledPaths(form, view.ttsInstall.installedPaths);
+
+  const choose = (tab: SettingsTabId, focus: boolean): void => {
+    const root = rootOf(form);
+    showSettingsTab(root, tab);
+    root.querySelector(".panel-body")?.scrollTo(0, 0);
+    if (focus) root.querySelector<HTMLElement>(marked(tabMark(tab)))?.focus();
+    actions.selectSettingsTab(tab);
+  };
+
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     for (const input of feeds) input.setCustomValidity(feedProblem(input.value));
-    const invalidFeed = feeds.find((input) => !input.validity.valid);
-    if (invalidFeed !== undefined) {
-      invalidFeed.reportValidity();
+    const invalid = Array.from(form.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select")).find((field) => !field.validity.valid);
+    if (invalid !== undefined) {
+      const owner = invalid.closest('[role="tabpanel"]')?.getAttribute(UI_ATTRIBUTE) ?? null;
+      choose(SETTINGS_TAB_IDS.find((tab) => tabpanelMark(tab) === owner) ?? selectedSettingsTab(rootOf(form)) ?? selected, false);
+      invalid.reportValidity();
       return;
     }
     actions.mutate({ op: "settings.update", settings: collect() });
   });
   const hideWindow = make("button", { type: "button", [UI_ATTRIBUTE]: UI_MARKS.windowHide }, [UI_MESSAGES.windowHide]);
   hideWindow.addEventListener("click", () => actions.hideWindow());
-  return [placeSection(current, view.postal, actions), installSection(view, actions), form, hideWindow];
+  return {
+    heading: settingsTabs(selected, choose),
+    body: [tabpanel("weather", selected, [placeSection(current, view.postal, actions)]), form, hideWindow],
+  };
 };
 
-export const renderLocalPanel = (panel: PanelId, view: LocalPanelView, actions: LocalPanelActions): readonly HTMLElement[] => {
+const bodyOnly = (body: readonly HTMLElement[]): LocalPanelContent => ({ heading: null, body });
+
+export const renderLocalPanel = (panel: PanelId, view: LocalPanelView, actions: LocalPanelActions): LocalPanelContent => {
   switch (panel) {
     case "schedule":
-      return schedulePanel(view, actions);
+      return bodyOnly(schedulePanel(view, actions));
     case "news":
-      return newsPanel(view, actions);
+      return bodyOnly(newsPanel(view, actions));
     case "settings":
       return settingsPanel(view, actions);
     case "todo":
-      return todoPanel({ todos: view.store.todos, link: view.link }, actions);
+      return bodyOnly(todoPanel({ todos: view.store.todos, link: view.link }, actions));
     case "tasks":
     case "notices":
     case "chat":
-      return [];
+      return bodyOnly([]);
   }
 };

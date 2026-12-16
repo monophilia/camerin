@@ -28,13 +28,15 @@ import type {
   PlaceCandidate,
   RawFeed,
   ScheduleItem,
+  Settings,
+  SettingsTabId,
   SpeechTrigger,
   StoreData,
   StoreMutation,
   TodoItem,
   TtsInstallStatus,
 } from "../../../src/contract/types";
-import { refreshTtsInstall, renderLocalPanel, settlePostal } from "../../../src/renderer/hud/panels-local";
+import { refreshTtsInstall, renderLocalPanel, settlePostal, syncSettingsPanel } from "../../../src/renderer/hud/panels-local";
 import type { LocalPanelActions, LocalPanelView, PostalSearch } from "../../../src/renderer/hud/panels-local";
 import { parseFeed } from "../../../src/renderer/hud/rss";
 import { isStoreMutation } from "../../../src/shared/guards/ipc";
@@ -178,6 +180,8 @@ const mount = (panel: PanelId, patch: Partial<LocalPanelView> = {}, override: Pa
   const selectModel = vi.fn();
   const reloadModels = vi.fn();
   const openModelFolder = vi.fn();
+  const selectSettingsTab = vi.fn<(tab: SettingsTabId) => void>();
+  const testVoice = vi.fn<(voice: Settings["voice"]) => void>();
   const actions: LocalPanelActions = {
     mutate: (mutation) => {
       mutations.push(mutation);
@@ -207,6 +211,8 @@ const mount = (panel: PanelId, patch: Partial<LocalPanelView> = {}, override: Pa
     selectModel,
     reloadModels,
     openModelFolder,
+    selectSettingsTab,
+    testVoice,
     ...override,
   };
   const view: LocalPanelView = {
@@ -218,12 +224,18 @@ const mount = (panel: PanelId, patch: Partial<LocalPanelView> = {}, override: Pa
     ttsConsent: false,
     postal: { phase: "idle" },
     models: { catalog: null, active: null, reloading: false },
+    settingsTab: "weather",
+    voiceTest: { phase: "idle" },
     ...patch,
   };
   const host = document.createElement("div");
-  host.append(...renderLocalPanel(panel, view, actions));
+  const { heading, body } = renderLocalPanel(panel, view, actions);
+  host.append(...(heading === null ? [] : [heading]), ...body);
   document.body.replaceChildren(host);
   return {
+    heading,
+    selectSettingsTab,
+    testVoice,
     host,
     actions,
     mutations,
@@ -269,6 +281,15 @@ const toggle = (element: HTMLInputElement | null, checked: boolean): void => {
 
 const settingsUpdates = (mutations: readonly StoreMutation[]) =>
   mutations.flatMap((mutation) => (mutation.op === "settings.update" ? [mutation.settings] : []));
+
+const tabOf = (host: ParentNode, tab: SettingsTabId): HTMLElement | null => mark(host, `${UI_MARKS.settingsTabPrefix}${tab}`);
+
+const tabpanelOf = (host: ParentNode, tab: SettingsTabId): HTMLElement | null => mark(host, `${UI_MARKS.settingsTabpanelPrefix}${tab}`);
+
+const isHidden = (element: Element | null | undefined): boolean | null => (element === null || element === undefined ? null : element.hasAttribute("hidden"));
+
+const shownTabpanels = (host: ParentNode): readonly (string | null)[] =>
+  Array.from(host.querySelectorAll('[role="tabpanel"]:not([hidden])'), (panel) => panel.getAttribute(UI_ATTRIBUTE));
 
 describe("予定のパネル", () => {
   it("追加すると schedule.add が、チェックで schedule.toggle が渡る", () => {
@@ -348,6 +369,11 @@ describe("ローカルのパネルの構成", () => {
       ids: ["schedule", "news", "settings", "todo"],
       weatherFields: [],
     });
+  });
+
+  it("th-panel-heading: 見出しの要素を返すのは設定のパネルだけで、ほかのパネルは null", () => {
+    const headings = PANEL_IDS.map((panel) => [panel, mount(panel).heading?.getAttribute("role") ?? null]);
+    expect(headings).toEqual(PANEL_IDS.map((panel) => [panel, panel === "settings" ? "tablist" : null]));
   });
 
   it("th-panels-todo: todo のパネルには、保存データの Todo の一覧と接続の状態が渡り、送信は sendTodo、完了は mutate に届く", () => {
@@ -513,6 +539,270 @@ describe("設定のパネル", () => {
       [FIELD_CHAR_LIMITS.voiceFilePath, FIELD_CHAR_LIMITS.binaryPath, FIELD_CHAR_LIMITS.modelPath],
       Array.from({ length: STORE_LIMITS.feedUrls }, () => FIELD_CHAR_LIMITS.feedUrls),
     ]);
+  });
+});
+
+const TAB_ORDER: readonly SettingsTabId[] = ["weather", "voice", "display", "news", "mcp", "orca"];
+
+const pressTabKey = (target: Element | null, key: string): void => {
+  target?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+};
+
+const selectedTabs = (host: ParentNode): readonly (string | null)[] =>
+  Array.from(host.querySelectorAll('[role="tab"][aria-selected="true"]'), (tab) => tab.getAttribute(UI_ATTRIBUTE));
+
+describe("設定のパネル: タブ", () => {
+  it("th-settings-tabs: 見出しは 天気・音声・表示・ニュース・MCP・Orca の 6 つのタブで、各タブは aria-controls で tabpanel を指し、tabpanel は aria-labelledby でタブを指す", () => {
+    const { host, heading } = mount("settings");
+    const tabs = Array.from(heading?.querySelectorAll('[role="tab"]') ?? []);
+    const links = tabs.map((tab) => {
+      const panel = host.ownerDocument.getElementById(tab.getAttribute("aria-controls") ?? "");
+      return {
+        role: panel?.getAttribute("role"),
+        back: panel?.getAttribute("aria-labelledby") === tab.id && tab.id !== "",
+      };
+    });
+    expect({
+      labels: tabs.map((tab) => tab.textContent),
+      marks: tabs.map((tab) => tab.getAttribute(UI_ATTRIBUTE)),
+      links,
+      fieldsets: host.querySelectorAll("fieldset, legend, .panel-fieldset").length,
+    }).toEqual({
+      labels: ["天気", "音声", "表示", "ニュース", "MCP", "Orca"],
+      marks: TAB_ORDER.map((tab) => `${UI_MARKS.settingsTabPrefix}${tab}`),
+      links: TAB_ORDER.map(() => ({ role: "tabpanel", back: true })),
+      fieldsets: 0,
+    });
+  });
+
+  it("th-settings-tab-default: 天気のタブを選んでいる時は、天気の tabpanel だけを出し、保存のボタンを隠す。お部屋を閉じるのボタンは出す", () => {
+    const { host } = mount("settings");
+    expect({
+      selected: selectedTabs(host),
+      shown: shownTabpanels(host),
+      save: isHidden(control(host, "save")),
+      hide: isHidden(mark(host, UI_MARKS.windowHide)),
+      placeFormInWeather: tabpanelOf(host, "weather")?.contains(host.querySelector('form[data-ui="place-form"]')),
+      weatherOutsideSettingsForm: host.querySelector(".settings-form")?.contains(tabpanelOf(host, "weather")),
+      othersInSettingsForm: TAB_ORDER.filter((tab) => tab !== "weather").map((tab) => host.querySelector(".settings-form")?.contains(tabpanelOf(host, tab))),
+    }).toEqual({
+      selected: [`${UI_MARKS.settingsTabPrefix}weather`],
+      shown: [`${UI_MARKS.settingsTabpanelPrefix}weather`],
+      save: true,
+      hide: false,
+      placeFormInWeather: true,
+      weatherOutsideSettingsForm: false,
+      othersInSettingsForm: [true, true, true, true, true],
+    });
+  });
+
+  it("th-settings-tab-select: タブを押すとそのタブの tabpanel だけを出して selectSettingsTab を呼び、ほかのタブで書いた値は残って、保存で全部が渡る", () => {
+    const { host, mutations, selectSettingsTab } = mount("settings", { store: storeWith({ settings: DEFAULT_SETTINGS }) });
+    tabOf(host, "news")?.click();
+    fill(controls(host, "feed-url")[0] ?? null, "https://example.com/feed.xml");
+    const onNews = { shown: shownTabpanels(host), save: isHidden(control(host, "save")) };
+    tabOf(host, "orca")?.click();
+    fill(control(host, "orca-app-path"), "/Applications/Orca2.app");
+    control(host, "save")?.click();
+    const saved = settingsUpdates(mutations)[0];
+    expect({
+      onNews,
+      selected: selectedTabs(host),
+      calls: selectSettingsTab.mock.calls.map(([tab]) => tab),
+      saved: [saved?.news.feedUrls, saved?.orca.appPath],
+      tabIndexes: TAB_ORDER.map((tab) => tabOf(host, tab)?.getAttribute("tabindex")),
+    }).toEqual({
+      onNews: { shown: [`${UI_MARKS.settingsTabpanelPrefix}news`], save: false },
+      selected: [`${UI_MARKS.settingsTabPrefix}orca`],
+      calls: ["news", "orca"],
+      saved: [["https://example.com/feed.xml"], "/Applications/Orca2.app"],
+      tabIndexes: ["-1", "-1", "-1", "-1", "-1", "0"],
+    });
+  });
+
+  it("th-settings-tab-initial: view の settingsTab のタブを選んだ状態で描く", () => {
+    const { host, selectSettingsTab } = mount("settings", { settingsTab: "mcp" });
+    expect({
+      selected: selectedTabs(host),
+      shown: shownTabpanels(host),
+      save: isHidden(control(host, "save")),
+      calls: selectSettingsTab.mock.calls.length,
+    }).toEqual({
+      selected: [`${UI_MARKS.settingsTabPrefix}mcp`],
+      shown: [`${UI_MARKS.settingsTabpanelPrefix}mcp`],
+      save: false,
+      calls: 0,
+    });
+  });
+
+  it("th-settings-tab-keys: 矢印・Home・End でタブを移り、フォーカスも移る。端では反対の端へ回る", () => {
+    const { host, selectSettingsTab } = mount("settings");
+    const focused = (): string | null => document.activeElement?.getAttribute(UI_ATTRIBUTE) ?? null;
+    tabOf(host, "weather")?.focus();
+    pressTabKey(tabOf(host, "weather"), "ArrowLeft");
+    const wrapped = focused();
+    pressTabKey(tabOf(host, "orca"), "ArrowRight");
+    const forward = focused();
+    pressTabKey(tabOf(host, "weather"), "End");
+    const end = focused();
+    pressTabKey(tabOf(host, "orca"), "Home");
+    expect({ wrapped, forward, end, home: focused(), calls: selectSettingsTab.mock.calls.map(([tab]) => tab), shown: shownTabpanels(host) }).toEqual({
+      wrapped: `${UI_MARKS.settingsTabPrefix}orca`,
+      forward: `${UI_MARKS.settingsTabPrefix}weather`,
+      end: `${UI_MARKS.settingsTabPrefix}orca`,
+      home: `${UI_MARKS.settingsTabPrefix}weather`,
+      calls: ["orca", "weather", "orca", "weather"],
+      shown: [`${UI_MARKS.settingsTabpanelPrefix}weather`],
+    });
+  });
+
+  it("th-settings-invalid-feed-tab: ほかのタブで保存して RSS の欄に https でない値が在ると、ニュースのタブへ移ってから理由を出し、保存しない", () => {
+    const { host, mutations, selectSettingsTab } = mount("settings", { store: storeWith({ settings: DEFAULT_SETTINGS }), settingsTab: "news" });
+    fill(controls(host, "feed-url")[0] ?? null, "http://example.com/feed.xml");
+    tabOf(host, "voice")?.click();
+    control(host, "save")?.click();
+    expect({
+      shown: shownTabpanels(host),
+      selected: selectedTabs(host),
+      lastCall: selectSettingsTab.mock.calls.at(-1)?.[0],
+      saves: settingsUpdates(mutations).length,
+      reason: controls(host, "feed-url")[0]?.validationMessage,
+    }).toEqual({
+      shown: [`${UI_MARKS.settingsTabpanelPrefix}news`],
+      selected: [`${UI_MARKS.settingsTabPrefix}news`],
+      lastCall: "news",
+      saves: 0,
+      reason: "https の URL を入れてください。",
+    });
+  });
+
+  it("th-settings-invalid-tab: ポートが範囲の外のまま別のタブで保存すると、MCP のタブへ移り、保存しない", () => {
+    const { host, mutations } = mount("settings", { store: storeWith({ settings: DEFAULT_SETTINGS }), settingsTab: "mcp" });
+    fill(control(host, "mcp-port"), "70000");
+    tabOf(host, "orca")?.click();
+    control(host, "save")?.click();
+    expect({ shown: shownTabpanels(host), saves: settingsUpdates(mutations).length, valid: control(host, "mcp-port")?.validity.valid }).toEqual({
+      shown: [`${UI_MARKS.settingsTabpanelPrefix}mcp`],
+      saves: 0,
+      valid: false,
+    });
+  });
+});
+
+const ENGINE_FIELDS = {
+  aivis: ["voice-style", "voice-engine-path"],
+  irodori: [UI_MARKS.irodoriVoicePath, UI_MARKS.irodoriBinaryPath, UI_MARKS.irodoriModelPath],
+} as const;
+
+const engineFieldsHidden = (host: ParentNode) => ({
+  aivis: ENGINE_FIELDS.aivis.map((name) => isHidden(control(host, name)?.closest("label"))),
+  irodori: ENGINE_FIELDS.irodori.map((name) => isHidden(mark(host, name)?.closest("label"))),
+  install: isHidden(mark(host, "tts-install")),
+});
+
+const irodoriSettings = (): StoreData => storeWith({ settings: { ...DEFAULT_SETTINGS, voice: { ...DEFAULT_SETTINGS.voice, engine: "irodori" } } });
+
+describe("設定のパネル: エンジンごとの欄", () => {
+  it("th-voice-engine-fields: aivis の時は話者スタイルとエンジンのパスだけを、irodori の時は導入の欄と 3 つのパスだけを出す", () => {
+    const aivis = mount("settings", { store: storeWith({ settings: DEFAULT_SETTINGS }), settingsTab: "voice" }).host;
+    const aivisView = engineFieldsHidden(aivis);
+    const irodori = mount("settings", { store: irodoriSettings(), settingsTab: "voice" }).host;
+    expect({ aivis: aivisView, irodori: engineFieldsHidden(irodori) }).toEqual({
+      aivis: { aivis: [false, false], irodori: [true, true, true], install: true },
+      irodori: { aivis: [true, true], irodori: [false, false, false], install: false },
+    });
+  });
+
+  it("th-voice-engine-fields: エンジンのプルダウンを替えるとすぐに出す欄が替わり、隠した欄の値は残って保存で渡る", () => {
+    const settings = { ...DEFAULT_SETTINGS, voice: { ...DEFAULT_SETTINGS.voice, enginePath: "/opt/aivis" } };
+    const { host, mutations } = mount("settings", { store: storeWith({ settings }), settingsTab: "voice" });
+    fill(mark<HTMLInputElement>(host, UI_MARKS.irodoriVoicePath), "/v.voice.gguf");
+    fill(mark<HTMLSelectElement>(host, UI_MARKS.ttsEngineSelect), "irodori");
+    const afterSwitch = engineFieldsHidden(host);
+    control(host, "save")?.click();
+    const saved = settingsUpdates(mutations)[0];
+    expect({ afterSwitch, saved: [saved?.voice.engine, saved?.voice.enginePath, saved?.voice.irodori.voiceFilePath] }).toEqual({
+      afterSwitch: { aivis: [true, true], irodori: [false, false, false], install: false },
+      saved: ["irodori", "/opt/aivis", "/v.voice.gguf"],
+    });
+  });
+
+  it("th-settings-sync: change を出さずに値を書き換えた後でも、syncSettingsPanel でエンジンの欄と試し聞きのボタンが値に合う", () => {
+    const { host } = mount("settings", { store: storeWith({ settings: DEFAULT_SETTINGS }), settingsTab: "voice" });
+    const engine = mark<HTMLSelectElement>(host, UI_MARKS.ttsEngineSelect);
+    const enabled = control(host, "voice-enabled");
+    if (engine !== null) engine.value = "irodori";
+    if (enabled !== null) enabled.checked = false;
+    const before = { fields: engineFieldsHidden(host), test: mark<HTMLButtonElement>(host, UI_MARKS.ttsTest)?.disabled };
+    syncSettingsPanel(host);
+    expect({ before, after: { fields: engineFieldsHidden(host), test: mark<HTMLButtonElement>(host, UI_MARKS.ttsTest)?.disabled } }).toEqual({
+      before: { fields: { aivis: [false, false], irodori: [true, true, true], install: true }, test: false },
+      after: { fields: { aivis: [true, true], irodori: [false, false, false], install: false }, test: true },
+    });
+  });
+});
+
+describe("設定のパネル: 試し聞き", () => {
+  it("th-tts-test: 試し聞きのボタンと状態の欄は音声のタブに在り、押すと保存していない音声の欄の値で testVoice を 1 回呼ぶ。設定の保存はしない", () => {
+    const { host, testVoice, mutations } = mount("settings", { store: storeWith({ settings: DEFAULT_SETTINGS }), settingsTab: "voice" });
+    fill(mark<HTMLSelectElement>(host, UI_MARKS.ttsEngineSelect), "irodori");
+    fill(mark<HTMLInputElement>(host, UI_MARKS.irodoriModelPath), "/opt/model.gguf");
+    fill(controls(host, "feed-url")[0] ?? null, "http://example.com/feed.xml");
+    const button = mark<HTMLButtonElement>(host, UI_MARKS.ttsTest);
+    button?.click();
+    const voice = testVoice.mock.calls[0]?.[0];
+    expect({
+      inVoiceTab: [tabpanelOf(host, "voice")?.contains(button ?? null), tabpanelOf(host, "voice")?.contains(mark(host, UI_MARKS.ttsTestStatus))],
+      type: button?.type,
+      label: button?.textContent,
+      statusRole: mark(host, UI_MARKS.ttsTestStatus)?.getAttribute("role"),
+      calls: testVoice.mock.calls.length,
+      voice: [voice?.engine, voice?.irodori.modelPath, voice?.enabled],
+      mutations,
+    }).toEqual({
+      inVoiceTab: [true, true],
+      type: "button",
+      label: UI_MESSAGES.ttsTest,
+      statusRole: "status",
+      calls: 1,
+      voice: ["irodori", "/opt/model.gguf", true],
+      mutations: [],
+    });
+  });
+
+  it("th-tts-test: 読み上げを使うのチェックを外している間は押せず、チェックを替えるとすぐに押せる押せないが替わる", () => {
+    const disabledStore = storeWith({ settings: { ...DEFAULT_SETTINGS, voice: { ...DEFAULT_SETTINGS.voice, enabled: false } } });
+    const { host, testVoice } = mount("settings", { store: disabledStore, settingsTab: "voice" });
+    const button = (): HTMLButtonElement | null => mark<HTMLButtonElement>(host, UI_MARKS.ttsTest);
+    const initial = button()?.disabled;
+    button()?.click();
+    toggle(control(host, "voice-enabled"), true);
+    const afterCheck = button()?.disabled;
+    toggle(control(host, "voice-enabled"), false);
+    expect({ initial, afterCheck, afterUncheck: button()?.disabled, calls: testVoice.mock.calls.length }).toEqual({
+      initial: true,
+      afterCheck: false,
+      afterUncheck: true,
+      calls: 0,
+    });
+  });
+
+  it.each([
+    [{ phase: "idle" }, "", false],
+    [{ phase: "running" }, UI_MESSAGES.ttsTestRunning, true],
+    [{ phase: "played", engine: "irodori" }, `${UI_MESSAGES.ttsTestPlayed}${UI_MESSAGES.ttsEngineIrodori}`, false],
+    [{ phase: "played", engine: "aivis" }, `${UI_MESSAGES.ttsTestPlayed}${UI_MESSAGES.ttsEngineAivis}`, false],
+    [{ phase: "unavailable" }, UI_MESSAGES.ttsTestFailed, false],
+    [{ phase: "muted" }, UI_MESSAGES.ttsTestMuted, false],
+    [{ phase: "save-failed" }, UI_MESSAGES.ttsTestSaveFailed, false],
+  ] as const)("th-tts-test-status: %j の時は状態の欄に %j を出し、押せない状態は %s", (voiceTest, text, disabled) => {
+    const { host, testVoice } = mount("settings", { store: storeWith({ settings: DEFAULT_SETTINGS }), settingsTab: "voice", voiceTest });
+    mark<HTMLButtonElement>(host, UI_MARKS.ttsTest)?.click();
+    expect({ text: textOf(host, UI_MARKS.ttsTestStatus), disabled: mark<HTMLButtonElement>(host, UI_MARKS.ttsTest)?.disabled, calls: testVoice.mock.calls.length }).toEqual({
+      text,
+      disabled,
+      calls: disabled ? 0 : 1,
+    });
   });
 });
 
@@ -823,7 +1113,7 @@ describe("設定のパネル: 音声と Orca", () => {
     });
   });
 
-  it("th-voice-install-ui: 導入の欄は設定の保存の form の外に在り、同意のチェックに name は無く、どの描き直しの後も取得のボタンの disabled は同意の状態と一致する", () => {
+  it("th-voice-install-ui: 導入の欄は音声のタブの中に在り、同意のチェックに name は無く、どの描き直しの後も取得のボタンの disabled は同意の状態と一致する", () => {
     const { host, actions } = mount("settings", { ttsInstall: ABSENT, ttsConsent: true });
     const section = mark(host, "tts-install");
     const consentOf = () => mark<HTMLInputElement>(host, UI_MARKS.ttsConsent);
@@ -836,14 +1126,14 @@ describe("設定のパネル: 音声と Orca", () => {
     consentOf()?.click();
     const afterUncheck = [consentOf()?.checked, startOf()?.disabled];
     expect({
-      outsideForms: section?.closest("form") === null && section?.isConnected === true,
+      inVoiceTab: section?.closest('[role="tabpanel"]') === tabpanelOf(host, "voice") && section?.isConnected === true,
       consentName: consentOf()?.hasAttribute("name"),
       initial,
       afterFailedWithoutConsent,
       afterFailedWithConsent,
       afterUncheck,
     }).toEqual({
-      outsideForms: true,
+      inVoiceTab: true,
       consentName: false,
       initial: [true, false],
       afterFailedWithoutConsent: [false, true],
@@ -1056,14 +1346,14 @@ describe("設定のパネル: モデルと衣装", () => {
     });
   });
 
-  it("th-panel-model-form: model-select は表示の fieldset の中で画角の label の次の要素に在り、name を持たない。再読込とフォルダを開くは type=button で、保存する display.model は描いた時点の値のまま", () => {
+  it("th-panel-model-form: model-select は表示のタブの中で画角の label の次の要素に在り、name を持たない。再読込とフォルダを開くは type=button で、保存する display.model は描いた時点の値のまま", () => {
     const store = modelStore(MINI_COSTUME);
     const { host, mutations } = mount("settings", { store, models: modelsView() });
     const framingSelect = host.querySelector<HTMLSelectElement>('select[name="framing"]');
     const modelSelect = modelSelectOf(host);
     const reloadButton = mark<HTMLButtonElement>(host, UI_MARKS.modelReload);
     const openButton = mark<HTMLButtonElement>(host, UI_MARKS.modelFolderOpen);
-    const displayFieldset = framingSelect?.closest("fieldset");
+    const displayFieldset = framingSelect?.closest('[role="tabpanel"]') === tabpanelOf(host, "display") ? tabpanelOf(host, "display") : null;
     const settingsForm = host.querySelector<HTMLFormElement>(".settings-form");
     const framingLabel = framingSelect?.closest("label");
     const modelMarks = [UI_MARKS.modelStatus, UI_MARKS.modelReload, UI_MARKS.modelFolder, UI_MARKS.modelFolderOpen];

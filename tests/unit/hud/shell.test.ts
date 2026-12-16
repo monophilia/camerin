@@ -70,7 +70,7 @@ describe("hud shell", () => {
     expect([textOf(root, UI_MARKS.clock), textOf(root, UI_MARKS.date)]).toEqual(["09:06", "2026年12月16日（水）"]);
   });
 
-  it("th-top-bar-structure: 最上部の行の中に、時刻のピル・Todo のボタン・天気の置き場がこの順に在り、吹き出しは行の外に在る", () => {
+  it("th-top-bar-structure: 最上部の行の中に、時刻のピル・Todo のボタン・読み上げのボタン・天気の置き場がこの順に在り、吹き出しは行の外に在る", () => {
     const root = newRoot();
     const shell = createHudShell(root, () => new Date());
     const bar = root.querySelector(selectorOf(UI_MARKS.topBar));
@@ -78,6 +78,7 @@ describe("hud shell", () => {
     expect(Array.from(bar?.children ?? [], (child) => child.getAttribute(UI_ATTRIBUTE) ?? child.className)).toEqual([
       "clock-pill",
       "todo-button",
+      "voice-toggle",
       "weather-slot",
     ]);
     expect({
@@ -135,6 +136,53 @@ describe("hud shell", () => {
       label: button?.getAttribute("aria-label"),
       icons: button?.querySelectorAll("svg").length,
     }).toEqual({ initial: "false", whileOtherOpen: "false", afterEscape: "false", label: UI_MESSAGES.todoButton, icons: 1 });
+  });
+
+  it("th-voice-toggle: 読み上げのボタンは setVoiceEnabled の値を aria-pressed と aria-label に出し、ON と OFF で違うアイコンを出す。押すと onVoiceToggle が呼ばれ、未接続でも DOM に在る", () => {
+    const root = newRoot();
+    const shell = createHudShell(root, () => new Date());
+    const onToggle = vi.fn<() => void>();
+    shell.onVoiceToggle(onToggle);
+    const button = root.querySelector<HTMLElement>(selectorOf(UI_MARKS.voiceToggle));
+    const read = () => ({
+      pressed: button?.getAttribute("aria-pressed") ?? null,
+      label: button?.getAttribute("aria-label") ?? null,
+      icon: button?.querySelector("svg")?.innerHTML ?? null,
+      icons: button?.querySelectorAll("svg").length ?? 0,
+    });
+    shell.setVoiceEnabled(true);
+    const on = read();
+    shell.setVoiceEnabled(false);
+    const off = read();
+    button?.click();
+    expect({ on: { ...on, icon: null }, off: { ...off, icon: null } }).toEqual({
+      on: { pressed: "true", label: UI_MESSAGES.voiceToggleOn, icon: null, icons: 1 },
+      off: { pressed: "false", label: UI_MESSAGES.voiceToggleOff, icon: null, icons: 1 },
+    });
+    expect({ iconsDiffer: on.icon !== off.icon, toggled: onToggle.mock.calls.length, type: button?.getAttribute("type") }).toEqual({
+      iconsDiffer: true,
+      toggled: 1,
+      type: "button",
+    });
+  });
+
+  it("th-panel-heading: 見出しの要素を渡すと h2 の代わりにそれを置き、閉じるボタンは右端に残る。渡さないパネルは h2 のまま", () => {
+    const root = newRoot();
+    const shell = createHudShell(root, () => new Date());
+    const tabs = document.createElement("div");
+    tabs.setAttribute("role", "tablist");
+    shell.openPanel("settings", [paragraph("設定の中身")], tabs);
+    const header = root.querySelector(".panel-header");
+    const settings = {
+      children: Array.from(header?.children ?? [], (child) => child.getAttribute("role") ?? child.getAttribute(UI_ATTRIBUTE)),
+      label: root.querySelector(selectorOf(UI_MARKS.panel))?.getAttribute("aria-label"),
+    };
+    shell.openPanel("schedule", [paragraph("予定の中身")]);
+    const schedule = Array.from(root.querySelector(".panel-header")?.children ?? [], (child) => child.tagName.toLowerCase());
+    expect({ settings, schedule }).toEqual({
+      settings: { children: ["tablist", UI_MARKS.panelClose], label: "設定" },
+      schedule: ["h2", "button"],
+    });
   });
 
   it("パネルは同時に 1 つだけ開き、Escape で閉じる", () => {
@@ -348,7 +396,7 @@ describe("hud launcher", () => {
 
 describe("hud icons", () => {
   it("th-icons: 7 つのパネルと 12 個の天気と、送信・完了などのアイコンは、どれも図形を 1 つ以上持ち、絵文字を含まない SVG になる", () => {
-    const names = [...PANEL_IDS, ...WEATHER_ICONS, "menu", "close", "refresh", "send", "check"] as const;
+    const names = [...PANEL_IDS, ...WEATHER_ICONS, "menu", "close", "refresh", "send", "check", "voice-on", "voice-off"] as const;
     const icons = names.map((name) => ({ name, svg: createIcon(document, name) }));
     const empty = icons.filter(({ svg }) => svg.querySelectorAll("path, circle, line").length === 0).map(({ name }) => name);
     const styled = icons.filter(({ svg }) => svg.hasAttribute("style") || svg.querySelector("[style]") !== null).map(({ name }) => name);

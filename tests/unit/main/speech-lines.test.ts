@@ -152,6 +152,15 @@ describe("speech-lines", () => {
     expect(lines.filter((text) => text === undefined || text === "")).toEqual([]);
   });
 
+  it("tm-lines-voice-test: 試し聞きは、決まった文の template のセリフで、表情は happy", () => {
+    expect(resolveLine({ kind: "voice-test" }, at(8))).toEqual({
+      text: "音声のテストです。ちゃんと聞こえていますか？",
+      expression: "happy",
+      origin: "template",
+      fixedLineId: null,
+    });
+  });
+
   it("ts-speech-notice: 通知は種類のテンプレートに題を差し込む", () => {
     expect(resolveLine({ kind: "notice", noticeId: "n1" }, withErrorNotice).text).toBe(
       "「ビルド」でエラーが起きました。",

@@ -47,6 +47,7 @@ type Fit = { readonly scrollWidth: number; readonly clientWidth: number };
 type TopBarProbe = {
   readonly pill: Rect | null;
   readonly todo: Rect | null;
+  readonly voice: Rect | null;
   readonly weather: Rect | null;
   readonly clock: Fit | null;
   readonly date: Fit | null;
@@ -61,6 +62,7 @@ const topBarProbe = async (page: Page): Promise<TopBarProbe> => {
   return {
     pill: await rectOf(page, ".clock-pill"),
     todo: await rectOf(page, ui(UI_MARKS.todoButton)),
+    voice: await rectOf(page, ui(UI_MARKS.voiceToggle)),
     weather: await rectOf(page, ui(UI_MARKS.weatherWidget)),
     clock: await fit(ui(UI_MARKS.clock)),
     date: await fit(ui(UI_MARKS.date)),
@@ -78,6 +80,7 @@ const rowViolations = (width: number, probe: TopBarProbe): readonly string[] => 
   const parts: readonly Named[] = [
     ["時刻のピル", probe.pill],
     ["Todo のボタン", probe.todo],
+    ["読み上げのボタン", probe.voice],
     ["天気", probe.weather],
   ];
   const present = parts.flatMap(([name, rect]) => (rect === null ? [] : [[name, rect] as const]));
@@ -95,11 +98,13 @@ const rowViolations = (width: number, probe: TopBarProbe): readonly string[] => 
     ["日付", probe.date],
   ];
   const clipped = fits.flatMap(([name, fit]) => (fit !== null && fit.scrollWidth > fit.clientWidth ? [`${where}: ${name} の文字が欠ける`] : []));
-  const gap =
-    probe.pill !== null && probe.todo !== null && Math.abs(probe.todo.left - probe.pill.right - HUD_LAYOUT.topBar.gapPx) > 1
-      ? [`${where}: 時刻のピルと Todo のボタンが隣り合わない（間 ${probe.todo.left - probe.pill.right}）`]
+  const adjacent = (left: string, leftRect: Rect | null, right: string, rightRect: Rect | null): readonly string[] =>
+    leftRect !== null && rightRect !== null && Math.abs(rightRect.left - leftRect.right - HUD_LAYOUT.topBar.gapPx) > 1
+      ? [`${where}: ${left}と${right}が隣り合わない（間 ${rightRect.left - leftRect.right}）`]
       : [];
-  return [...missing, ...misaligned, ...heights, ...clipped, ...gap, ...overlapsAmong(where, parts)];
+  const gap = [...adjacent("時刻のピル", probe.pill, "Todo のボタン", probe.todo), ...adjacent("Todo のボタン", probe.todo, "読み上げのボタン", probe.voice)];
+  const voiceRound = probe.voice !== null && Math.abs(probe.voice.width - probe.voice.height) > 0.5 ? [`${where}: 読み上げのボタンが円でない（${probe.voice.width}×${probe.voice.height}）`] : [];
+  return [...missing, ...misaligned, ...heights, ...clipped, ...gap, ...voiceRound, ...overlapsAmong(where, parts)];
 };
 
 const minimumSizeViolations = async (electronApp: ElectronApplication): Promise<readonly string[]> => {
@@ -125,7 +130,7 @@ const headTopAt = ({ width, height }: Size): number => {
   return height - (bottomY - DEFAULT_MODEL_LAYOUT.hit.front.minY) * scale;
 };
 
-test("te-top-bar-row: 幅 1280・900・600 と最小の 480×560 で、時刻のピル・Todo のボタン・天気が同じ行の同じ高さに並び、重ならず、時刻の文字が欠けない", async ({
+test("te-top-bar-row: 幅 1280・900・600 と最小の 480×560 で、時刻のピル・Todo のボタン・読み上げのボタン・天気が同じ行の同じ高さに並び、重ならず、時刻の文字が欠けない", async ({
   launchRoom,
 }) => {
   const room = await launchRoom();
