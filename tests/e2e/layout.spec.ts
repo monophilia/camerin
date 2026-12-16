@@ -3,7 +3,7 @@ import { basename } from "node:path";
 import type { ElectronApplication, Page } from "@playwright/test";
 import { DEFAULT_MODEL_LAYOUT, HUD_LAYOUT, RIG_LAYOUT, STAGE_STATE, UI_MARKS, WINDOW } from "../../src/contract/types";
 import type { ScheduleItem } from "../../src/contract/types";
-import { closePanel, openPanel, openTodoPanel, showRoom, waitForLink } from "./helpers/flow";
+import { STACK_TOGGLE, closePanel, expandItemStack, openPanel, openTodoPanel, showRoom, waitForLink } from "./helpers/flow";
 import { clipTo, outsideViewport, overlapsAmong, overlapsWith, rectOf, rectsOf, settled } from "./helpers/layout-probe";
 import type { Named, Rect } from "./helpers/layout-probe";
 import { captureLayouts, shotDirectory, shotNames } from "./helpers/layout-shots";
@@ -281,6 +281,18 @@ test("te-bottom-no-overlap: 接続中で item スタックが出ている時、�
     await openTodoPanel(room);
     overlapping.push(...(await panelViolations(page, size, "Todo", parts)));
     await closePanel(room);
+
+    await expandItemStack(room);
+    const expanded = await settled(page, () => bottomParts(page));
+    const opened = `${where} item スタックを開いた時`;
+    overlapping.push(
+      ...overlapsAmong(opened, namedBottom(expanded)),
+      ...outsideViewport(opened, namedBottom(expanded), size.width, size.height),
+      ...insetViolations(opened, expanded),
+      ...((expanded.stack?.height ?? 0) <= (parts.stack?.height ?? 0) ? [`${opened}: 畳んだ時より高くならない`] : []),
+    );
+    await page.locator(ui(STACK_TOGGLE)).click();
+    await expect(page.locator(ui(STACK_TOGGLE))).toHaveAttribute("aria-expanded", "false");
   }
 
   expect(overlapping).toEqual([]);

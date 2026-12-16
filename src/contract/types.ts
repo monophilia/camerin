@@ -632,7 +632,7 @@ export const CHAT_BAR_RULE = "接続中は、画面の下端に、すりガラ�
 
 export const BOTTOM_LAYOUT_RULE = "パネルを開いていない時、画面の下の部品（チャット欄・item スタック・右下のボタンとメニュー）は互いに重ならない。チャット欄は、幅が narrowBelowPx 以上なら中央に、幅 min(chatBar.maxWidthPx, 画面の幅 − 2 × chatBar.sideRailPx) で置く。未満なら左 chatBar.narrowLeftPx・右 chatBar.narrowRightPx を空けて置き、右下のボタンと同じ行に並べる。item スタックはチャット欄のすぐ上（チャット欄が無い時は下端）に置く。幅が midBelowPx 以上なら中央、narrowBelowPx 以上 midBelowPx 未満なら左に寄せて、右端がパネルの左端より panel.clearancePx 以上左に収まる幅にする。narrowBelowPx 未満なら左右いっぱいに置き、スタックが在る時は、右下のボタンとメニューを、下端がスタックの上端より上になるまで（チャット欄の占める高さ + スタックの高さの分だけ）上へ逃がす。スタックが無い時は逃がさない。パネルのシート（narrowBelowPx 未満）は幕つきでチャット欄のすぐ上から出す。シートはチャット欄と重ならず、チャット欄はシートの幕より手前に置く。スタックと右下のボタンは、シートの幕の後ろに重なってよい。描画先の下端の空き（setBottomInset）は、チャット欄とスタックが占める高さの和" as const;
 
-export const ORCA_ONLY_UI = ["launcher:tasks", "launcher:chat", "launcher:notices", "item-stack", "question-card", "chat-view", "orca-open-button", "chat-bar", "todo-send"] as const;
+export const ORCA_ONLY_UI = ["launcher:tasks", "launcher:chat", "launcher:notices", "item-stack", "item-stack-toggle", "question-card", "chat-view", "orca-open-button", "chat-bar", "todo-send"] as const;
 
 export const FIXED_LINES = {
   "greet-morning": { text: "おはようございます。今日の予定から確認しましょうか？", expression: "happy" },

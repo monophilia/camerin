@@ -2,7 +2,7 @@ import { readdir } from "node:fs/promises";
 import { ORCA_ONLY_UI, TODO_SEND, UI_MARKS, UI_MESSAGES } from "../../src/contract/types";
 import type { Json } from "../../src/contract/types";
 import { ORCA_FIXTURE } from "./helpers/fake-orca";
-import { LINK_WAIT_MS, closePanel, openPanel, openTodoPanel, showRoom, waitForLink } from "./helpers/flow";
+import { LINK_WAIT_MS, closePanel, expandItemStack, openPanel, openTodoPanel, showRoom, waitForLink } from "./helpers/flow";
 import { expect, test, ui } from "./helpers/room";
 
 const TODO_TITLE = "牛乳を買う";
@@ -156,6 +156,7 @@ test("te-question-answer: CLI の item の質問カードで「案 A」を選ん
   await showRoom(room);
 
   const card = page.locator(ui("question-card"));
+  await expandItemStack(room);
   await expect(card).toBeVisible({ timeout: LINK_WAIT_MS });
   await expect(card).toContainText(ORCA_FIXTURE.question);
   await card.locator('input[name="option"][value="0"]').check();

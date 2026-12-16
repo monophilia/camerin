@@ -219,6 +219,39 @@ describe("hud css", () => {
     });
   });
 
+  it("th-css-stack-scroll: item スタックの枠は触れず、カードの一覧だけが画面に収まる高さで縦に流れ、カードは縮まない", () => {
+    expect({
+      frame: [declaration(ITEM_STACK, "pointer-events"), declaration(ITEM_STACK, "max-height"), declaration(ITEM_STACK, "overflow-y")],
+      list: [
+        declaration(".stack-list", "max-height"),
+        declaration(".stack-list", "overflow-y"),
+        declaration(".stack-list", "pointer-events"),
+        declaration(".stack-list[hidden]", "display"),
+      ],
+      card: declaration(".stack-card", "flex-shrink"),
+      toggle: declaration(`[${UI_ATTRIBUTE}="item-stack-toggle"]`, "pointer-events"),
+    }).toEqual({
+      frame: ["none", null, null],
+      list: ["min(44vh, 420px)", "auto", "auto", "none"],
+      card: "0",
+      toggle: "auto",
+    });
+  });
+
+  it("th-css-card-status: 状態のラベルは縮まず折り返さない", () => {
+    expect([declaration(".card-status", "flex-shrink"), declaration(".card-status", "white-space")]).toEqual(["0", "nowrap"]);
+  });
+
+  it("th-css-question-long: 畳んだ質問文は 3 行で切り、開いた質問文は切らない", () => {
+    const clamped = '.question-text[data-clamped="true"] .question-body';
+    expect({
+      lines: declaration(clamped, "-webkit-line-clamp"),
+      lineClamp: declaration(clamped, "line-clamp"),
+      overflow: declaration(clamped, "overflow"),
+      display: declaration(clamped, "display"),
+    }).toEqual({ lines: "3", lineClamp: "3", overflow: "hidden", display: "-webkit-box" });
+  });
+
   it("th-css-bottom: 768px 未満では、右下のボタンとメニューが --fab-lift だけ上がり、--bar-inset と --fab-lift の初期値は 0px。これまでの --stack-inset は無い", () => {
     const handleBottom = declaration(HANDLE, "bottom", NARROW_QUERY);
     const menuBottom = declaration(MENU, "bottom", NARROW_QUERY);

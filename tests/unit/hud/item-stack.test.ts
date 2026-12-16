@@ -241,6 +241,156 @@ describe("質問カードの回答は、結果を待ってから回答済みに�
   });
 });
 
+const toggleOf = (root: ParentNode): HTMLButtonElement | null => root.querySelector<HTMLButtonElement>('[data-ui="item-stack-toggle"]');
+const listHidden = (root: ParentNode): boolean | undefined => root.querySelector(".stack-list")?.hasAttribute("hidden");
+const pressEscape = (): void => {
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+};
+
+describe("item スタックは既定で畳んだチップだけを出す", () => {
+  it("th-stack-chip: 接続中で表示するカードがあれば、畳んだチップだけを出し、カードの一覧は隠す", () => {
+    const { root, render } = mount();
+    render({ items: [item(1, "一", "in-progress"), item(2, "二", "planned")] });
+    expect({
+      expanded: toggleOf(root)?.getAttribute("aria-expanded"),
+      hidden: listHidden(root),
+      label: toggleOf(root)?.querySelector(".stack-toggle-label")?.textContent,
+      attention: toggleOf(root)?.getAttribute("data-attention"),
+    }).toEqual({ expanded: "false", hidden: true, label: "Orca の item 2 件", attention: "false" });
+  });
+
+  it("th-stack-chip: 要確認の item か未回答の質問があれば、チップは要確認の件数を強調して出す", () => {
+    const { root, render } = mount();
+    render({
+      items: [item(1, "一", "needs-you"), item(2, "二", "in-progress"), item(3, "三", "waiting")],
+      questions: [question({ id: "q2", itemNumber: 2 }), question({ id: "q-free" }), question({ id: "q-done", answered: true })],
+    });
+    expect([toggleOf(root)?.querySelector(".stack-toggle-label")?.textContent, toggleOf(root)?.getAttribute("data-attention")]).toEqual([
+      "要確認 3 件",
+      "true",
+    ]);
+  });
+
+  it("th-stack-chip: チップを押すと一覧を開き、もう一度押すか Escape で畳む", () => {
+    const { root, render } = mount();
+    render({ items: [item(1, "一", "needs-you")] });
+    const states: (readonly [string | null | undefined, boolean | undefined])[] = [];
+    const record = (): void => {
+      states.push([toggleOf(root)?.getAttribute("aria-expanded"), listHidden(root)]);
+    };
+    toggleOf(root)?.click();
+    record();
+    toggleOf(root)?.click();
+    record();
+    toggleOf(root)?.click();
+    pressEscape();
+    record();
+    expect(states).toEqual([
+      ["true", false],
+      ["false", true],
+      ["false", true],
+    ]);
+  });
+
+  it("th-stack-chip: 畳んでいる間に item や質問が増えても開かず、チップの件数と強調だけが変わる", () => {
+    const { root, render } = mount();
+    render({ items: [item(1, "一", "in-progress")] });
+    render({ items: [item(1, "一", "in-progress"), item(2, "二", "needs-you")], questions: [question({ id: "q1", itemNumber: 1 })] });
+    expect({
+      expanded: toggleOf(root)?.getAttribute("aria-expanded"),
+      hidden: listHidden(root),
+      label: toggleOf(root)?.querySelector(".stack-toggle-label")?.textContent,
+      attention: toggleOf(root)?.getAttribute("data-attention"),
+    }).toEqual({ expanded: "false", hidden: true, label: "要確認 2 件", attention: "true" });
+  });
+
+  it("th-stack-chip: 開いている間の再描画では開いたまま", () => {
+    const { root, render } = mount();
+    render({ items: [item(1, "一", "in-progress")] });
+    toggleOf(root)?.click();
+    render({ items: [item(1, "一", "in-progress"), item(2, "二", "planned")] });
+    expect([toggleOf(root)?.getAttribute("aria-expanded"), listHidden(root)]).toEqual(["true", false]);
+  });
+
+  it("th-stack-chip: 表示するカードが無ければ、チップもスタックも DOM に置かず、次に現れた時は畳んだ状態から始める", () => {
+    const { root, render } = mount();
+    render({});
+    const whenEmpty = root.querySelector('[data-ui="item-stack"]');
+    render({ items: [item(1, "一", "in-progress")] });
+    toggleOf(root)?.click();
+    render({});
+    const afterEmptied = root.querySelector('[data-ui="item-stack"]');
+    render({ items: [item(2, "二", "in-progress")] });
+    expect({ whenEmpty, afterEmptied, expanded: toggleOf(root)?.getAttribute("aria-expanded") }).toEqual({
+      whenEmpty: null,
+      afterEmptied: null,
+      expanded: "false",
+    });
+  });
+
+  it("th-stack-chip: 畳んで開き直しても、質問の書きかけが残る", () => {
+    const { root, render } = mount();
+    const questions = [question({ id: "q1", itemNumber: 1 })];
+    render({ items: [item(1, "確認", "needs-you")], questions });
+    toggleOf(root)?.click();
+    typeInto(freeText(root, "q1"), "書きかけ");
+    toggleOf(root)?.click();
+    toggleOf(root)?.click();
+    expect(freeText(root, "q1")?.value).toBe("書きかけ");
+  });
+});
+
+const LONG_TEXT = "背景".repeat(80);
+
+describe("長い質問文は畳んで出し、続きを読める", () => {
+  it("th-question-long: 長い質問文は既定で畳み、「続きを読む」で全文を開き、「折りたたむ」で畳み直す", () => {
+    const { root, render } = mount();
+    render({ items: [item(1, "確認", "needs-you")], questions: [question({ id: "q1", itemNumber: 1, text: LONG_TEXT })] });
+    const text = (): Element | null => root.querySelector('[data-question-id="q1"] .question-text');
+    const more = (): HTMLButtonElement | null => root.querySelector<HTMLButtonElement>('[data-question-id="q1"] .question-more');
+    const states: (readonly [string | null | undefined, string | null | undefined, string | null | undefined])[] = [];
+    const record = (): void => {
+      states.push([text()?.getAttribute("data-clamped"), more()?.getAttribute("aria-expanded"), more()?.textContent]);
+    };
+    record();
+    more()?.click();
+    record();
+    more()?.click();
+    record();
+    expect(states).toEqual([
+      ["true", "false", "続きを読む"],
+      ["false", "true", "折りたたむ"],
+      ["true", "false", "続きを読む"],
+    ]);
+    expect([text()?.textContent, more()?.type]).toEqual([LONG_TEXT, "button"]);
+  });
+
+  it("th-question-long: 4 行以上の質問文も畳む。短い質問文と回答済みの短い文には、続きを読むボタンを付けない", () => {
+    const { root, render } = mount();
+    render({
+      questions: [
+        question({ id: "q-lines", text: "一\n二\n三\n四" }),
+        question({ id: "q-short" }),
+        question({ id: "q-answered", answered: true }),
+      ],
+    });
+    const clamped = (id: string): string | null | undefined => root.querySelector(`[data-question-id="${id}"] .question-text`)?.getAttribute("data-clamped");
+    expect([clamped("q-lines"), clamped("q-short"), clamped("q-answered"), root.querySelectorAll(".question-more").length]).toEqual([
+      "true",
+      null,
+      null,
+      1,
+    ]);
+  });
+
+  it("th-question-long: 回答済みの長い質問文も畳み、続きを読める", () => {
+    const { root, render } = mount();
+    render({ questions: [question({ id: "q1", text: LONG_TEXT, answered: true })] });
+    root.querySelector<HTMLButtonElement>('[data-question-id="q1"] .question-more')?.click();
+    expect(root.querySelector('[data-question-id="q1"] .question-text')?.getAttribute("data-clamped")).toBe("false");
+  });
+});
+
 const STACK_MARK: (typeof ORCA_ONLY_UI)[number] = "item-stack";
 
 const stubLayout = (size: { height: number }): void => {
@@ -269,14 +419,32 @@ describe("item スタックの高さの通知", () => {
     return { stack, heights };
   };
 
-  it("th-stack-height: 出ている時に実際の高さを、未接続で外れた時に 0 を知らせる", () => {
+  const WITH_ITEM: OrcaData = { ...EMPTY_ORCA, items: [item(1, "一", "in-progress")] };
+
+  it("th-stack-height: 出ている時に実際の高さを、未接続で外れた時と表示するカードが無くなった時に 0 を知らせる", () => {
     stubLayout({ height: 180 });
     const { stack, heights } = mountMeasured();
     stack.render(EMPTY_ORCA, "disconnected");
     stack.render(EMPTY_ORCA, "connected");
+    stack.render(WITH_ITEM, "connected");
+    stack.render(WITH_ITEM, "connected");
+    stack.render(WITH_ITEM, "disconnected");
+    stack.render(WITH_ITEM, "connected");
     stack.render(EMPTY_ORCA, "connected");
-    stack.render(EMPTY_ORCA, "disconnected");
-    expect(heights).toEqual([180, 0]);
+    expect(heights).toEqual([180, 0, 180, 0]);
+  });
+
+  it("th-stack-height: 畳んだ時はチップの高さ、開いた時は開いた高さを知らせる", () => {
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const expanded = this.querySelector('[data-ui="item-stack-toggle"]')?.getAttribute("aria-expanded") === "true";
+      return DOMRect.fromRect({ height: this.getAttribute(UI_ATTRIBUTE) === STACK_MARK ? (expanded ? 260 : 32) : 0 });
+    });
+    const { stack, heights } = mountMeasured();
+    stack.render(WITH_ITEM, "connected");
+    const toggle = document.querySelector<HTMLButtonElement>('[data-ui="item-stack-toggle"]');
+    toggle?.click();
+    toggle?.click();
+    expect(heights).toEqual([32, 260, 32]);
   });
 
   it("大きさの変化の通知でも、前と違う高さの時だけ知らせる", () => {
@@ -295,7 +463,7 @@ describe("item スタックの高さの通知", () => {
       },
     );
     const { stack, heights } = mountMeasured();
-    stack.render(EMPTY_ORCA, "connected");
+    stack.render(WITH_ITEM, "connected");
     size.height = 240;
     for (const callback of notify) callback();
     for (const callback of notify) callback();

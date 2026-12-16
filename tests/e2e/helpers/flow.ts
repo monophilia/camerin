@@ -33,6 +33,15 @@ export const openTodoPanel = async (room: Room): Promise<Locator> => {
   return panel;
 };
 
+export const STACK_TOGGLE = "item-stack-toggle";
+
+export const expandItemStack = async (room: Room): Promise<void> => {
+  const toggle = room.page.locator(ui(STACK_TOGGLE));
+  await expect(toggle).toBeVisible({ timeout: LINK_WAIT_MS });
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+};
+
 export const closePanel = async (room: Room): Promise<void> => {
   await room.page.locator(ui(UI_MARKS.panelClose)).click();
   await expect(room.page.locator(ui(UI_MARKS.panel))).toHaveCount(0);

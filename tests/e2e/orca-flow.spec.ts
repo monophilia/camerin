@@ -1,6 +1,7 @@
+import type { Locator } from "@playwright/test";
 import { LAUNCHER_ITEMS, MCP, ORCA_ONLY_UI, UI_MARKS } from "../../src/contract/types";
 import type { McpToolInputs, OrcaItem } from "../../src/contract/types";
-import { closePanel, openPanel, showRoom, waitForLink } from "./helpers/flow";
+import { STACK_TOGGLE, closePanel, expandItemStack, openPanel, showRoom, waitForLink } from "./helpers/flow";
 import { captureLayouts } from "./helpers/layout-shots";
 import { SEED_SETTINGS, expect, freePort, test, ui } from "./helpers/room";
 
@@ -71,11 +72,16 @@ test("te-orca-flow: 未接続では Orca の UI が 0 件で、設定から MCP 
 
   await bot.call("sync_items", { items: [ITEM] });
   await bot.call("ask_question", QUESTION);
+  const toggle = page.locator(ui(STACK_TOGGLE));
   await expect(stack).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(questionCard).toBeHidden();
+  await expandItemStack(room);
   await expect(questionCard).toContainText(QUESTION.text);
   const cardShown = (await stack.isVisible()) && ((await questionCard.textContent()) ?? "").includes(QUESTION.text);
 
   await captureLayouts(room, "orca", true);
+  await expandItemStack(room);
 
   await questionCard.locator('input[name="option"][value="0"]').check();
   await questionCard.locator('button[name="answer"]').click();
@@ -96,6 +102,88 @@ test("te-orca-flow: 未接続では Orca の UI が 0 件で、設定から MCP 
     before: 0,
     afterConnect: true,
     answered: true,
+    problems: [],
+  });
+});
+
+const LONG_TITLE = "長い題の item で、状態のラベルが縦に潰れずに 1 行で読めることを確かめるための、説明の多い題です。";
+const LONG_QUESTION = "質問の背景を説明する長い文です。".repeat(12);
+const STACK_ITEMS: readonly OrcaItem[] = Array.from({ length: 6 }, (_, index) => ({
+  ...ITEM,
+  number: 10 + index,
+  title: index === 0 ? LONG_TITLE : `進行中の作業 ${index}`,
+  status: index === 0 ? "needs-you" : "in-progress",
+}));
+const QUESTION_ITEM = STACK_ITEMS[1]?.number ?? null;
+const linesOf = (locator: Locator): Promise<number> =>
+  locator.evaluate((element) => {
+    const probe = element.cloneNode(false);
+    if (!(probe instanceof HTMLElement)) return Number.NaN;
+    probe.replaceChildren("あ");
+    element.after(probe);
+    const linePx = probe.getBoundingClientRect().height;
+    probe.remove();
+    return Math.round(element.getBoundingClientRect().height / linePx);
+  });
+
+test("te-item-stack-chip: item と質問が届いても既定は畳んだチップだけで、開くと一覧が流れ、長い質問文は続きを読め、状態のラベルは 1 行、Escape で畳む", async ({
+  launchRoom,
+  connectBot,
+}) => {
+  const port = await freePort();
+  const room = await launchRoom({ store: { settings: { ...SEED_SETTINGS, mcp: { enabled: true, port } } } });
+  const { page, readToken, problems } = room;
+  const toggle = page.locator(ui(STACK_TOGGLE));
+  const list = page.locator(".stack-list");
+  const longBody = page.locator('[data-question-id="q-long"] .question-body');
+
+  await showRoom(room);
+  await room.resize(1280, 800);
+  await expect
+    .poll(() => fetch(`http://${MCP.host}:${port}${MCP.path}`).then((response) => response.status, () => 0), { timeout: READY_WAIT_MS })
+    .toBe(401);
+  const bot = await connectBot(port, await readToken());
+  await bot.call("sync_items", { items: [...STACK_ITEMS] });
+  await expect(toggle).toContainText("要確認 1 件");
+  await bot.call("ask_question", { ...QUESTION, id: "q-long", itemNumber: QUESTION_ITEM, text: LONG_QUESTION });
+  await expect(toggle).toContainText("要確認 2 件");
+  const collapsed = { expanded: await toggle.getAttribute("aria-expanded"), listHidden: await list.isHidden() };
+
+  await toggle.click();
+  await expect(list).toBeVisible();
+  const scroll = await list.evaluate((element) => {
+    const before = element.scrollTop;
+    element.scrollTop = element.scrollHeight;
+    return { overflows: element.scrollHeight > element.clientHeight, moved: element.scrollTop > before, top: element.getBoundingClientRect().top };
+  });
+  const clippedCards = await page.locator(".stack-card").evaluateAll((cards) => cards.filter((card) => card.scrollHeight > card.clientHeight + 1).length);
+  const statusLines = await linesOf(page.locator('.stack-card[data-status="needs-you"] .card-status'));
+
+  await longBody.scrollIntoViewIfNeeded();
+  const clampedLines = await linesOf(longBody);
+  await page.locator('[data-question-id="q-long"] .question-more').click();
+  await expect(page.locator('[data-question-id="q-long"] .question-text')).toHaveAttribute("data-clamped", "false");
+  const openedLines = await linesOf(longBody);
+
+  await page.keyboard.press("Escape");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(list).toBeHidden();
+
+  expect({
+    collapsed,
+    scroll: { overflows: scroll.overflows, moved: scroll.moved, insideWindow: scroll.top >= 0 },
+    clippedCards,
+    statusLines,
+    clampedLines,
+    openedMore: openedLines > clampedLines,
+    problems,
+  }).toEqual({
+    collapsed: { expanded: "false", listHidden: true },
+    scroll: { overflows: true, moved: true, insideWindow: true },
+    clippedCards: 0,
+    statusLines: 1,
+    clampedLines: 3,
+    openedMore: true,
     problems: [],
   });
 });
