@@ -150,8 +150,9 @@ fn health_ok(port: u16) -> bool {
         return false;
     };
     let timeout = Some(HEALTH_CONNECT_TIMEOUT);
-    let request =
-        format!("GET {HEALTH_PATH} HTTP/1.1\r\nHost: {DEFAULT_HOST}\r\nConnection: close\r\n\r\n");
+    let request = format!(
+        "GET {HEALTH_PATH} HTTP/1.1\r\nHost: {DEFAULT_HOST}:{port}\r\nConnection: close\r\n\r\n"
+    );
     let mut head = [0_u8; 12];
     stream.set_read_timeout(timeout).is_ok()
         && stream.set_write_timeout(timeout).is_ok()
@@ -219,11 +220,38 @@ pub fn stop(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::BufRead;
+    use std::net::TcpListener;
 
-    fn env_value<'a>(env: &'a [(String, String)], key: &str) -> Option<&'a str> {
-        env.iter()
-            .find(|(name, _)| name == key)
-            .map(|(_, value)| value.as_str())
+    fn answer_like_relay_host_guard(listener: &TcpListener, port: u16) -> std::io::Result<()> {
+        let (stream, _) = listener.accept()?;
+        let allowed = format!("host: {DEFAULT_HOST}:{port}");
+        let host_allowed = std::io::BufReader::new(&stream)
+            .lines()
+            .map_while(Result::ok)
+            .take_while(|line| !line.is_empty())
+            .any(|line| line.eq_ignore_ascii_case(&allowed));
+        let status = match host_allowed {
+            true => "200 OK",
+            false => "403 Forbidden",
+        };
+        (&stream).write_all(
+            format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .as_bytes(),
+        )
+    }
+
+    #[test]
+    fn health_check_passes_relay_host_guard() -> std::io::Result<()> {
+        let listener = TcpListener::bind((DEFAULT_HOST, 0))?;
+        let port = listener.local_addr()?.port();
+        let server = std::thread::spawn(move || answer_like_relay_host_guard(&listener, port));
+        let healthy = health_ok(port);
+        server
+            .join()
+            .map_err(|_| std::io::Error::other("relay stand-in thread"))??;
+        assert!(healthy);
+        Ok(())
     }
 
     fn overrides(pairs: &[(&str, &str)]) -> HashMap<String, String> {
