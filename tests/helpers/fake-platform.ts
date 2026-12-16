@@ -5,6 +5,7 @@ export type RecordedRequest = {
   readonly method: string;
   readonly authorization: string | null;
   readonly contentType: string | null;
+  readonly cache: RequestCache | null;
   readonly body: string;
 };
 
@@ -109,6 +110,7 @@ export const createFakePlatform = (initial: RelayEndpoint | null): FakePlatform 
         method: request.method,
         authorization: request.headers.get("authorization"),
         contentType: request.headers.get("content-type"),
+        cache: init?.cache ?? null,
         body: await request.clone().text(),
       });
       return respond.current(request);

@@ -267,7 +267,7 @@ export const createRelayClient = async (deps: { platform: PlatformPort; timers: 
     if (connection === null) return UNREACHABLE;
     const { baseUrl, token } = connection.endpoint;
     const reply = await Promise.resolve(`${trimBase(baseUrl)}${path}`)
-      .then((url) => platform.fetch(url, { method: "GET", headers: { Authorization: `Bearer ${token}` } }))
+      .then((url) => platform.fetch(url, { method: "GET", cache: "no-store", headers: { Authorization: `Bearer ${token}` } }))
       .catch(() => null);
     if (reply === null) return UNREACHABLE;
     if (reply.status === 401) return unauthorizedAt(generation);
