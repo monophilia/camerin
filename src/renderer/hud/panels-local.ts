@@ -70,6 +70,9 @@ export type LocalPanelView = {
   readonly postal: PostalSearch;
   readonly models: { readonly catalog: ModelCatalog | null; readonly active: ActiveModel | null; readonly reloading: boolean };
   readonly canOpenModelsFolder: boolean;
+  readonly narrow: boolean;
+  readonly selectedNewsId: string | null;
+  readonly newsDetailOpen: boolean;
   readonly settingsTab: SettingsTabId;
   readonly voiceTest: VoiceTestState;
 };
@@ -92,6 +95,9 @@ export type LocalPanelActions = {
   selectModel(ref: ModelRef): void;
   reloadModels(): void;
   openModelFolder(): void;
+  selectNews(id: string | null): void;
+  reactNews(id: string): void;
+  openNewsLink(url: string): void;
   selectSettingsTab(tab: SettingsTabId): void;
   testVoice(voice: Settings["voice"]): void;
 };
@@ -318,19 +324,63 @@ const schedulePanel = (view: LocalPanelView, actions: LocalPanelActions): readon
   return [form, make("ul", { class: "panel-list" }, rows)];
 };
 
-const newsRow = (item: NewsItem, actions: LocalPanelActions): HTMLElement => {
-  const open = make("button", { type: "button", name: "news-item", class: "news-item" }, [
-    make("span", { class: "news-tag" }, [item.tag]),
-    make("span", { class: "news-title" }, [item.title]),
-  ]);
-  open.addEventListener("click", () => actions.requestSpeech({ kind: "news-reaction", newsId: item.id }));
+const newsRow = (item: NewsItem, selected: NewsItem, actions: LocalPanelActions): HTMLElement => {
+  const open = make(
+    "button",
+    { type: "button", name: "news-item", class: "news-item", "data-news-id": item.id, "aria-pressed": String(item.id === selected.id) },
+    [make("span", { class: "news-tag" }, [item.tag]), make("span", { class: "news-title" }, [item.title])],
+  );
+  open.addEventListener("click", () => actions.selectNews(item.id));
   return make("li", {}, [open]);
 };
 
-const newsPanel = (view: LocalPanelView, actions: LocalPanelActions): readonly HTMLElement[] =>
-  view.store.news.length === 0
-    ? [empty(UI_MESSAGES.newsEmpty)]
-    : [make("ul", { class: "panel-list" }, view.store.news.toReversed().map((item) => newsRow(item, actions)))];
+const publishedText = (publishedAt: string): readonly string[] => {
+  const date = new Date(publishedAt);
+  return Number.isNaN(date.getTime()) ? [] : [date.toLocaleString("ja-JP")];
+};
+
+const newsDetail = (item: NewsItem, actions: LocalPanelActions, withBack: boolean): readonly HTMLElement[] => {
+  const back = make("button", { type: "button", class: "split-back", [UI_ATTRIBUTE]: UI_MARKS.splitBack }, [UI_MESSAGES.splitBack]);
+  back.addEventListener("click", () => actions.selectNews(null));
+  const react = make("button", { type: "button", class: "news-react", [UI_ATTRIBUTE]: UI_MARKS.newsReact }, [UI_MESSAGES.newsReact]);
+  react.addEventListener("click", () => actions.reactNews(item.id));
+  const link = item.url;
+  const openLink = make("button", { type: "button", class: "news-open-link", [UI_ATTRIBUTE]: UI_MARKS.newsOpenLink }, [UI_MESSAGES.newsOpenLink]);
+  openLink.addEventListener("click", () => {
+    if (link !== null) actions.openNewsLink(link);
+  });
+  const published = publishedText(item.publishedAt).map((text) => make("time", { class: "news-time", datetime: item.publishedAt }, [text]));
+  const detail = make("article", { class: "news-detail", [UI_ATTRIBUTE]: UI_MARKS.newsDetail }, [
+    make("h3", { class: "news-detail-title" }, [item.title]),
+    make("span", { class: "news-tag" }, [item.tag]),
+    ...published,
+    ...(item.summary === null ? [] : [make("p", { class: "news-summary" }, [item.summary])]),
+    ...(item.reactionText === null ? [] : [make("p", { class: "news-reaction-text" }, [item.reactionText])]),
+  ]);
+  const operations = [react, ...(link !== null && isHttpsUrl(link) ? [openLink] : [])];
+  return [...(withBack ? [back] : []), detail, make("div", { class: "news-actions" }, operations)];
+};
+
+const splitPane = (mark: string, className: string, children: readonly Child[]): HTMLElement =>
+  make("div", { class: className, [UI_ATTRIBUTE]: mark }, children);
+
+const newsPanel = (view: LocalPanelView, actions: LocalPanelActions): readonly HTMLElement[] => {
+  const news = view.store.news.toReversed();
+  const selected = news.find((item) => item.id === view.selectedNewsId) ?? news[0];
+  const list = splitPane(UI_MARKS.splitList, "split-list", [
+    selected === undefined
+      ? empty(UI_MESSAGES.newsEmpty)
+      : make("ul", { class: "panel-list news-list" }, news.map((item) => newsRow(item, selected, actions))),
+  ]);
+  const detail = splitPane(
+    UI_MARKS.splitDetail,
+    "split-detail",
+    selected === undefined ? [empty(UI_MESSAGES.splitEmpty)] : newsDetail(selected, actions, view.narrow),
+  );
+  const detailOnly = view.narrow && view.newsDetailOpen && selected !== undefined;
+  const panes = view.narrow ? (detailOnly ? [detail] : [list]) : [list, detail];
+  return [make("div", { class: "split", "data-detail": String(!view.narrow || detailOnly) }, panes)];
+};
 
 const mcpSection = (info: McpInfo, actions: LocalPanelActions, enabled: HTMLInputElement, port: HTMLInputElement): readonly HTMLElement[] => {
   const latest = { current: info };

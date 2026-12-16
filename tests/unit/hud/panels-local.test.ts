@@ -181,6 +181,9 @@ const mount = (panel: PanelId, patch: Partial<LocalPanelView> = {}, override: Pa
   const selectModel = vi.fn();
   const reloadModels = vi.fn();
   const openModelFolder = vi.fn();
+  const selectNews = vi.fn<(id: string | null) => void>();
+  const reactNews = vi.fn<(id: string) => void>();
+  const openNewsLink = vi.fn<(url: string) => void>();
   const selectSettingsTab = vi.fn<(tab: SettingsTabId) => void>();
   const testVoice = vi.fn<(voice: Settings["voice"]) => void>();
   const actions: LocalPanelActions = {
@@ -212,6 +215,9 @@ const mount = (panel: PanelId, patch: Partial<LocalPanelView> = {}, override: Pa
     selectModel,
     reloadModels,
     openModelFolder,
+    selectNews,
+    reactNews,
+    openNewsLink,
     selectSettingsTab,
     testVoice,
     ...override,
@@ -226,6 +232,9 @@ const mount = (panel: PanelId, patch: Partial<LocalPanelView> = {}, override: Pa
     postal: { phase: "idle" },
     models: { catalog: null, active: null, reloading: false },
     canOpenModelsFolder: true,
+    narrow: false,
+    selectedNewsId: null,
+    newsDetailOpen: false,
     settingsTab: "weather",
     voiceTest: { phase: "idle" },
     ...patch,
@@ -254,6 +263,9 @@ const mount = (panel: PanelId, patch: Partial<LocalPanelView> = {}, override: Pa
     selectModel,
     reloadModels,
     openModelFolder,
+    selectNews,
+    reactNews,
+    openNewsLink,
   };
 };
 
@@ -345,10 +357,57 @@ describe("予定のパネル", () => {
 });
 
 describe("ニュースのパネル", () => {
-  it("項目を押すと、そのニュースへの反応のセリフを要求する", () => {
-    const { host, speeches } = mount("news", { store: storeWith({ news: [newsItem("n1", "記事A")] }) });
-    control(host, "news-item")?.click();
-    expect(speeches).toEqual([{ kind: "news-reaction", newsId: "n1" }]);
+  it("th-split-news: 一覧は新しい順、詳細は題・タグ・日時・要約・反応の文（null は出さない）、https の時だけ元の記事を開くボタン、ボタンは reactNews・openNewsLink を呼ぶ", () => {
+    const full: NewsItem = { ...newsItem("n2", "記事B"), summary: "要約B", reactionText: "反応B" };
+    const bare: NewsItem = { ...newsItem("n1", "記事A"), url: "http://example.com/n1" };
+    const { host, reactNews, openNewsLink } = mount("news", { store: storeWith({ news: [bare, full] }), selectedNewsId: "n2" });
+    const rows = Array.from(host.querySelectorAll<HTMLElement>("button.news-item"));
+    const detail = mark(host, UI_MARKS.newsDetail);
+    mark(host, UI_MARKS.newsReact)?.click();
+    mark(host, UI_MARKS.newsOpenLink)?.click();
+    expect({
+      ids: rows.map((row) => row.getAttribute("data-news-id")),
+      pressed: rows.map((row) => row.getAttribute("aria-pressed")),
+      detail: ["記事B", "サンプル", "要約B", "反応B"].map((part) => detail?.textContent?.includes(part)),
+      react: reactNews.mock.calls,
+      open: openNewsLink.mock.calls,
+    }).toEqual({
+      ids: ["n2", "n1"],
+      pressed: ["true", "false"],
+      detail: [true, true, true, true],
+      react: [["n2"]],
+      open: [["https://example.com/n2"]],
+    });
+    const second = mount("news", { store: storeWith({ news: [bare, full] }), selectedNewsId: "n1" });
+    expect(mark(second.host, UI_MARKS.newsOpenLink)).toBe(null);
+  });
+
+  it("th-split-news: 選んでいない時は先頭を選び、行を押すと selectNews(id) を呼ぶ", () => {
+    const { host, selectNews } = mount("news", { store: storeWith({ news: [newsItem("n1", "記事A"), newsItem("n2", "記事B")] }) });
+    const rows = Array.from(host.querySelectorAll<HTMLElement>("button.news-item"));
+    rows[1]?.click();
+    expect({ pressed: rows.map((row) => row.getAttribute("aria-pressed")), calls: selectNews.mock.calls }).toEqual({
+      pressed: ["true", "false"],
+      calls: [["n1"]],
+    });
+  });
+
+  it("th-split-news-narrow: 狭い幅では一覧だけを出し、詳細を開くと news-detail と split-back に替わり、split-back で selectNews(null) を呼ぶ", () => {
+    const store = storeWith({ news: [newsItem("n1", "記事A")] });
+    const list = mount("news", { store, narrow: true });
+    const listing = [mark(list.host, UI_MARKS.newsDetail), mark(list.host, UI_MARKS.splitBack), list.host.querySelectorAll("button.news-item").length];
+    const opened = mount("news", { store, narrow: true, selectedNewsId: "n1", newsDetailOpen: true });
+    const openedMarks = [
+      mark(opened.host, UI_MARKS.newsDetail) === null,
+      mark(opened.host, UI_MARKS.splitBack) === null,
+      opened.host.querySelectorAll("button.news-item").length,
+    ];
+    mark(opened.host, UI_MARKS.splitBack)?.click();
+    expect({ listing, openedMarks, back: opened.selectNews.mock.calls }).toEqual({
+      listing: [null, null, 1],
+      openedMarks: [false, false, 0],
+      back: [[null]],
+    });
   });
 
   it("ニュースが無い時は、無い旨の文言を出す", () => {
