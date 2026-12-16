@@ -75,7 +75,7 @@ const AUTO: PresenceNotice = { mode: "auto", intent: "autonomous", onBattery: fa
 const MANUAL: PresenceNotice = { mode: "manual", intent: "attentive", onBattery: false };
 const HIDDEN: PresenceNotice = { mode: "hidden", intent: "attentive", onBattery: false };
 
-const DEFAULT_BACKGROUND_URL = "app://room/assets/background/room_bg.jpg";
+const DEFAULT_BACKGROUND_URL = "/assets/background/room_bg.jpg";
 const MINI_REF: ModelRef = { source: "user", id: "mini-costume" };
 const BROKEN_REF: ModelRef = { source: "user", id: "broken-clip-cycle" };
 
@@ -84,7 +84,7 @@ const DEFAULT_ENTRY: ModelEntry = {
   displayName: "Violet Gothic",
   state: "ready",
   problem: null,
-  rootUrl: "app://room/models/builtin/violet-gothic/",
+  rootUrl: "/assets/models/builtin/violet-gothic/",
   backgroundUrl: DEFAULT_BACKGROUND_URL,
 };
 
@@ -93,8 +93,8 @@ const MINI_ENTRY: ModelEntry = {
   displayName: "Mini Costume",
   state: "ready",
   problem: null,
-  rootUrl: "app://room/models/user/mini-costume/",
-  backgroundUrl: "app://room/models/user/mini-costume/room_bg.jpg",
+  rootUrl: "/assets/models/user/mini-costume/",
+  backgroundUrl: "/assets/models/user/mini-costume/room_bg.jpg",
 };
 
 const BROKEN_ENTRY: ModelEntry = {
@@ -102,7 +102,7 @@ const BROKEN_ENTRY: ModelEntry = {
   displayName: "Broken Clip Cycle",
   state: "invalid",
   problem: "clip-chain",
-  rootUrl: "app://room/models/user/broken-clip-cycle/",
+  rootUrl: "/assets/models/user/broken-clip-cycle/",
   backgroundUrl: DEFAULT_BACKGROUND_URL,
 };
 
