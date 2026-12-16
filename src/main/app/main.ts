@@ -205,7 +205,7 @@ const createMcpControl = (deps: McpControlDeps): McpControl => {
     },
     info,
     regenerateToken: async () => {
-      tokenRef.current = await regenerateToken(deps.userDataDir);
+      tokenRef.current = await regenerateToken(deps.userDataDir, MCP.tokenFile);
       return info();
     },
     shutdown: async () => {
@@ -243,7 +243,7 @@ export const bootstrap = async (): Promise<void> => {
   const presenceRef = refOf<PresenceState>({ mode: "hidden", intent: "autonomous" });
   const batteryRef = refOf(power.onBattery());
   const sentLinkRef = refOf<OrcaLinkState>(link.state());
-  const tokenRef = refOf(await loadOrCreateToken(environment.userData));
+  const tokenRef = refOf(await loadOrCreateToken(environment.userData, MCP.tokenFile));
 
   const sendToRenderer = <T>(channel: string, payload: T): void => {
     if (window.isDestroyed() || window.webContents.isDestroyed()) return;
