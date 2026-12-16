@@ -1,13 +1,12 @@
-import { APP_PROTOCOL, ASSET_PATHS, DEFAULT_MODEL } from "../../contract/types";
+import { ASSET_PATHS, DEFAULT_MODEL, RELAY } from "../../contract/types";
 import type { ActiveModel, ModelCatalog, ModelEntry, ModelRef } from "../../contract/types";
 
 export const sameModel = (a: ModelRef, b: ModelRef): boolean => a.source === b.source && a.id === b.id;
 
 export const modelRootUrl = (ref: ModelRef): string =>
-  `${APP_PROTOCOL.scheme}://${APP_PROTOCOL.host}${APP_PROTOCOL.modelsPrefix}${ref.source}/${encodeURIComponent(ref.id)}/`;
+  `${RELAY.modelsPrefix}${ref.source}/${encodeURIComponent(ref.id)}/`;
 
-const defaultBackgroundUrl = (): string =>
-  `${APP_PROTOCOL.scheme}://${APP_PROTOCOL.host}${APP_PROTOCOL.assetsPrefix}${ASSET_PATHS.defaultBackground}`;
+const defaultBackgroundUrl = (): string => `${RELAY.assetsPrefix}${ASSET_PATHS.defaultBackground}`;
 
 export const fallbackEntry = (): ModelEntry => ({
   ref: DEFAULT_MODEL,

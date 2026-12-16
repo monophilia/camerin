@@ -14,7 +14,7 @@ type Dirs = Readonly<Record<ModelSource, readonly string[]>>;
 type Folders = Readonly<Record<string, ModelFolderPort>>;
 
 const USER_DIR = join(tmpdir(), "character-room-user-data", "models");
-const DEFAULT_BACKGROUND_URL = "app://room/assets/background/room_bg.jpg";
+const DEFAULT_BACKGROUND_URL = "/assets/background/room_bg.jpg";
 const backgroundFile = fileURLToPath(new URL("../../../assets/background/room_bg.jpg", import.meta.url));
 
 const MISSING: ModelFileRead = { kind: "missing" };
@@ -82,10 +82,10 @@ describe("createModelCatalog", () => {
 
     expect(result.entries.map(({ ref }) => `${ref.source}:${ref.id}`)).toEqual(["builtin:violet-gothic", "user:Alpha", "user:mini", "user:zeta"]);
     expect(result.entries.map(({ rootUrl }) => rootUrl)).toEqual([
-      "app://room/models/builtin/violet-gothic/",
-      "app://room/models/user/Alpha/",
-      "app://room/models/user/mini/",
-      "app://room/models/user/zeta/",
+      "/assets/models/builtin/violet-gothic/",
+      "/assets/models/user/Alpha/",
+      "/assets/models/user/mini/",
+      "/assets/models/user/zeta/",
     ]);
     expect(result.userDir).toBe(USER_DIR);
   });
@@ -165,7 +165,7 @@ describe("createModelCatalog", () => {
 
     expect(entries.map(({ ref, state, backgroundUrl }) => [ref.id, state, backgroundUrl])).toEqual([
       ["broken", "invalid", DEFAULT_BACKGROUND_URL],
-      ["with-bg", "ready", "app://room/models/user/with-bg/room_bg.jpg"],
+      ["with-bg", "ready", "/assets/models/user/with-bg/room_bg.jpg"],
       ["without-bg", "ready", DEFAULT_BACKGROUND_URL],
     ]);  });
 });

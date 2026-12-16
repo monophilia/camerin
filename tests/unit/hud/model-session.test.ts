@@ -17,7 +17,7 @@ const raise = (): void => {
   throw new Error("sync dep failed");
 };
 
-const DEFAULT_BACKGROUND_URL = "app://room/assets/background/room_bg.jpg";
+const DEFAULT_BACKGROUND_URL = "/assets/background/room_bg.jpg";
 
 const userRef = (id: string): ModelRef => ({ source: "user", id });
 
@@ -30,8 +30,8 @@ const readyUser = (id: string): ModelEntry => ({
   displayName: id,
   state: "ready",
   problem: null,
-  rootUrl: `app://room/models/user/${id}/`,
-  backgroundUrl: `app://room/models/user/${id}/room_bg.jpg`,
+  rootUrl: `/assets/models/user/${id}/`,
+  backgroundUrl: `/assets/models/user/${id}/room_bg.jpg`,
 });
 
 const defaultEntry: ModelEntry = {
@@ -39,7 +39,7 @@ const defaultEntry: ModelEntry = {
   displayName: "Violet Gothic",
   state: "ready",
   problem: null,
-  rootUrl: "app://room/models/builtin/violet-gothic/",
+  rootUrl: "/assets/models/builtin/violet-gothic/",
   backgroundUrl: DEFAULT_BACKGROUND_URL,
 };
 
@@ -53,7 +53,7 @@ const brokenEntry: ModelEntry = {
   displayName: "Broken Costume",
   state: "invalid",
   problem: "clip-chain",
-  rootUrl: "app://room/models/user/broken-costume/",
+  rootUrl: "/assets/models/user/broken-costume/",
   backgroundUrl: DEFAULT_BACKGROUND_URL,
 };
 
@@ -62,7 +62,7 @@ const missingImageEntry: ModelEntry = {
   displayName: "Missing Image Costume",
   state: "invalid",
   problem: "file-missing",
-  rootUrl: "app://room/models/user/missing-image-costume/",
+  rootUrl: "/assets/models/user/missing-image-costume/",
   backgroundUrl: DEFAULT_BACKGROUND_URL,
 };
 
@@ -479,7 +479,7 @@ describe("th-session-catalog-error: 一覧を取れない", () => {
     const result = await h.session.apply(miniRef, false);
 
     const loadedUrl = h.loads[0]?.rootUrl;
-    expect([loadedUrl, h.session.catalog()]).toEqual(["app://room/models/builtin/violet-gothic/", null]);
+    expect([loadedUrl, h.session.catalog()]).toEqual(["/assets/models/builtin/violet-gothic/", null]);
     expect([result, h.lastBackground(), h.session.active()?.problem, h.notices]).toEqual([
       "ok",
       DEFAULT_BACKGROUND_URL,
