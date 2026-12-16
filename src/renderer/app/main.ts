@@ -90,6 +90,10 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const link: { current: OrcaLinkState } = { current: "disconnected" };
   const mcp: { current: McpInfo } = { current: NO_MCP };
   const selectedChat: { current: string | null } = { current: null };
+  const selectedNotice: { current: string | null } = { current: null };
+  const noticeDetailOpen = { current: false };
+  const narrowQuery = typeof window.matchMedia === "function" ? window.matchMedia(`(max-width: ${HUD_LAYOUT.narrowBelowPx - 1}px)`) : null;
+  const isNarrow = (): boolean => narrowQuery?.matches ?? false;
   const watchedChat: { current: string | null } = { current: null };
   const ttsInstall: { current: TtsInstallStatus } = { current: TTS_UNREAD };
   const ttsConsent = { current: false };
@@ -339,11 +343,34 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
       syncWatch();
       redrawOpenPanel();
     },
+    sendChat: (chatId, text) => delivered(api.orcaSendChat({ chatId, text }), UI_MESSAGES.chatSendFailed),
+    selectNotice: (id) => {
+      selectedNotice.current = id;
+      noticeDetailOpen.current = id !== null;
+      redrawOpenPanel();
+    },
+    closeDetail: () => {
+      noticeDetailOpen.current = false;
+      redrawOpenPanel();
+    },
   };
 
   const contentOf = (panel: PanelId): LocalPanelContent =>
     isOrcaPanel(panel)
-      ? { heading: null, body: renderOrcaPanel(panel, { store: store.current, selectedChatId: selectedChat.current }, orcaActions) }
+      ? {
+          heading: null,
+          body: renderOrcaPanel(
+            panel,
+            {
+              store: store.current,
+              selectedChatId: selectedChat.current,
+              narrow: isNarrow(),
+              selectedNoticeId: selectedNotice.current,
+              noticeDetailOpen: noticeDetailOpen.current,
+            },
+            orcaActions,
+          ),
+        }
       : renderLocalPanel(
           panel,
           {
@@ -535,7 +562,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const barResize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => applyInsets());
 
   const refreshChatBar = (): void => {
-    chatBar.update({ connected: link.current === "connected", chats: store.current.orca.chats, selectedChatId: selectedChat.current });
+    chatBar.update({ connected: link.current === "connected" && isNarrow(), chats: store.current.orca.chats, selectedChatId: selectedChat.current });
     const bar = deps.hudRoot.querySelector(`[${UI_ATTRIBUTE}="${UI_MARKS.chatBar}"]`);
     if (bar !== null && !chatBarObserved.current) {
       barResize?.observe(bar);
@@ -620,10 +647,15 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   });
 
   const chatBar = createChatBar(deps.hudRoot, {
-    onSend: (chatId, text) => delivered(api.orcaSendChat({ chatId, text }), UI_MESSAGES.chatSendFailed),
+    onSend: orcaActions.sendChat,
     onOpenChat: () => {
       if (shell.openedPanel() !== "chat") void openFromLauncher("chat");
     },
+  });
+  narrowQuery?.addEventListener("change", () => {
+    refreshChatBar();
+    applyInsets();
+    redrawOpenPanel();
   });
 
   const itemStack = createItemStack(deps.hudRoot, {

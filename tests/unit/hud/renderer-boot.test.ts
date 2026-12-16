@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_MODEL,
   EMPTY_ORCA,
@@ -860,6 +860,7 @@ describe("renderer の組み立て: 天気", () => {
 describe("renderer の組み立て: ステージとの配線", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     for (const name of ["--bar-inset", "--fab-lift"]) document.documentElement.style.removeProperty(name);
   });
 
@@ -872,9 +873,10 @@ describe("renderer の組み立て: ステージとの配線", () => {
       return new DOMRect(0, 0, 0, owner === "item-stack" && this.childElementCount > 0 ? STACK_HEIGHT_PX : 0);
     });
     const root = document.documentElement.style;
+    stubViewport(767);
     const { api, stage } = await boot({ store: ORCA_STORE, link: "disconnected" });
     api.emit.link("connected");
-    const bar = root.getPropertyValue("--bar-inset");
+    const bar =root.getPropertyValue("--bar-inset");
     const lift = root.getPropertyValue("--fab-lift");
     const inset = stage.insets.at(-1);
     api.emit.store(storeWith({ chats: [chat("home", true)] }));
@@ -1393,7 +1395,76 @@ describe("renderer の組み立て: 最上部の行", () => {
   });
 });
 
+const stubViewport = (initialWidth: number) => {
+  const state = { width: initialWidth };
+  const listeners = new Set<() => void>();
+  vi.stubGlobal("matchMedia", (query: string) => {
+    const limit = Number(/max-width:\s*(\d+)px/.exec(query)?.[1] ?? Number.NaN);
+    return {
+      media: query,
+      get matches(): boolean {
+        return state.width <= limit;
+      },
+      addEventListener: (_type: string, listener: () => void): void => {
+        listeners.add(listener);
+      },
+      removeEventListener: (_type: string, listener: () => void): void => {
+        listeners.delete(listener);
+      },
+    };
+  });
+  return {
+    resize: (width: number): void => {
+      state.width = width;
+      for (const listener of listeners) listener();
+    },
+  };
+};
+
+describe("renderer の組み立て: チャット欄の幅", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("tw-chat-bar-narrow: 接続中、幅 767px ではチャット欄が在り、768px では無く --bar-inset が 0px。境目をまたぐとチャットのパネルが描き直され、送信のフォームの有無が替わる", async () => {
+    const viewport = stubViewport(767);
+    await boot({ store: HOME_AND_C2, link: "connected" });
+    const narrowBar = countOf(UI_MARKS.chatBar);
+    click("launcher:chat");
+    await flush();
+    const narrowForm = countOf(UI_MARKS.chatPaneForm);
+    viewport.resize(768);
+    const wide = { bar: countOf(UI_MARKS.chatBar), form: countOf(UI_MARKS.chatPaneForm), inset: document.documentElement.style.getPropertyValue("--bar-inset") };
+    viewport.resize(767);
+    expect({ narrowBar, narrowForm, wide, backNarrow: [countOf(UI_MARKS.chatBar), countOf(UI_MARKS.chatPaneForm)] }).toEqual({
+      narrowBar: 1,
+      narrowForm: 0,
+      wide: { bar: 0, form: 1, inset: "0px" },
+      backNarrow: [1, 0],
+    });
+  });
+
+  it("tw-chat-bar-narrow: 幅 768px 以上では、チャットのパネルの送信のフォームから orcaSendChat で選んだチャットへ送る", async () => {
+    stubViewport(1024);
+    const { api } = await boot({ store: HOME_AND_C2, link: "connected" });
+    click("launcher:chat");
+    await flush();
+    fill(mark<HTMLInputElement>(UI_MARKS.chatPaneInput), "こんにちは");
+    mark(UI_MARKS.chatPaneSend)?.click();
+    await flush();
+    expect({ calls: api.orca.chats, bar: countOf(UI_MARKS.chatBar) }).toEqual({ calls: [{ chatId: "home", text: "こんにちは" }], bar: 0 });
+  });
+});
+
 describe("renderer の組み立て: チャット欄", () => {
+  beforeEach(() => {
+    stubViewport(767);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   const typeAndSend = (text: string): void => {
     fill(mark<HTMLInputElement>(UI_MARKS.chatInput), text);
     mark(UI_MARKS.chatSend)?.click();
@@ -1685,6 +1756,10 @@ describe("renderer の組み立て: 通知のパネルの既読", () => {
 describe("renderer の組み立て: 開いているパネルの描き直し", () => {
   const CHAT_STORE = storeWith({ chats: [chat("c1", true), chat("c2", false)], messages: [] });
 
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it("入力欄の書きかけは、保存データの変化でパネルを描き直しても、値・選択・フォーカスが残る", async () => {
     const { api } = await boot({ store: CHAT_STORE, link: "connected" });
     click(UI_MARKS.todoButton);
@@ -1740,6 +1815,7 @@ describe("renderer の組み立て: 開いているパネルの描き直し", ()
   });
 
   it("チャットを選んでも、パネルのスクロール位置は残り、チャット欄の送り先は選んだチャットになる", async () => {
+    stubViewport(767);
     await boot({ store: CHAT_STORE, link: "connected" });
     click("launcher:chat");
     await flush();
