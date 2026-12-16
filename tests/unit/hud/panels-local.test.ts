@@ -19,6 +19,8 @@ import {
 } from "../../../src/contract/types";
 import type {
   ActiveModel,
+  ConnectionConfig,
+  ConnectionFailure,
   McpInfo,
   ModelCatalog,
   ModelEntry,
@@ -28,6 +30,7 @@ import type {
   PanelId,
   PlaceCandidate,
   RawFeed,
+  RelayConnectionState,
   ScheduleItem,
   Settings,
   SettingsTabId,
@@ -164,6 +167,13 @@ const storeWith = (patch: Partial<StoreData>): StoreData => ({ ...EMPTY_STORE, .
 
 const ABSENT: TtsInstallStatus = { phase: "absent", receivedBytes: 0, totalBytes: 0, failure: null, installedPaths: null };
 
+const LOCAL_CONNECTION: LocalPanelView["connection"] = {
+  config: { mode: "local", url: "", token: "" },
+  state: "open",
+  localSupported: true,
+  error: null,
+};
+
 const installStatus = (patch: Partial<TtsInstallStatus>): TtsInstallStatus => ({ ...ABSENT, ...patch });
 
 const mount = (panel: PanelId, patch: Partial<LocalPanelView> = {}, override: Partial<LocalPanelActions> = {}) => {
@@ -186,6 +196,7 @@ const mount = (panel: PanelId, patch: Partial<LocalPanelView> = {}, override: Pa
   const openNewsLink = vi.fn<(url: string) => void>();
   const selectSettingsTab = vi.fn<(tab: SettingsTabId) => void>();
   const testVoice = vi.fn<(voice: Settings["voice"]) => void>();
+  const saveConnection = vi.fn<(config: ConnectionConfig) => void>();
   const actions: LocalPanelActions = {
     mutate: (mutation) => {
       mutations.push(mutation);
@@ -220,6 +231,7 @@ const mount = (panel: PanelId, patch: Partial<LocalPanelView> = {}, override: Pa
     openNewsLink,
     selectSettingsTab,
     testVoice,
+    saveConnection,
     ...override,
   };
   const view: LocalPanelView = {
@@ -237,6 +249,7 @@ const mount = (panel: PanelId, patch: Partial<LocalPanelView> = {}, override: Pa
     newsDetailOpen: false,
     settingsTab: "weather",
     voiceTest: { phase: "idle" },
+    connection: LOCAL_CONNECTION,
     ...patch,
   };
   const host = document.createElement("div");
@@ -247,6 +260,7 @@ const mount = (panel: PanelId, patch: Partial<LocalPanelView> = {}, override: Pa
     heading,
     selectSettingsTab,
     testVoice,
+    saveConnection,
     host,
     actions,
     mutations,
@@ -747,6 +761,104 @@ describe("設定のパネル: タブ", () => {
       saves: 0,
       valid: false,
     });
+  });
+});
+
+const CLIENT_TOKEN = "q7Vt2Lm9Xc4Rb8Np1Kd6Hs3Fw0Jy5Gz-Ua_Te2Ok8Bi";
+const SAVED_TOKEN = "Zr4Wq8Ys2Tn6Mk0Pj3Hg7Fd1Cb5Xv9Lu-Ea_Ri4Oo2N";
+const LAN_URL = "http://192.168.0.120:47821";
+
+const connectionWith = (patch: Partial<LocalPanelView["connection"]>): LocalPanelView["connection"] => ({ ...LOCAL_CONNECTION, ...patch });
+
+const remoteFieldsHidden = (host: ParentNode) => ({
+  url: isHidden(mark(host, UI_MARKS.connectionUrl)?.closest("label")),
+  token: isHidden(mark(host, UI_MARKS.connectionToken)?.closest("label")),
+});
+
+const modeOptions = (host: ParentNode): readonly (readonly [string, string | null])[] =>
+  Array.from(mark<HTMLSelectElement>(host, UI_MARKS.connectionMode)?.options ?? [], (option) => [option.value, option.textContent] as const);
+
+describe("設定のパネル: 接続のタブ", () => {
+  it("th-connection-tab: localSupported が true なら connection-mode は local と remote で、remote を選ぶと connection-url と password の connection-token が出る。false なら remote だけ。接続の form は設定の form と別で、設定の保存のボタンは隠れる", () => {
+    const { host } = mount("settings", { settingsTab: "connection" });
+    const form = mark(host, UI_MARKS.connectionForm);
+    const desktop = {
+      options: modeOptions(host),
+      local: remoteFieldsHidden(host),
+      separate: form?.tagName === "FORM" && host.querySelector(".settings-form")?.contains(form) === false,
+      inTab: tabpanelOf(host, "connection")?.contains(form),
+      settingsSave: isHidden(control(host, "save")),
+    };
+    fill(mark<HTMLSelectElement>(host, UI_MARKS.connectionMode), "remote");
+    const remote = { fields: remoteFieldsHidden(host), tokenType: mark<HTMLInputElement>(host, UI_MARKS.connectionToken)?.type };
+    const mobile = mount("settings", { settingsTab: "connection", connection: connectionWith({ config: null, localSupported: false }) });
+    expect({ desktop, remote, mobile: { options: modeOptions(mobile.host).map(([value]) => value), fields: remoteFieldsHidden(mobile.host) } }).toEqual({
+      desktop: {
+        options: [
+          ["local", UI_MESSAGES.connectionLocal],
+          ["remote", UI_MESSAGES.connectionRemote],
+        ],
+        local: { url: true, token: true },
+        separate: true,
+        inTab: true,
+        settingsSave: true,
+      },
+      remote: { fields: { url: false, token: false }, tokenType: "password" },
+      mobile: { options: ["remote"], fields: { url: false, token: false } },
+    });
+  });
+
+  it("th-connection-tab: 保存で saveConnection({ mode, url, token }) を呼び、local では url と token を空で渡す。設定の保存はしない。トークンの値は textContent に出ない", () => {
+    const { host, saveConnection, mutations } = mount("settings", {
+      settingsTab: "connection",
+      connection: connectionWith({ config: { mode: "remote", url: "http://192.168.0.10:47821", token: SAVED_TOKEN } }),
+    });
+    const token = mark<HTMLInputElement>(host, UI_MARKS.connectionToken);
+    const prefilled = { mode: mark<HTMLSelectElement>(host, UI_MARKS.connectionMode)?.value, token: token?.value };
+    fill(mark<HTMLInputElement>(host, UI_MARKS.connectionUrl), LAN_URL);
+    fill(token, CLIENT_TOKEN);
+    mark(host, UI_MARKS.connectionSave)?.click();
+    const saved = saveConnection.mock.calls.map(([config]) => config);
+    expect(saved).toEqual([{ mode: "remote", url: LAN_URL, token: CLIENT_TOKEN }]);
+    fill(mark<HTMLSelectElement>(host, UI_MARKS.connectionMode), "local");
+    mark(host, UI_MARKS.connectionSave)?.click();
+    expect({
+      prefilled,
+      last: saveConnection.mock.calls.at(-1)?.[0],
+      settingsSaves: settingsUpdates(mutations).length,
+      shownTokens: [SAVED_TOKEN, CLIENT_TOKEN].map((value) => host.textContent?.includes(value)),
+    }).toEqual({
+      prefilled: { mode: "remote", token: SAVED_TOKEN },
+      last: { mode: "local", url: "", token: "" },
+      settingsSaves: 0,
+      shownTokens: [false, false],
+    });
+  });
+
+  const STATE_TEXTS: readonly (readonly [RelayConnectionState, string])[] = [
+    ["connecting", UI_MESSAGES.connectionStateConnecting],
+    ["open", UI_MESSAGES.connectionStateOpen],
+    ["reconnecting", UI_MESSAGES.connectionStateReconnecting],
+    ["unauthorized", UI_MESSAGES.connectionStateUnauthorized],
+    ["not-configured", UI_MESSAGES.connectionStateNotConfigured],
+  ];
+
+  it.each(STATE_TEXTS)("th-connection-tab: 失敗が無く接続の状態が %s の時、connection-status はその状態の文", (state, expected) => {
+    const { host } = mount("settings", { settingsTab: "connection", connection: connectionWith({ state }) });
+    expect(textOf(host, UI_MARKS.connectionStatus)).toBe(expected);
+  });
+
+  const FAILURE_TEXTS: readonly (readonly [ConnectionFailure, string])[] = [
+    ["connection-invalid-url", UI_MESSAGES.connectionInvalidUrl],
+    ["connection-invalid-token", UI_MESSAGES.connectionInvalidToken],
+    ["connection-local-unsupported", UI_MESSAGES.connectionLocalUnsupported],
+    ["connection-io", UI_MESSAGES.connectionIo],
+    ["local-relay-failed", UI_MESSAGES.connectionLocalFailed],
+  ];
+
+  it.each(FAILURE_TEXTS)("th-connection-tab: 失敗が %s の時、connection-status は接続の状態でなく失敗の文", (error, expected) => {
+    const { host } = mount("settings", { settingsTab: "connection", connection: connectionWith({ state: "not-configured", error }) });
+    expect(textOf(host, UI_MARKS.connectionStatus)).toBe(expected);
   });
 });
 

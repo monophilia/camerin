@@ -20,6 +20,8 @@ import {
 import type {
   AttentionNotice,
   AudioPort,
+  ConnectionConfig,
+  ConnectionFailure,
   Expression,
   FeedFailure,
   FramingPreference,
@@ -400,8 +402,18 @@ const DESKTOP_CAPABILITIES: PlatformCapabilities = {
   windowControl: true,
 };
 
-const createPlatformFake = (patch: Partial<PlatformCapabilities>) => {
+type ConnectionRead = Result<ConnectionConfig | null, ConnectionFailure>;
+
+const LOCAL_CONNECTION: ConnectionConfig = { mode: "local", url: "", token: "" };
+
+const createPlatformFake = (patch: Partial<PlatformCapabilities>, savedConnection: ConnectionRead) => {
   const capabilities: PlatformCapabilities = { ...DESKTOP_CAPABILITIES, ...patch };
+  const connection: {
+    readonly read: { current: ConnectionRead };
+    readonly saveReply: { current: Result<true, ConnectionFailure> };
+    readonly saves: ConnectionConfig[];
+  } = { read: { current: savedConnection }, saveReply: { current: { ok: true, value: true } }, saves: [] };
+  const savedMode = (): ConnectionConfig["mode"] | null => (connection.read.current.ok ? (connection.read.current.value?.mode ?? null) : null);
   const listeners = {
     sample: [] as ((sample: PresenceSample) => void)[],
     tray: [] as ((command: TrayCommand) => void)[],
@@ -419,9 +431,14 @@ const createPlatformFake = (patch: Partial<PlatformCapabilities>) => {
   const orcaOpenReply: { current: Result<true, OrcaFailure> } = { current: { ok: true, value: true } };
   const platform: PlatformPort = {
     kind: "desktop",
-    capabilities: () => capabilities,
-    loadConnection: async () => ({ ok: true, value: { mode: "local", url: "", token: "" } }),
-    saveConnection: async () => ({ ok: true, value: true }),
+    capabilities: () => ({ ...capabilities, openModelsFolder: capabilities.openModelsFolder && savedMode() === "local" }),
+    loadConnection: async () => connection.read.current,
+    saveConnection: async (config) => {
+      connection.saves.push(config);
+      const reply = connection.saveReply.current;
+      if (reply.ok) connection.read.current = { ok: true, value: config };
+      return reply;
+    },
     relayEndpoint: async () => ({ ok: true, value: null }),
     fetch: async () => new Response(null, { status: 404 }),
     openSocket: async () => ({ ok: false, code: "relay-unreachable" }),
@@ -485,7 +502,7 @@ const createPlatformFake = (patch: Partial<PlatformCapabilities>) => {
         return;
     }
   };
-  return { platform, calls, orcaOpenReply, drivePresence };
+  return { platform, calls, orcaOpenReply, drivePresence, connection };
 };
 
 type PlatformFake = ReturnType<typeof createPlatformFake>;
@@ -516,6 +533,7 @@ type ApiGates = {
   readonly snapshotFails?: boolean;
   readonly weatherGate?: Promise<void>;
   readonly models?: () => Promise<Result<ModelCatalog, RelayFailure>>;
+  readonly clientReadyFails?: boolean;
 };
 
 const createApi = (
@@ -616,7 +634,7 @@ const createApi = (
     mcpRegenerateToken: async () => ({ ok: true, value: mcp.current }),
     clientReady: async () => {
       calls.clientReady += 1;
-      return { ok: true, value: { link: initial.link } };
+      return gating.clientReadyFails === true ? { ok: false, code: "relay-unreachable" } : { ok: true, value: { link: initial.link } };
     },
     orcaSendChat: async (request) => {
       orca.chats.push(request);
@@ -724,6 +742,7 @@ type BootOptions = ApiGates & {
   readonly link?: OrcaLinkState;
   readonly ttsInstall?: TtsInstallStatus;
   readonly connection?: RelayConnectionState;
+  readonly savedConnection?: ConnectionRead;
   readonly capabilities?: Partial<PlatformCapabilities>;
   readonly stage?: StageResult;
   readonly stageGate?: Promise<void>;
@@ -734,7 +753,7 @@ type BootOptions = ApiGates & {
 const launch = (options: BootOptions = {}) => {
   const studio = createStudio();
   const stage = createStage();
-  const platform = createPlatformFake(options.capabilities ?? {});
+  const platform = createPlatformFake(options.capabilities ?? {}, options.savedConnection ?? { ok: true, value: LOCAL_CONNECTION });
   const api = createApi(
     studio,
     {
@@ -767,10 +786,14 @@ const launch = (options: BootOptions = {}) => {
     if (result.ok) canvas.setAttribute(STAGE_STATE.attribute, STAGE_STATE.ready);
     return result;
   };
+  const reconnects = { count: 0 };
   const booted = bootRenderer({
     api: api.api,
     platform: platform.platform,
-    reconnect: async () => undefined,
+    reconnect: async () => {
+      reconnects.count += 1;
+      api.emit.connection("connecting");
+    },
     canvas,
     hudRoot,
     audio: studio.audio,
@@ -781,7 +804,7 @@ const launch = (options: BootOptions = {}) => {
     setBackground: (url) => background.setAttribute("src", url),
   });
   platform.drivePresence(options.presence ?? AUTO);
-  return { studio, stage, api, platform, timers, canvas, hudRoot, background, bootCalls, booted };
+  return { studio, stage, api, platform, timers, canvas, hudRoot, background, bootCalls, booted, reconnects };
 };
 
 const driverOf = (harness: ReturnType<typeof launch>) => {
@@ -2866,5 +2889,84 @@ describe("renderer の組み立て: 中継サーバーとの接続と起動の 2
       revoked: [],
       fetched: [MINI_ENTRY.backgroundUrl],
     });
+  });
+});
+
+describe("renderer の組み立て: 接続のタブ", () => {
+  const CLIENT_TOKEN = "q7Vt2Lm9Xc4Rb8Np1Kd6Hs3Fw0Jy5Gz-Ua_Te2Ok8Bi";
+  const REMOTE_CONNECTION: ConnectionConfig = { mode: "remote", url: "http://192.168.0.120:47821", token: CLIENT_TOKEN };
+  const stageOf = (canvas: HTMLElement): string | null => canvas.getAttribute(STAGE_STATE.attribute);
+
+  const submitConnection = async (config: ConnectionConfig): Promise<void> => {
+    fill(mark<HTMLSelectElement>(UI_MARKS.connectionMode), config.mode, "change");
+    fill(mark<HTMLInputElement>(UI_MARKS.connectionUrl), config.url);
+    fill(mark<HTMLInputElement>(UI_MARKS.connectionToken), config.token);
+    click(UI_MARKS.connectionSave);
+    await sleep(20);
+  };
+
+  it("tw-connection: 接続先が無いまま起動すると connection のタブで開き、メニューは開けず、canvas に何も描かず modelList・clientReady を呼ばない。保存が connection-invalid-url なら connection-status にその文、成功なら reconnect を 1 回呼び capabilities() を読み直して model-folder-open が出る。open で modelList と clientReady が 1 回ずつで data-stage が ready、reconnecting から open に戻っても増えない", async () => {
+    const { api, platform, canvas, reconnects } = await boot({ connection: "not-configured", savedConnection: { ok: true, value: null } });
+    click(UI_MARKS.launcherHandle);
+    const locked = {
+      panel: openedTitle(),
+      tab: selectedSettingsTab(),
+      menu: expanded(UI_MARKS.launcherHandle),
+      stage: stageOf(canvas),
+      calls: { modelList: api.calls.modelList, clientReady: api.calls.clientReady },
+      folderOpen: countOf(UI_MARKS.modelFolderOpen),
+      status: text(UI_MARKS.connectionStatus),
+    };
+    platform.connection.saveReply.current = { ok: false, code: "connection-invalid-url" };
+    await submitConnection({ mode: "remote", url: "ftp://192.168.0.120", token: CLIENT_TOKEN });
+    const invalid = { status: text(UI_MARKS.connectionStatus), reconnects: reconnects.count, tab: selectedSettingsTab() };
+    platform.connection.saveReply.current = { ok: true, value: true };
+    await submitConnection(LOCAL_CONNECTION);
+    const saved = { reconnects: reconnects.count, folderOpen: countOf(UI_MARKS.modelFolderOpen), status: text(UI_MARKS.connectionStatus) };
+    api.emit.connection("open");
+    await sleep(20);
+    const opened = { clientReady: api.calls.clientReady, stage: stageOf(canvas) };
+    const modelListAfterOpen = api.calls.modelList;
+    api.emit.connection("reconnecting");
+    api.emit.connection("open");
+    await sleep(20);
+    expect(locked).toEqual({
+      panel: LAUNCHER_ITEMS.settings.title,
+      tab: settingsTab("connection"),
+      menu: false,
+      stage: null,
+      calls: { modelList: 0, clientReady: 0 },
+      folderOpen: 0,
+      status: UI_MESSAGES.connectionStateNotConfigured,
+    });
+    expect(invalid).toEqual({ status: UI_MESSAGES.connectionInvalidUrl, reconnects: 0, tab: settingsTab("connection") });
+    expect({ saved, saves: platform.connection.saves }).toEqual({
+      saved: { reconnects: 1, folderOpen: 1, status: UI_MESSAGES.connectionStateConnecting },
+      saves: [{ mode: "remote", url: "ftp://192.168.0.120", token: CLIENT_TOKEN }, LOCAL_CONNECTION],
+    });
+    expect(modelListAfterOpen).toBe(1);
+    expect(api.calls.modelList).toBe(1);
+    expect({ opened, clientReady: api.calls.clientReady }).toEqual({ opened: { clientReady: 1, stage: STAGE_STATE.ready }, clientReady: 1 });
+  });
+
+  it.each([
+    ["接続の設定が local のまま接続先が無い", { ok: true, value: LOCAL_CONNECTION } as const, UI_MESSAGES.connectionLocalFailed],
+    ["接続の設定を読めない（connection-io）", { ok: false, code: "connection-io" } as const, UI_MESSAGES.connectionIo],
+  ])("tw-connection: %s時は、connection-status に失敗の文を出す", async (_name, savedConnection, expected) => {
+    await boot({ connection: "not-configured", savedConnection });
+    expect({ tab: selectedSettingsTab(), status: text(UI_MARKS.connectionStatus) }).toEqual({ tab: settingsTab("connection"), status: expected });
+  });
+
+  it("tw-connection: 接続先が保存済みで reconnecting の間に model-reload を押しても modelList は 0 回で、open の後に 1 回。clientReady が失敗しても data-stage が ready", async () => {
+    const { api, canvas } = await boot({ connection: "reconnecting", savedConnection: { ok: true, value: REMOTE_CONNECTION }, clientReadyFails: true });
+    click("launcher:settings");
+    await sleep(20);
+    click(UI_MARKS.modelReload);
+    await sleep(20);
+    const beforeOpen = api.calls.modelList;
+    api.emit.connection("open");
+    await sleep(20);
+    expect(api.calls.modelList).toBe(1);
+    expect({ beforeOpen, clientReady: api.calls.clientReady, stage: stageOf(canvas) }).toEqual({ beforeOpen: 0, clientReady: 1, stage: STAGE_STATE.ready });
   });
 });
