@@ -110,7 +110,14 @@ const MODEL_CATALOG: ModelCatalog = { entries: [DEFAULT_ENTRY, MINI_ENTRY, BROKE
 
 const modelKeyOf = (ref: ModelRef): string => `${ref.source}:${ref.id}`;
 
-const TTS_ABSENT: TtsInstallStatus = { phase: "absent", receivedBytes: 0, totalBytes: 0, failure: null };
+const TTS_ABSENT: TtsInstallStatus = { phase: "absent", receivedBytes: 0, totalBytes: 0, failure: null, installedPaths: null };
+const TTS_READY: TtsInstallStatus = {
+  phase: "ready",
+  receivedBytes: 0,
+  totalBytes: 0,
+  failure: null,
+  installedPaths: { executable: "/data/tts/runtime/speech", modelPath: "/data/tts/models/model.gguf" },
+};
 type SendReply = Result<true, OrcaSendFailure | StoreFailure | IpcFailure>;
 
 const SENT: SendReply = { ok: true, value: true };
@@ -1911,6 +1918,7 @@ describe("renderer の組み立て: Irodori-TTS の導入", () => {
     receivedBytes: 823745648,
     totalBytes: IRODORI_MODEL.bytes,
     failure: null,
+    installedPaths: null,
   };
 
   const openSettings = async () => {
@@ -1958,7 +1966,7 @@ describe("renderer の組み立て: Irodori-TTS の導入", () => {
   });
 
   it("th-boot-tts-install: 起動の時に ttsInstallStatus で読んだ状態が設定のパネルに出る", async () => {
-    const { api } = await boot({ ttsInstall: { phase: "ready", receivedBytes: 0, totalBytes: 0, failure: null } });
+    const { api } = await boot({ ttsInstall: TTS_READY });
     click("launcher:settings");
     await sleep(20);
     expect({ remove: countOf(UI_MARKS.ttsInstallRemove), start: countOf(UI_MARKS.ttsInstallStart), subscriptions: api.tts.subscriptions }).toEqual({
@@ -1966,6 +1974,41 @@ describe("renderer の組み立て: Irodori-TTS の導入", () => {
       start: 0,
       subscriptions: 1,
     });
+  });
+
+  it("th-boot-tts-installed-paths: 設定のパネルを開いている間に導入済みになると、実行ファイルとモデルの欄の placeholder が導入済みのパスになり、削除で消える", async () => {
+    const { api } = await openSettings();
+    const placeholders = (): readonly (string | null | undefined)[] =>
+      [UI_MARKS.irodoriBinaryPath, UI_MARKS.irodoriModelPath].map((name) => mark<HTMLInputElement>(name)?.getAttribute("placeholder"));
+    const before = placeholders();
+    api.emit.tts(TTS_READY);
+    const ready = placeholders();
+    api.emit.tts(TTS_ABSENT);
+    expect({ before, ready, removed: placeholders() }).toEqual({
+      before: [null, null],
+      ready: [TTS_READY.installedPaths?.executable, TTS_READY.installedPaths?.modelPath],
+      removed: [null, null],
+    });
+  });
+
+  it("th-boot-tts-engine-switched: 設定のパネルを開いている間に保存データの音声エンジンが irodori に変わると、エンジンの選択は irodori になり、ほかの欄の書きかけは残る", async () => {
+    const { api } = await openSettings();
+    fill(mark<HTMLSelectElement>(UI_MARKS.ttsEngineSelect), "aivis", "change");
+    fill(mark<HTMLInputElement>(UI_MARKS.irodoriVoicePath), "/書きかけ.voice.gguf");
+    api.emit.store({ ...EMPTY_STORE, settings: { ...EMPTY_STORE.settings, voice: { ...EMPTY_STORE.settings.voice, engine: "irodori" } } });
+    await flush();
+    expect({
+      engine: mark<HTMLSelectElement>(UI_MARKS.ttsEngineSelect)?.value,
+      draft: mark<HTMLInputElement>(UI_MARKS.irodoriVoicePath)?.value,
+    }).toEqual({ engine: "irodori", draft: "/書きかけ.voice.gguf" });
+  });
+
+  it("th-boot-tts-engine-switched: 音声エンジンが変わらない保存データの変化では、エンジンの選択の書きかけは残る", async () => {
+    const { api } = await openSettings();
+    fill(mark<HTMLSelectElement>(UI_MARKS.ttsEngineSelect), "irodori", "change");
+    api.emit.store(withFraming(EMPTY_STORE, "chest"));
+    await flush();
+    expect(mark<HTMLSelectElement>(UI_MARKS.ttsEngineSelect)?.value).toBe("irodori");
   });
 
   it("th-boot-tts-install: 取得・取り消し・削除の操作は、同意の後に ttsInstallStart・ttsInstallCancel・ttsInstallRemove を 1 回ずつ呼ぶ", async () => {
@@ -1976,7 +2019,7 @@ describe("renderer の組み立て: Irodori-TTS の導入", () => {
     startButton()?.click();
     api.emit.tts(DOWNLOADING);
     mark(UI_MARKS.ttsInstallCancel)?.click();
-    api.emit.tts({ phase: "ready", receivedBytes: 0, totalBytes: 0, failure: null });
+    api.emit.tts(TTS_READY);
     mark(UI_MARKS.ttsInstallRemove)?.click();
     mark(UI_MARKS.ttsInstallRemove)?.click();
     await flush();

@@ -78,7 +78,13 @@ const SEND_CHAT: OrcaSendChatRequest = { chatId: "chat-1", text: "こんにち�
 const ANSWER: OrcaAnswerRequest = { questionId: "q-1", selected: [0], freeText: null };
 const SEND_TODO: OrcaSendTodoRequest = { todoId: "todo-1" };
 const CANDIDATE: PlaceCandidate = { label: "千代田", prefecture: "東京都", latitude: 35.69, longitude: 139.75 };
-const TTS_STATUS: TtsInstallStatus = { phase: "absent", receivedBytes: 0, totalBytes: 0, failure: null };
+const TTS_STATUS: TtsInstallStatus = {
+  phase: "ready",
+  receivedBytes: 0,
+  totalBytes: 0,
+  failure: null,
+  installedPaths: { executable: "/data/tts/runtime/speech", modelPath: "/data/tts/models/model.gguf" },
+};
 const OK_TRUE = { ok: true, value: true } as const;
 const MODEL_FOLDER_FAILED = { ok: false, code: "model-folder-failed" } as const;
 const MODEL_CATALOG_VIEW: ModelCatalog = {

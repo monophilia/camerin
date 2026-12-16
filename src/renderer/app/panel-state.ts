@@ -115,6 +115,11 @@ export const capturePanelState = (frame: HTMLElement): PanelState => {
   };
 };
 
+const nameOfKey = (key: string): string => key.slice(0, key.lastIndexOf("#"));
+
+export const withoutDrafts = (state: PanelState, names: ReadonlySet<string>): PanelState =>
+  names.size === 0 ? state : { ...state, fields: new Map([...state.fields].filter(([key]) => !names.has(nameOfKey(key)))) };
+
 export const restorePanelState = (frame: HTMLElement, state: PanelState): void => {
   const undos: (readonly [HTMLFormElement, Undo])[] = [];
   for (const [key, field] of keyedFields(frame)) {

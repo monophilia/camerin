@@ -70,7 +70,7 @@ import { classifyIdleSample, reducePresence } from "../services/presence";
 import { createSpeechService } from "../services/speech";
 import { countOpenSchedule, resolveLine } from "../services/speech-lines";
 import { createStoreService } from "../services/store-service";
-import { createTtsInstall } from "../services/tts-install";
+import { createTtsInstall, startAndSelectIrodori } from "../services/tts-install";
 import { createVoiceService } from "../services/voice";
 import { createWeatherService } from "../services/weather";
 import { appMenuTemplate } from "./app-menu";
@@ -450,7 +450,12 @@ export const bootstrap = async (): Promise<void> => {
     news: news.feed,
     orcaSend,
     postalLookup: createPostalLookup({ fetch }),
-    ttsInstall,
+    ttsInstall: {
+      status: ttsInstall.status,
+      start: () => startAndSelectIrodori(ttsInstall, store),
+      cancel: ttsInstall.cancel,
+      remove: ttsInstall.remove,
+    },
     models: createModelWiring({
       assetRoot: environment.assetRoot,
       userData: environment.userData,

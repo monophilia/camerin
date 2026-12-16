@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SETTINGS, IRODORI, IRODORI_MODEL, IRODORI_RUNTIMES } from "../../../src/contract/types";
+import { DEFAULT_SETTINGS, EMPTY_STORE, IRODORI, IRODORI_MODEL, IRODORI_RUNTIMES } from "../../../src/contract/types";
 import type {
   DownloadRequest,
   Result,
   Settings,
+  StoreData,
+  StoreFailure,
+  StoreMutation,
   TtsInstallFailure,
   TtsInstallFiles,
   TtsInstallStatus,
 } from "../../../src/contract/types";
-import { createTtsInstall } from "../../../src/main/services/tts-install";
+import { createTtsInstall, startAndSelectIrodori } from "../../../src/main/services/tts-install";
 import type { TtsInstallPlatform } from "../../../src/main/services/tts-install";
 
 const ROOT = "/data/tts";
@@ -206,6 +209,7 @@ describe("tts-install", () => {
 
     expect(phases).toEqual(["absent", "ready", "absent"]);
     expect([first.failure, second.failure, third.failure]).toEqual([null, null, null]);
+    expect([first.installedPaths, second.installedPaths, third.installedPaths]).toEqual([null, { executable: EXECUTABLE, modelPath: MODEL }, null]);
   });
 
   it("tm-install-unsupported: 対応しない機械は unsupported で、取得は tts-install-unsupported。何も取得しない", async () => {
@@ -250,7 +254,20 @@ describe("tts-install", () => {
     expect(
       world.notified.flatMap(({ status }) => (status.phase === "downloading-model" ? [status.totalBytes] : [])).at(-1),
     ).toBe(IRODORI_MODEL.bytes);
-    expect(JSON.stringify(world.notified.map(({ status }) => status))).not.toContain(ROOT);
+    const statuses = world.notified.map(({ status }) => status);
+    const notReady = statuses.filter((status) => status.phase !== "ready");
+    const ready = statuses.filter((status) => status.phase === "ready");
+    expect({
+      notReadyPaths: notReady.map((status) => status.installedPaths),
+      notReadyLeak: JSON.stringify(notReady).includes(ROOT),
+      readyPaths: ready.map((status) => status.installedPaths),
+      readyRestLeak: JSON.stringify(ready.map((status) => ({ ...status, installedPaths: null }))).includes(ROOT),
+    }).toEqual({
+      notReadyPaths: notReady.map(() => null),
+      notReadyLeak: false,
+      readyPaths: [{ executable: EXECUTABLE, modelPath: MODEL }],
+      readyRestLeak: false,
+    });
   });
 
   it("tm-install-checksum: 書庫の SHA-256・大きさ・SHA256SUMS の行・モデルの SHA-256 のどれが違っても tts-install-checksum", async () => {
@@ -397,7 +414,7 @@ describe("tts-install", () => {
 
     expect({ during: [during.phase, during.receivedBytes, during.totalBytes], noticedDuring }).toEqual({
       during: ["downloading-runtime", 0, RUNTIME.bytes],
-      noticedDuring: [{ phase: "downloading-runtime", receivedBytes: 0, totalBytes: RUNTIME.bytes, failure: null }],
+      noticedDuring: [{ phase: "downloading-runtime", receivedBytes: 0, totalBytes: RUNTIME.bytes, failure: null, installedPaths: null }],
     });
     expect(result).toEqual({ ok: true, value: true });
     expect(
@@ -472,6 +489,7 @@ describe("tts-install", () => {
       files: 0,
       notified: "absent",
     });
+    expect(world.notified.at(-1)?.status.installedPaths).toBeNull();
   });
 
   it("tm-install-launch: 設定のパスが空なら取得した置き場のパス、空でなければ設定のパス。対応しない機械では設定のパスが空なら null", () => {
@@ -534,5 +552,49 @@ describe("tts-install", () => {
     expect(overRequests).toHaveLength(1);
     expect(over.ops).toContain(`remove:${IRODORI.modelDir}/${IRODORI_MODEL.file}${IRODORI.partSuffix}`);
     expect((await over.install.status()).phase).toBe("ready");
+  });
+});
+
+describe("導入の完了で音声エンジンを Irodori-TTS にする", () => {
+  const storeWith = (engine: Settings["voice"]["engine"]) => {
+    const settings: Settings = { ...DEFAULT_SETTINGS, voice: { ...DEFAULT_SETTINGS.voice, engine, enginePath: "/opt/aivis/run", speakerStyleId: 3 } };
+    const mutations: StoreMutation[] = [];
+    const store = {
+      snapshot: (): StoreData => ({ ...EMPTY_STORE, settings }),
+      mutate: async (mutation: StoreMutation): Promise<Result<StoreData, StoreFailure>> => {
+        mutations.push(mutation);
+        return { ok: true, value: EMPTY_STORE };
+      },
+    };
+    return { settings, store, mutations };
+  };
+
+  it("tm-install-select: 取得が成功で終わった時、音声エンジンが aivis なら irodori にして保存し、ほかの設定は変えない", async () => {
+    const { settings, store, mutations } = storeWith("aivis");
+    const result = await startAndSelectIrodori(rig().install, store);
+    expect({ result, mutations }).toEqual({
+      result: { ok: true, value: true },
+      mutations: [{ op: "settings.update", settings: { ...settings, voice: { ...settings.voice, engine: "irodori" } } }],
+    });
+  });
+
+  it("tm-install-select: 音声エンジンが irodori のままか、取得が失敗した時は保存しない", async () => {
+    const already = storeWith("irodori");
+    const failing = storeWith("aivis");
+    const results = [
+      await startAndSelectIrodori(rig().install, already.store),
+      await startAndSelectIrodori(rig({ free: IRODORI.minFreeBytes - 1 }).install, failing.store),
+    ];
+    expect({ results: results.map(codeOf), saved: [already.mutations.length, failing.mutations.length] }).toEqual({
+      results: ["ok", "tts-install-disk"],
+      saved: [0, 0],
+    });
+  });
+
+  it("tm-install-select: 状態を読むだけでは保存しない", async () => {
+    const world = rig({ existing: { [EXECUTABLE]: BINARY_FILE, [MODEL]: MODEL_FILE } });
+    const { mutations } = storeWith("aivis");
+    const phase = (await world.install.status()).phase;
+    expect({ phase, saved: mutations.length }).toEqual({ phase: "ready", saved: 0 });
   });
 });

@@ -38,7 +38,7 @@ import { createWeatherWidget } from "../hud/weather-widget";
 import { createCharacterRuntime } from "./character-runtime";
 import type { CharacterRuntime } from "./character-runtime";
 import { createModelSession } from "./model-session";
-import { capturePanelState, restorePanelState } from "./panel-state";
+import { capturePanelState, restorePanelState, withoutDrafts } from "./panel-state";
 import type { PanelState } from "./panel-state";
 import { createWeatherSession } from "./weather-session";
 
@@ -56,7 +56,7 @@ export type BootDeps = {
 
 const NO_MCP: McpInfo = { state: "disabled", url: "", token: "" };
 
-const TTS_UNREAD: TtsInstallStatus = { phase: "absent", receivedBytes: 0, totalBytes: 0, failure: null };
+const TTS_UNREAD: TtsInstallStatus = { phase: "absent", receivedBytes: 0, totalBytes: 0, failure: null, installedPaths: null };
 
 const LABELS = {
   orcaMissing: "Orca.app が見つかりませんでした。設定でパスを確かめてください。",
@@ -94,6 +94,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const character: { current: CharacterRuntime | null } = { current: null };
   const openTicket = { current: 0 };
   const redrawTicket = { current: 0 };
+  const staleDrafts: { current: ReadonlySet<string> } = { current: new Set() };
   const composing: { current: HTMLElement | null } = { current: null };
   const redrawDeferred = { current: false };
   const stage: { current: StageHandles | null } = { current: null };
@@ -352,6 +353,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
 
   const draw = (panel: PanelId, kept: PanelState | null): void => {
     redrawDeferred.current = false;
+    staleDrafts.current = new Set();
     shell.openPanel(panel, contentOf(panel));
     const frame = panelFrame();
     if (kept !== null && frame !== null) restorePanelState(frame, kept);
@@ -362,7 +364,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     const panel = shell.openedPanel();
     if (panel === null) return;
     const frame = panelFrame();
-    draw(panel, frame === null ? null : capturePanelState(frame));
+    draw(panel, frame === null ? null : withoutDrafts(capturePanelState(frame), staleDrafts.current));
   };
 
   const redrawForStore = async (refetchMcp: boolean): Promise<void> => {
@@ -476,6 +478,8 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const applyStore = (next: StoreData): void => {
     const previous = store.current;
     store.current = next;
+    staleDrafts.current =
+      previous.settings.voice.engine === next.settings.voice.engine ? staleDrafts.current : new Set([...staleDrafts.current, UI_MARKS.ttsEngineSelect]);
     weatherSession.setPlace(next.settings.weather);
     stage.current?.setFraming(next.settings.display.framing);
     if (!sameModel(previous.settings.display.model, next.settings.display.model)) {

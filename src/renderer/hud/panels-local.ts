@@ -41,6 +41,7 @@ import type {
   TtsEngineId,
   TtsInstallPhase,
   TtsInstallStatus,
+  TtsInstalledPaths,
 } from "../../contract/types";
 
 export type PostalSearch =
@@ -121,6 +122,10 @@ const LABELS = {
   orcaPath: "Orca.app のパス",
   botName: "ボットの名前",
   botNameHint: "空のときは、先頭のボットを使います。",
+  irodoriBinaryHint: "空欄のときは導入済みの実行ファイルを自動で使います（別の実行ファイルを使うときだけ入力）。",
+  irodoriModelHint: "空欄のときは導入済みのモデルを自動で使います（別のモデルを使うときだけ入力）。",
+  irodoriVoiceHint: "空欄のときはモデルまかせの声で読み上げます（.voice.gguf を作ったときだけ入力）。",
+  installedPrefix: "導入済み: ",
   save: "保存",
 } as const;
 
@@ -342,6 +347,35 @@ const mcpSection = (info: McpInfo, actions: LocalPanelActions, enabled: HTMLInpu
 const pathInput = (mark: string, value: string, limit: number): HTMLInputElement =>
   make("input", { type: "text", name: mark, [UI_ATTRIBUTE]: mark, maxlength: String(limit), autocomplete: "off", value });
 
+const INSTALLED_FIELDS: readonly (readonly [string, keyof TtsInstalledPaths])[] = [
+  [UI_MARKS.irodoriBinaryPath, "executable"],
+  [UI_MARKS.irodoriModelPath, "modelPath"],
+];
+
+const hintedField = (label: string, control: HTMLElement, hint: string, extra: readonly HTMLElement[] = []): HTMLLabelElement =>
+  make("label", { class: "field" }, [make("span", {}, [label]), control, make("small", { class: "field-hint" }, [hint]), ...extra]);
+
+const installedLine = (): HTMLElement => make("small", { class: "field-hint field-installed" });
+
+const showInstalledPath = (input: HTMLInputElement, line: HTMLElement, path: string | null): void => {
+  line.toggleAttribute("hidden", path === null);
+  line.replaceChildren(...(path === null ? [] : [LABELS.installedPrefix, make("code", {}, [path])]));
+  if (path === null) {
+    input.removeAttribute("placeholder");
+    return;
+  }
+  input.setAttribute("placeholder", path);
+};
+
+const syncInstalledPaths = (frame: ParentNode, paths: TtsInstalledPaths | null): void => {
+  for (const [mark, key] of INSTALLED_FIELDS) {
+    const input = frame.querySelector<HTMLInputElement>(`[${UI_ATTRIBUTE}="${mark}"]`);
+    const line = input?.closest("label")?.querySelector<HTMLElement>(".field-installed") ?? null;
+    if (input === null || line === null) continue;
+    showInstalledPath(input, line, paths === null ? null : paths[key]);
+  }
+};
+
 const placeSection = (current: Settings, postal: PostalSearch, actions: LocalPanelActions): HTMLFieldSetElement => {
   const selected = prefectureOf(current.weather);
 
@@ -489,6 +523,7 @@ const installSection = (view: LocalPanelView, actions: TtsInstallActions): HTMLE
 
 export const refreshTtsInstall = (frame: HTMLElement, status: TtsInstallStatus, consent: boolean, actions: TtsInstallActions): void => {
   frame.querySelector(`[${UI_ATTRIBUTE}="${TTS_INSTALL_MARK}"]`)?.replaceChildren(...installContent(status, consent, actions));
+  syncInstalledPaths(frame, status.installedPaths);
 };
 
 type ModelChoice = { readonly ref: ModelRef; readonly text: string; readonly disabled: boolean };
@@ -621,9 +656,9 @@ const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): readon
       labeled(LABELS.speakerStyle, style),
       labeled(LABELS.ttsEngine, engine),
       labeled(LABELS.enginePath, enginePath),
-      labeled(LABELS.irodoriVoicePath, irodoriVoice),
-      labeled(LABELS.irodoriBinaryPath, irodoriBinary),
-      labeled(LABELS.irodoriModelPath, irodoriModel),
+      hintedField(LABELS.irodoriVoicePath, irodoriVoice, LABELS.irodoriVoiceHint),
+      hintedField(LABELS.irodoriBinaryPath, irodoriBinary, LABELS.irodoriBinaryHint, [installedLine()]),
+      hintedField(LABELS.irodoriModelPath, irodoriModel, LABELS.irodoriModelHint, [installedLine()]),
     ]),
     fieldset(SECTIONS.display, [labeled(LABELS.framing, framing), ...modelSection(view.models, current.display.model, actions)]),
     fieldset(SECTIONS.news, feeds),
@@ -638,6 +673,7 @@ const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): readon
     ]),
     button("save", LABELS.save, "submit"),
   ]);
+  syncInstalledPaths(form, view.ttsInstall.installedPaths);
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     for (const input of feeds) input.setCustomValidity(feedProblem(input.value));

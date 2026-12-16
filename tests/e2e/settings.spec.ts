@@ -1,7 +1,10 @@
-import { POSTAL, TTS_PHASE_MESSAGES, UI_MARKS, UI_MESSAGES } from "../../src/contract/types";
+import { mkdir, truncate, writeFile } from "node:fs/promises";
+import { release } from "node:os";
+import { join } from "node:path";
+import { IRODORI, IRODORI_MODEL, IRODORI_PLATFORMS, IRODORI_RUNTIMES, POSTAL, TTS_PHASE_MESSAGES, UI_MARKS, UI_MESSAGES } from "../../src/contract/types";
 import type { Json } from "../../src/contract/types";
 import { openPanel, showRoom } from "./helpers/flow";
-import { STUB_FORECAST, expect, test, ui } from "./helpers/room";
+import { STUB_FORECAST, expect, prepareUserData, test, ui } from "./helpers/room";
 
 const PREFECTURE = "大阪府";
 const POSTAL_NUMBER = "1000001";
@@ -86,9 +89,75 @@ test("te-tts-settings: 設定の音声の欄に、エンジンのプルダウン
   await expect(start).toBeDisabled();
   const statusAfter = await status.textContent();
 
-  expect({ engines, statusAfter, problems }).toEqual({
+  const hints = await Promise.all(
+    [UI_MARKS.irodoriBinaryPath, UI_MARKS.irodoriModelPath, UI_MARKS.irodoriVoicePath].map((name) =>
+      panel.locator(`label:has(${ui(name)}) small.field-hint`).first().textContent(),
+    ),
+  );
+  const installedShown = await panel.locator(".field-installed:not([hidden])").count();
+
+  expect({ engines, statusAfter, hints, installedShown, problems }).toEqual({
     engines: [UI_MESSAGES.ttsEngineAivis, UI_MESSAGES.ttsEngineIrodori],
     statusAfter: TTS_PHASE_MESSAGES.absent,
+    hints: [IRODORI_HINTS.binary, IRODORI_HINTS.model, IRODORI_HINTS.voice],
+    installedShown: 0,
+    problems: [],
+  });
+});
+
+const IRODORI_HINTS = {
+  binary: "空欄のときは導入済みの実行ファイルを自動で使います（別の実行ファイルを使うときだけ入力）。",
+  model: "空欄のときは導入済みのモデルを自動で使います（別のモデルを使うときだけ入力）。",
+  voice: "空欄のときはモデルまかせの声で読み上げます（.voice.gguf を作ったときだけ入力）。",
+} as const;
+
+const supportedOs = process.platform !== "darwin" || Number.parseInt(release(), 10) >= IRODORI.darwinMinMajor;
+const runtimeHere = supportedOs ? IRODORI_PLATFORMS.find((key) => key === `${process.platform}-${process.arch}`) : undefined;
+
+const placeInstalled = async (userData: string): Promise<{ readonly executable: string; readonly modelPath: string } | null> => {
+  if (runtimeHere === undefined) return null;
+  const runtime = IRODORI_RUNTIMES[runtimeHere];
+  const runtimeDir = join(userData, IRODORI.rootDir, IRODORI.runtimeDir);
+  const modelDir = join(userData, IRODORI.rootDir, IRODORI.modelDir);
+  await mkdir(runtimeDir, { recursive: true });
+  await mkdir(modelDir, { recursive: true });
+  await Promise.all(runtime.entries.map(({ file }) => writeFile(join(runtimeDir, file), "")));
+  const modelPath = join(modelDir, IRODORI_MODEL.file);
+  await writeFile(modelPath, "");
+  await truncate(modelPath, IRODORI_MODEL.bytes);
+  return { executable: join(runtimeDir, runtime.executable), modelPath };
+};
+
+test("te-tts-installed: 導入済みの置き場が在ると、設定の実行ファイルとモデルの欄の placeholder と欄の下に、導入済みのパスが出る。保存データの欄は空のまま", async ({
+  launchRoom,
+  userDataFolder,
+}) => {
+  const userData = await userDataFolder();
+  const installed = await placeInstalled(userData);
+  test.skip(installed === null, "Irodori-TTS の取得に対応しない機械");
+  await prepareUserData(userData, { models: [] });
+  const room = await launchRoom({ userData });
+  const { problems } = room;
+  await showRoom(room);
+
+  const panel = await openPanel(room, "settings");
+  await expect(panel.locator(ui(UI_MARKS.ttsInstallStatus))).toContainText(TTS_PHASE_MESSAGES.ready);
+  const binary = panel.locator(ui(UI_MARKS.irodoriBinaryPath));
+  const model = panel.locator(ui(UI_MARKS.irodoriModelPath));
+  const installedLines = await panel.locator(".field-installed:not([hidden])").allTextContents();
+  const saved = (await room.readStore()).settings.voice.irodori;
+
+  expect({
+    placeholders: [await binary.getAttribute("placeholder"), await model.getAttribute("placeholder")],
+    values: [await binary.inputValue(), await model.inputValue()],
+    installedLines,
+    saved: [saved.binaryPath, saved.modelPath],
+    problems,
+  }).toEqual({
+    placeholders: [installed?.executable, installed?.modelPath],
+    values: ["", ""],
+    installedLines: [`導入済み: ${installed?.executable}`, `導入済み: ${installed?.modelPath}`],
+    saved: ["", ""],
     problems: [],
   });
 });

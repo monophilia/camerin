@@ -954,6 +954,10 @@ button:focus-visible {
   font-weight: 400;
 }
 
+.field-installed code {
+  overflow-wrap: anywhere;
+}
+
 .panel-body > .panel-fieldset {
   margin-bottom: 12px;
 }

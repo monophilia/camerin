@@ -159,7 +159,7 @@ const todoItem = (id: string, title: string): TodoItem => ({ id, title, memo: ""
 
 const storeWith = (patch: Partial<StoreData>): StoreData => ({ ...EMPTY_STORE, ...patch });
 
-const ABSENT: TtsInstallStatus = { phase: "absent", receivedBytes: 0, totalBytes: 0, failure: null };
+const ABSENT: TtsInstallStatus = { phase: "absent", receivedBytes: 0, totalBytes: 0, failure: null, installedPaths: null };
 
 const installStatus = (patch: Partial<TtsInstallStatus>): TtsInstallStatus => ({ ...ABSENT, ...patch });
 
@@ -721,6 +721,53 @@ describe("設定のパネル: 音声と Orca", () => {
       ],
       irodori: { binaryPath: "/opt/irodori", modelPath: "/opt/model.gguf", voiceFilePath: "/v.voice.gguf" },
       aivisFields: [true, true],
+    });
+  });
+
+  describe("Irodori-TTS のパスの欄", () => {
+    const INSTALLED = { executable: "/data/tts/runtime/speech", modelPath: "/data/tts/models/model.gguf" };
+    const READY = installStatus({ phase: "ready", installedPaths: INSTALLED });
+    const PATH_MARKS = [UI_MARKS.irodoriBinaryPath, UI_MARKS.irodoriModelPath, UI_MARKS.irodoriVoicePath] as const;
+    const fieldOf = (host: ParentNode, name: string): Element | null => mark(host, name)?.closest("label") ?? null;
+    const probe = (host: ParentNode) =>
+      PATH_MARKS.map((name) => ({
+        placeholder: mark<HTMLInputElement>(host, name)?.getAttribute("placeholder") ?? null,
+        installed: fieldOf(host, name)?.querySelector(".field-installed:not([hidden])")?.textContent ?? null,
+      }));
+
+    it("th-voice-irodori-hints: 実行ファイル・モデル・声のファイルの欄の下に、空欄の時の動きのヒントを出す", () => {
+      const { host } = mount("settings");
+      expect(PATH_MARKS.map((name) => fieldOf(host, name)?.querySelector("small.field-hint")?.textContent)).toEqual([
+        "空欄のときは導入済みの実行ファイルを自動で使います（別の実行ファイルを使うときだけ入力）。",
+        "空欄のときは導入済みのモデルを自動で使います（別のモデルを使うときだけ入力）。",
+        "空欄のときはモデルまかせの声で読み上げます（.voice.gguf を作ったときだけ入力）。",
+      ]);
+    });
+
+    it("th-voice-irodori-installed: 導入済みなら、実行ファイルとモデルの欄の placeholder と欄の下に導入済みのパスを出し、声のファイルの欄には出さない", () => {
+      const { host } = mount("settings", { ttsInstall: READY });
+      expect(probe(host)).toEqual([
+        { placeholder: INSTALLED.executable, installed: `導入済み: ${INSTALLED.executable}` },
+        { placeholder: INSTALLED.modelPath, installed: `導入済み: ${INSTALLED.modelPath}` },
+        { placeholder: null, installed: null },
+      ]);
+    });
+
+    it("th-voice-irodori-installed: 導入の状態が ready に変わった時と absent に戻った時に、placeholder と導入済みの行が変わり、入力中の値は残る", () => {
+      const { host, actions } = mount("settings");
+      fill(mark<HTMLInputElement>(host, UI_MARKS.irodoriModelPath), "/書きかけ.gguf");
+      const before = probe(host);
+      refreshTtsInstall(host, READY, false, actions);
+      const ready = probe(host);
+      refreshTtsInstall(host, ABSENT, false, actions);
+      const removed = probe(host);
+      const empty = PATH_MARKS.map(() => ({ placeholder: null, installed: null }));
+      expect({ before, ready: ready.map((entry) => entry.placeholder), removed, draft: mark<HTMLInputElement>(host, UI_MARKS.irodoriModelPath)?.value }).toEqual({
+        before: empty,
+        ready: [INSTALLED.executable, INSTALLED.modelPath, null],
+        removed: empty,
+        draft: "/書きかけ.gguf",
+      });
     });
   });
 

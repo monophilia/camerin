@@ -11,9 +11,11 @@ import type {
   TtsInstallFiles,
   TtsInstallPhase,
   TtsInstallStatus,
+  TtsInstalledPaths,
 } from "../../contract/types";
 import { hasSumsLine } from "../../shared/sha256sums";
 import type { EngineLifecycle } from "./engine-lifecycle";
+import type { StoreService } from "./store-service";
 
 export interface TtsInstallPlatform {
   readonly platform: string;
@@ -50,18 +52,31 @@ const snapshot = (phase: TtsInstallPhase, receivedBytes: number, totalBytes: num
   receivedBytes,
   totalBytes,
   failure: null,
+  installedPaths: null,
 });
 const failed = (code: TtsInstallFailure): TtsInstallStatus => ({ ...snapshot("failed", 0, 0), failure: code });
 
 const UNSUPPORTED = snapshot("unsupported", 0, 0);
 const ABSENT = snapshot("absent", 0, 0);
-const READY = snapshot("ready", 0, 0);
+const readyAt = (installedPaths: TtsInstalledPaths): TtsInstallStatus => ({ ...snapshot("ready", 0, 0), installedPaths });
 
 const runtimeFor = ({ platform, arch, release }: TtsInstallPlatform): IrodoriRuntime | null => {
   const key = IRODORI_PLATFORMS.find((candidate) => candidate === `${platform}-${arch}`);
   if (key === undefined) return null;
   const supportedOs = platform !== "darwin" || Number.parseInt(release, 10) >= IRODORI.darwinMinMajor;
   return supportedOs ? IRODORI_RUNTIMES[key] : null;
+};
+
+export const startAndSelectIrodori = async (
+  install: Pick<TtsInstall, "start">,
+  store: Pick<StoreService, "snapshot" | "mutate">,
+): Promise<Result<true, TtsInstallFailure>> => {
+  const result = await install.start();
+  if (!result.ok) return result;
+  const { settings } = store.snapshot();
+  if (settings.voice.engine !== "aivis") return result;
+  await store.mutate({ op: "settings.update", settings: { ...settings, voice: { ...settings.voice, engine: "irodori" } } });
+  return result;
 };
 
 export const createTtsInstall = (ports: TtsInstallPorts): TtsInstall => {
@@ -83,6 +98,8 @@ export const createTtsInstall = (ports: TtsInstallPorts): TtsInstall => {
   const notifiedAtRef: { current: number | null } = { current: null };
 
   const cancelled = (): boolean => cancelRef.current;
+
+  const readyFor = (target: IrodoriRuntime): TtsInstallStatus => readyAt({ executable: `${runtimeDir}/${target.executable}`, modelPath });
 
   const emit = (next: TtsInstallStatus, force: boolean): void => {
     const now = ports.clock.now();
@@ -109,7 +126,7 @@ export const createTtsInstall = (ports: TtsInstallPorts): TtsInstall => {
     if (runtime === null) return UNSUPPORTED;
     const present = await Promise.all(runtime.entries.map(({ file }) => files.exists(`${runtimeDir}/${file}`)));
     const modelBytes = await files.size(modelPath);
-    if (present.every((exists) => exists) && modelBytes === IRODORI_MODEL.bytes) return READY;
+    if (present.every((exists) => exists) && modelBytes === IRODORI_MODEL.bytes) return readyFor(runtime);
     return failureRef.current === null ? ABSENT : failed(failureRef.current);
   };
 
@@ -215,7 +232,7 @@ export const createTtsInstall = (ports: TtsInstallPorts): TtsInstall => {
     report("downloading-runtime", 0, target.bytes, true);
     const outcome = await sequence([checkSpace, stopEngine, () => installRuntime(target), fetchModel, placeModel]);
     failureRef.current = outcome;
-    emit(outcome === null ? READY : failed(outcome), true);
+    emit(outcome === null ? readyFor(target) : failed(outcome), true);
     return outcome === null ? OK : refuse(outcome);
   };
 

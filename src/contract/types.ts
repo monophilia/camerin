@@ -825,11 +825,14 @@ export type TtsInstallPhase = (typeof TTS_INSTALL_PHASES)[number];
 export const TTS_INSTALL_FAILURES = ["tts-install-unsupported", "tts-install-busy", "tts-install-network", "tts-install-forbidden-host", "tts-install-stalled", "tts-install-too-large", "tts-install-checksum", "tts-install-archive", "tts-install-disk", "tts-install-cancelled"] as const;
 export type TtsInstallFailure = (typeof TTS_INSTALL_FAILURES)[number];
 
+export type TtsInstalledPaths = { readonly executable: string; readonly modelPath: string };
+
 export type TtsInstallStatus = {
   readonly phase: TtsInstallPhase;
   readonly receivedBytes: number;
   readonly totalBytes: number;
   readonly failure: TtsInstallFailure | null;
+  readonly installedPaths: TtsInstalledPaths | null;
 };
 
 export type DownloadRequest = { readonly url: string; readonly destination: string; readonly maxBytes: number; readonly expectedBytes: number | null; readonly resume: boolean };
