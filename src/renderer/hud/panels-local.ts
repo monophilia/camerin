@@ -21,7 +21,6 @@ import { todoPanel } from "./panel-todo";
 import type {
   ActiveModel,
   FramingPreference,
-  IpcFailure,
   McpInfo,
   McpServerState,
   ModelCatalog,
@@ -33,6 +32,7 @@ import type {
   PanelId,
   PlaceCandidate,
   PostalFailure,
+  RelayFailure,
   Result,
   ScheduleItem,
   Settings,
@@ -49,7 +49,7 @@ import type {
 export type PostalSearch =
   | { readonly phase: "idle" }
   | { readonly phase: "searching" }
-  | { readonly phase: "failed"; readonly code: PostalFailure | IpcFailure }
+  | { readonly phase: "failed"; readonly code: PostalFailure | RelayFailure }
   | { readonly phase: "choose"; readonly candidates: readonly PlaceCandidate[] };
 
 export type VoiceTestState =
@@ -69,6 +69,7 @@ export type LocalPanelView = {
   readonly ttsConsent: boolean;
   readonly postal: PostalSearch;
   readonly models: { readonly catalog: ModelCatalog | null; readonly active: ActiveModel | null; readonly reloading: boolean };
+  readonly canOpenModelsFolder: boolean;
   readonly settingsTab: SettingsTabId;
   readonly voiceTest: VoiceTestState;
 };
@@ -174,22 +175,25 @@ const ENGINE_LABELS: Readonly<Record<TtsEngineId, string>> = {
   irodori: UI_MESSAGES.ttsEngineIrodori,
 };
 
-const POSTAL_FAILURE_MESSAGES: Readonly<Record<PostalFailure | IpcFailure, string>> = {
+const POSTAL_FAILURE_MESSAGES: Readonly<Record<PostalFailure | RelayFailure, string>> = {
   "postal-invalid": UI_MESSAGES.postalInvalid,
   "postal-not-found": UI_MESSAGES.postalNotFound,
   "postal-network": UI_MESSAGES.postalFailed,
   "postal-timeout": UI_MESSAGES.postalFailed,
   "postal-too-large": UI_MESSAGES.postalFailed,
   "postal-bad-response": UI_MESSAGES.postalFailed,
-  "ipc-invalid-payload": UI_MESSAGES.postalFailed,
-  "ipc-forbidden-sender": UI_MESSAGES.postalFailed,
+  "relay-unauthorized": UI_MESSAGES.postalFailed,
+  "relay-unreachable": UI_MESSAGES.postalFailed,
+  "relay-bad-response": UI_MESSAGES.postalFailed,
+  "relay-invalid-payload": UI_MESSAGES.postalFailed,
+  "relay-not-configured": UI_MESSAGES.postalFailed,
 };
 
 const weatherOf = (place: PlaceCandidate): Settings["weather"] => ({ latitude: place.latitude, longitude: place.longitude, cityLabel: place.label });
 
 export type PostalOutcome = { readonly search: PostalSearch; readonly save: Settings["weather"] | null };
 
-export const settlePostal = (result: Result<readonly PlaceCandidate[], PostalFailure | IpcFailure>): PostalOutcome => {
+export const settlePostal = (result: Result<readonly PlaceCandidate[], PostalFailure | RelayFailure>): PostalOutcome => {
   if (!result.ok) return { search: { phase: "failed", code: result.code }, save: null };
   const [first, ...others] = result.value;
   if (first === undefined) return { search: { phase: "failed", code: "postal-not-found" }, save: null };
@@ -583,7 +587,12 @@ const modelStatusText = (active: ActiveModel | null): string => {
     : `${UI_MESSAGES.modelFallbackStatus}${MODEL_PROBLEM_MESSAGES[active.problem]}`;
 };
 
-const modelSection = (models: LocalPanelView["models"], saved: ModelRef, actions: LocalPanelActions): readonly HTMLElement[] => {
+const modelSection = (
+  models: LocalPanelView["models"],
+  saved: ModelRef,
+  canOpenFolder: boolean,
+  actions: LocalPanelActions,
+): readonly HTMLElement[] => {
   const selectedKey = modelKey(models.catalog === null ? DEFAULT_MODEL : saved);
   const choices = modelChoices(models.catalog, saved);
   const options = choices.map((choice) => {
@@ -610,7 +619,7 @@ const modelSection = (models: LocalPanelView["models"], saved: ModelRef, actions
   const openFolder = make("button", { type: "button", [UI_ATTRIBUTE]: UI_MARKS.modelFolderOpen }, [UI_MESSAGES.modelFolderOpen]);
   openFolder.addEventListener("click", () => actions.openModelFolder());
 
-  return [labeled(UI_MESSAGES.modelLabel, select), status, folder, make("div", { class: "model-actions" }, [reload, openFolder])];
+  return [labeled(UI_MESSAGES.modelLabel, select), status, folder, make("div", { class: "model-actions" }, [reload, ...(canOpenFolder ? [openFolder] : [])])];
 };
 
 const tabMark = (tab: SettingsTabId): string => `${UI_MARKS.settingsTabPrefix}${tab}`;
@@ -809,7 +818,7 @@ const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): LocalP
       forEngine("irodori", engineNow, hintedField(LABELS.irodoriBinaryPath, irodoriBinary, LABELS.irodoriBinaryHint, [installedLine()])),
       forEngine("irodori", engineNow, hintedField(LABELS.irodoriModelPath, irodoriModel, LABELS.irodoriModelHint, [installedLine()])),
     ]),
-    tabpanel("display", selected, [labeled(LABELS.framing, framing), ...modelSection(view.models, current.display.model, actions)]),
+    tabpanel("display", selected, [labeled(LABELS.framing, framing), ...modelSection(view.models, current.display.model, view.canOpenModelsFolder, actions)]),
     tabpanel("news", selected, feeds),
     tabpanel("mcp", selected, mcpSection(view.mcp, actions, mcpEnabled, mcpPort)),
     tabpanel("orca", selected, [

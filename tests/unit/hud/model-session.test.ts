@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_MODEL, UI_MESSAGES } from "../../../src/contract/types";
-import type { ModelCatalog, ModelEntry, ModelRef, StageModelSource, StoreMutation } from "../../../src/contract/types";
+import { DEFAULT_MODEL, EMPTY_STORE, UI_MESSAGES } from "../../../src/contract/types";
+import type { ModelCatalog, ModelEntry, ModelRef, RelayFailure, Result, RoomApi, StageModelSource, StoreMutation } from "../../../src/contract/types";
 import { createModelSession } from "../../../src/renderer/app/model-session";
 
 type Gate<T> = { readonly promise: Promise<T>; readonly resolve: (value: T) => void };
 
 type Script = {
-  readonly list?: (callNo: number) => Promise<ModelCatalog>;
+  readonly list?: (callNo: number) => Promise<Result<ModelCatalog, RelayFailure>>;
   readonly load?: (source: StageModelSource, callNo: number) => Promise<boolean>;
   readonly setBackground?: (url: string) => void;
   readonly notify?: (text: string) => void;
@@ -71,6 +71,10 @@ const catalog: ModelCatalog = {
   userDir: "/data/models",
 };
 
+const listed = (value: ModelCatalog): Result<ModelCatalog, RelayFailure> => ({ ok: true, value });
+
+const listedLater = (pending: Promise<ModelCatalog>): Promise<Result<ModelCatalog, RelayFailure>> => pending.then(listed);
+
 const gate = <T>(): Gate<T> => {
   const pending = { resolve: (_value: T): void => undefined };
   const promise = new Promise<T>((resolve) => {
@@ -105,15 +109,15 @@ const mount = (script: Script = {}) => {
   const notices: string[] = [];
   const mutations: StoreMutation[] = [];
   const counts = { list: 0, load: 0, change: 0 };
-  const api = {
-    modelList: (): Promise<ModelCatalog> => {
+  const api: Pick<RoomApi, "modelList" | "storeMutate"> = {
+    modelList: () => {
       counts.list += 1;
       trail.mark(`list#${counts.list}`);
-      return (script.list ?? (() => Promise.resolve(catalog)))(counts.list);
+      return (script.list ?? (() => Promise.resolve(listed(catalog))))(counts.list);
     },
-    storeMutate: (mutation: StoreMutation): Promise<void> => {
+    storeMutate: (mutation) => {
       mutations.push(mutation);
-      return Promise.resolve();
+      return Promise.resolve({ ok: true, value: EMPTY_STORE });
     },
   };
   const session = createModelSession({
@@ -343,7 +347,7 @@ describe("th-session-latest: 後の呼び出しの優先", () => {
 
   const listOvertaken = async () => {
     const lateList = gate<ModelCatalog>();
-    const h = await mountRunning({ list: (callNo) => (callNo === 2 ? lateList.promise : Promise.resolve(catalog)) });
+    const h = await mountRunning({ list: (callNo) => listedLater(callNo === 2 ? lateList.promise : Promise.resolve(catalog)) });
     const first = h.session.apply(entryA.ref, false);
     await h.reached("list#2");
     await h.session.apply(entryB.ref, false);
@@ -354,7 +358,7 @@ describe("th-session-latest: 後の呼び出しの優先", () => {
 
   const switchBack = async () => {
     const lateList = gate<ModelCatalog>();
-    const h = await mountRunning({ list: (callNo) => (callNo === 2 ? lateList.promise : Promise.resolve(catalog)) }, entryX.ref);
+    const h = await mountRunning({ list: (callNo) => listedLater(callNo === 2 ? lateList.promise : Promise.resolve(catalog)) }, entryX.ref);
     const first = h.session.apply(entryA.ref, false);
     await h.reached("list#2");
     await h.session.apply(entryX.ref, false);
@@ -473,8 +477,11 @@ describe("th-session-boot-failure: 起動の状態", () => {
 });
 
 describe("th-session-catalog-error: 一覧を取れない", () => {
-  it("model:list が失敗すると DEFAULT_MODEL の rootUrl と既定の背景で読み、catalog は null", async () => {
-    const h = mount({ list: () => Promise.reject(new Error("model:list failed")) });
+  it.each([
+    { name: "失敗の Result（relay-unreachable）", list: (): Promise<Result<ModelCatalog, RelayFailure>> => Promise.resolve({ ok: false, code: "relay-unreachable" }) },
+    { name: "例外", list: (): Promise<Result<ModelCatalog, RelayFailure>> => Promise.reject(new Error("model:list failed")) },
+  ])("modelList が $name で終わると DEFAULT_MODEL の rootUrl と既定の背景で読み、catalog は null", async ({ list }) => {
+    const h = mount({ list });
 
     const result = await h.session.apply(miniRef, false);
 

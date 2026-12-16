@@ -10,6 +10,7 @@ import {
   LAUNCHER_ITEMS,
   ORCA_ONLY_UI,
   PREFECTURES,
+  PRESENCE_TIMING,
   STAGE_STATE,
   UI_ATTRIBUTE,
   UI_MARKS,
@@ -17,11 +18,11 @@ import {
   WEATHER,
 } from "../../../src/contract/types";
 import type {
+  AttentionNotice,
   AudioPort,
   Expression,
   FeedFailure,
   FramingPreference,
-  IpcFailure,
   McpInfo,
   ModelCatalog,
   ModelEntry,
@@ -41,12 +42,18 @@ import type {
   OrcaWatchChatRequest,
   PanelId,
   PlaceCandidate,
+  PlatformCapabilities,
+  PlatformPort,
   PostalFailure,
   PostalLookupRequest,
-  PreloadApi,
+  PresenceMode,
   PresenceNotice,
+  PresenceSample,
+  RelayConnectionState,
+  RelayFailure,
   RenderLoad,
   Result,
+  RoomApi,
   SpeechPayload,
   SpeechTrigger,
   StageBootFailure,
@@ -57,6 +64,7 @@ import type {
   StoreFailure,
   StoreMutation,
   TodoItem,
+  TrayCommand,
   TtsInstallStatus,
   WeatherView,
 } from "../../../src/contract/types";
@@ -118,7 +126,7 @@ const TTS_READY: TtsInstallStatus = {
   failure: null,
   installedPaths: { executable: "/data/tts/runtime/speech", modelPath: "/data/tts/models/model.gguf" },
 };
-type SendReply = Result<true, OrcaSendFailure | StoreFailure | IpcFailure>;
+type SendReply = Result<true, OrcaSendFailure | StoreFailure | RelayFailure>;
 
 const SENT: SendReply = { ok: true, value: true };
 const SEND_FAILED: SendReply = { ok: false, code: "orca-send-failed" };
@@ -383,20 +391,145 @@ const createTimers = () => {
   };
 };
 
+const DESKTOP_CAPABILITIES: PlatformCapabilities = {
+  presence: true,
+  tray: true,
+  localRelay: true,
+  openModelsFolder: true,
+  openOrcaApp: true,
+  windowControl: true,
+};
+
+const createPlatformFake = (patch: Partial<PlatformCapabilities>) => {
+  const capabilities: PlatformCapabilities = { ...DESKTOP_CAPABILITIES, ...patch };
+  const listeners = {
+    sample: [] as ((sample: PresenceSample) => void)[],
+    tray: [] as ((command: TrayCommand) => void)[],
+    close: [] as (() => void)[],
+    second: [] as (() => void)[],
+  };
+  const calls = {
+    shown: [] as boolean[],
+    hidden: 0,
+    trayTitles: [] as string[],
+    notified: [] as AttentionNotice[],
+    orcaOpened: [] as string[],
+    copied: [] as string[],
+  };
+  const orcaOpenReply: { current: Result<true, OrcaFailure> } = { current: { ok: true, value: true } };
+  const platform: PlatformPort = {
+    kind: "desktop",
+    capabilities: () => capabilities,
+    loadConnection: async () => ({ ok: true, value: { mode: "local", url: "", token: "" } }),
+    saveConnection: async () => ({ ok: true, value: true }),
+    relayEndpoint: async () => ({ ok: true, value: null }),
+    fetch: async () => new Response(null, { status: 404 }),
+    openSocket: async () => ({ ok: false, code: "relay-unreachable" }),
+    onPresenceSample: (listener) => {
+      listeners.sample.push(listener);
+    },
+    onTrayCommand: (listener) => {
+      listeners.tray.push(listener);
+    },
+    onCloseRequested: (listener) => {
+      listeners.close.push(listener);
+    },
+    onSecondInstance: (listener) => {
+      listeners.second.push(listener);
+    },
+    showWindow: async (focus) => {
+      calls.shown.push(focus);
+    },
+    hideWindow: async () => {
+      calls.hidden += 1;
+    },
+    setTrayTitle: async (title) => {
+      calls.trayTitles.push(title);
+    },
+    notify: async (notice) => {
+      calls.notified.push(notice);
+    },
+    openExternal: async () => ({ ok: false, code: "open-failed" }),
+    openOrcaApp: async (appPath) => {
+      calls.orcaOpened.push(appPath);
+      return orcaOpenReply.current;
+    },
+    openModelsFolder: async () => ({ ok: true, value: true }),
+    copyText: async (text) => {
+      calls.copied.push(text);
+      return true;
+    },
+    quit: async () => undefined,
+  };
+  const expected: { current: PresenceMode } = { current: "hidden" };
+  const sample = (onBattery: boolean): void => {
+    for (const listener of listeners.sample) listener({ idleSeconds: PRESENCE_TIMING.idleThresholdSec, locked: false, onBattery });
+  };
+  const tray = (command: TrayCommand): void => {
+    for (const listener of listeners.tray) listener(command);
+  };
+  const drivePresence = (target: PresenceNotice): void => {
+    const from = expected.current;
+    expected.current = target.mode;
+    switch (target.mode) {
+      case "manual":
+        tray("open");
+        if (target.intent === "autonomous") sample(target.onBattery);
+        return;
+      case "auto":
+        if (from === "manual") tray("close");
+        sample(target.onBattery);
+        return;
+      case "hidden":
+        tray("close");
+        return;
+    }
+  };
+  return { platform, calls, orcaOpenReply, drivePresence };
+};
+
+type PlatformFake = ReturnType<typeof createPlatformFake>;
+
+const ASSET_PATHS = new WeakMap<Blob, string>();
+
+const objectUrls = { byUrl: new Map<string, string>(), created: [] as string[], revoked: [] as string[] };
+
+const assetOf = (url: string | null): string | null => (url === null ? null : (objectUrls.byUrl.get(url) ?? null));
+
+beforeEach(() => {
+  objectUrls.byUrl.clear();
+  objectUrls.created.length = 0;
+  objectUrls.revoked.length = 0;
+  vi.spyOn(URL, "createObjectURL").mockImplementation((object) => {
+    const url = `blob:asset-${objectUrls.created.length + 1}`;
+    objectUrls.created.push(url);
+    objectUrls.byUrl.set(url, object instanceof Blob ? (ASSET_PATHS.get(object) ?? "") : "");
+    return url;
+  });
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation((url) => {
+    objectUrls.revoked.push(url);
+  });
+});
+
 type ApiGates = {
   readonly snapshotGate?: Promise<void>;
+  readonly snapshotFails?: boolean;
   readonly weatherGate?: Promise<void>;
-  readonly models?: () => Promise<ModelCatalog>;
+  readonly models?: () => Promise<Result<ModelCatalog, RelayFailure>>;
 };
 
 const createApi = (
   studio: ReturnType<typeof createStudio>,
-  initial: { store: StoreData; presence: PresenceNotice; link: OrcaLinkState; ttsInstall: TtsInstallStatus },
+  initial: { store: StoreData; link: OrcaLinkState; ttsInstall: TtsInstallStatus; connection: RelayConnectionState },
   gating: ApiGates,
+  drivePresence: PlatformFake["drivePresence"],
 ) => {
   const requests: SpeechTrigger[] = [];
   const mutations: StoreMutation[] = [];
-  const calls = { mcpInfo: 0, ready: 0 };
+  const calls = { mcpInfo: 0, clientReady: 0, modelList: 0 };
+  const assets: string[] = [];
+  const sentPresence: PresenceMode[] = [];
+  const connection = { current: initial.connection };
   const orca = {
     chats: [] as OrcaSendChatRequest[],
     answers: [] as OrcaAnswerRequest[],
@@ -408,7 +541,7 @@ const createApi = (
   };
   const postal: {
     readonly lookups: PostalLookupRequest[];
-    readonly reply: { current: Result<readonly PlaceCandidate[], PostalFailure | IpcFailure> };
+    readonly reply: { current: Result<readonly PlaceCandidate[], PostalFailure | RelayFailure> };
     readonly broken: { current: boolean };
   } = { lookups: [], reply: { current: { ok: false, code: "postal-not-found" } }, broken: { current: false } };
   const tts = {
@@ -425,17 +558,17 @@ const createApi = (
   };
   const gates = new Map<string, Promise<void>>();
   const latest = { current: initial.store };
-  const mutateReply: { current: (mutation: StoreMutation) => Result<StoreData, StoreFailure | IpcFailure> } = {
+  const mutateReply: { current: (mutation: StoreMutation) => Result<StoreData, StoreFailure | RelayFailure> } = {
     current: () => ({ ok: true, value: latest.current }),
   };
-  const orcaOpenReply: { current: Result<true, OrcaFailure> } = { current: { ok: true, value: true } };
-  const speechReply: { current: ((trigger: SpeechTrigger) => Promise<Result<SpeechPayload, IpcFailure>>) | null } = { current: null };
+  const speechReply: { current: ((trigger: SpeechTrigger) => Promise<Result<SpeechPayload, RelayFailure>>) | null } = { current: null };
   const mcp: { current: McpInfo } = { current: { state: "disabled", url: "http://127.0.0.1:47821/mcp", token: "token-0" } };
   const listeners = {
     link: [] as ((state: OrcaLinkState) => void)[],
-    presence: [] as ((notice: PresenceNotice) => void)[],
     store: [] as ((store: StoreData) => void)[],
     push: [] as ((payload: SpeechPayload) => void)[],
+    connection: [] as ((state: RelayConnectionState) => void)[],
+    attention: [] as ((notice: AttentionNotice) => void)[],
   };
   const lineOf = (trigger: SpeechTrigger): { readonly text: string; readonly expression: Expression } => {
     switch (trigger.kind) {
@@ -451,10 +584,10 @@ const createApi = (
         return { text: trigger.kind, expression: "neutral" };
     }
   };
-  const api: PreloadApi = {
+  const api: RoomApi = {
     storeSnapshot: async () => {
       await gating.snapshotGate;
-      return initial.store;
+      return gating.snapshotFails === true ? { ok: false, code: "relay-unreachable" } : { ok: true, value: initial.store };
     },
     storeMutate: async (mutation) => {
       mutations.push(mutation);
@@ -478,15 +611,13 @@ const createApi = (
     newsRaw: async () => ({ ok: true, value: [{ url: "https://example.com/feed", xml: RSS }] }),
     mcpInfo: async () => {
       calls.mcpInfo += 1;
-      return mcp.current;
+      return { ok: true, value: mcp.current };
     },
-    mcpRegenerateToken: async () => mcp.current,
-    windowHide: vi.fn(async () => undefined),
-    rendererReady: async () => {
-      calls.ready += 1;
-      return { presence: initial.presence, link: initial.link };
+    mcpRegenerateToken: async () => ({ ok: true, value: mcp.current }),
+    clientReady: async () => {
+      calls.clientReady += 1;
+      return { ok: true, value: { link: initial.link } };
     },
-    orcaOpen: async () => orcaOpenReply.current,
     orcaSendChat: async (request) => {
       orca.chats.push(request);
       await gates.get("orca-send-chat");
@@ -504,6 +635,7 @@ const createApi = (
     },
     orcaWatchChat: async (request) => {
       orca.watched.push(request);
+      return { ok: true, value: true };
     },
     placeLookupPostal: async (request) => {
       postal.lookups.push(request);
@@ -524,8 +656,23 @@ const createApi = (
       tts.removes += 1;
       return { ok: true, value: true };
     },
-    modelList: () => (gating.models ?? (async () => MODEL_CATALOG))(),
-    modelOpenFolder: async () => ({ ok: true, value: true }),
+    modelList: () => {
+      calls.modelList += 1;
+      return (gating.models ?? (async () => ({ ok: true, value: MODEL_CATALOG }) as const))();
+    },
+    fetchAsset: async (path) => {
+      assets.push(path);
+      const blob = new Blob([path], { type: "application/octet-stream" });
+      ASSET_PATHS.set(blob, path);
+      return { ok: true, value: blob };
+    },
+    sendPresence: (mode) => {
+      sentPresence.push(mode);
+    },
+    onConnectionChanged: (listener) => {
+      listeners.connection.push(listener);
+      listener(connection.current);
+    },
     onTtsInstallChanged: (listener) => {
       tts.subscriptions += 1;
       tts.listeners.push(listener);
@@ -536,22 +683,24 @@ const createApi = (
     onLinkChanged: (listener) => {
       listeners.link.push(listener);
     },
-    onPresenceChanged: (listener) => {
-      listeners.presence.push(listener);
-    },
     onStoreChanged: (listener) => {
       listeners.store.push(listener);
     },
     onSpeechPush: (listener) => {
       listeners.push.push(listener);
     },
+    onAttention: (listener) => {
+      listeners.attention.push(listener);
+    },
   };
   const emit = {
     link: (state: OrcaLinkState): void => {
       for (const listener of listeners.link) listener(state);
     },
-    presence: (notice: PresenceNotice): void => {
-      for (const listener of listeners.presence) listener(notice);
+    presence: drivePresence,
+    connection: (state: RelayConnectionState): void => {
+      connection.current = state;
+      for (const listener of listeners.connection) listener(state);
     },
     store: (store: StoreData): void => {
       for (const listener of listeners.store) listener(store);
@@ -564,7 +713,7 @@ const createApi = (
       for (const listener of tts.listeners) listener(status);
     },
   };
-  return { api, requests, mutations, weather, calls, gates, mutateReply, orcaOpenReply, speechReply, mcp, emit, orca, postal, tts };
+  return { api, requests, mutations, weather, calls, gates, mutateReply, speechReply, mcp, emit, orca, postal, tts, assets, sentPresence };
 };
 
 type StageResult = Result<StageHandles, StageBootFailure>;
@@ -574,6 +723,8 @@ type BootOptions = ApiGates & {
   readonly presence?: PresenceNotice;
   readonly link?: OrcaLinkState;
   readonly ttsInstall?: TtsInstallStatus;
+  readonly connection?: RelayConnectionState;
+  readonly capabilities?: Partial<PlatformCapabilities>;
   readonly stage?: StageResult;
   readonly stageGate?: Promise<void>;
   readonly failRoots?: readonly string[];
@@ -583,15 +734,17 @@ type BootOptions = ApiGates & {
 const launch = (options: BootOptions = {}) => {
   const studio = createStudio();
   const stage = createStage();
+  const platform = createPlatformFake(options.capabilities ?? {});
   const api = createApi(
     studio,
     {
       store: options.store ?? EMPTY_STORE,
-      presence: options.presence ?? AUTO,
       link: options.link ?? "disconnected",
       ttsInstall: options.ttsInstall ?? TTS_ABSENT,
+      connection: options.connection ?? "open",
     },
     options,
+    platform.drivePresence,
   );
   const timers = createTimers();
   const canvas = document.createElement("canvas");
@@ -616,6 +769,8 @@ const launch = (options: BootOptions = {}) => {
   };
   const booted = bootRenderer({
     api: api.api,
+    platform: platform.platform,
+    reconnect: async () => undefined,
     canvas,
     hudRoot,
     audio: studio.audio,
@@ -625,7 +780,8 @@ const launch = (options: BootOptions = {}) => {
     bootStage,
     setBackground: (url) => background.setAttribute("src", url),
   });
-  return { studio, stage, api, timers, canvas, hudRoot, background, bootCalls, booted };
+  platform.drivePresence(options.presence ?? AUTO);
+  return { studio, stage, api, platform, timers, canvas, hudRoot, background, bootCalls, booted };
 };
 
 const driverOf = (harness: ReturnType<typeof launch>) => {
@@ -683,13 +839,12 @@ describe("renderer の組み立て: 起動の順序", () => {
     expect([handleBeforeSnapshot, countOf(UI_MARKS.launcherHandle)]).toEqual([0, 1]);
   });
 
-  it("th-boot-early-push: ステージの起動中に届いたセリフの push は、起動の後に再生される。接続の状態は rendererReady の値になる", async () => {
+  it("th-boot-early-push: ステージの起動中に届いたセリフの push は、起動の後に再生される。接続の状態は clientReady の値になる", async () => {
     const stageReady = gate();
     const harness = launch({ store: ORCA_STORE, link: "connected", presence: AUTO, stageGate: stageReady.promise });
     await flush();
     harness.api.emit.push(harness.studio.payloadOf("通知です"));
     harness.api.emit.link("disconnected");
-    harness.api.emit.presence(HIDDEN);
     stageReady.open();
     await harness.booted;
     await driverOf(harness).advance(TELL_MS);
@@ -752,7 +907,7 @@ describe("renderer の組み立て: HUD", () => {
     });
   });
 
-  it("ts-boot-initial-manual: rendererReady が返した在席が既に manual の時も、挨拶のセリフを要求し、起動時の保存データが HUD に出る", async () => {
+  it("ts-boot-initial-manual: 起動の時の在席が既に manual の時も、挨拶のセリフを要求し、起動時の保存データが HUD に出る", async () => {
     const store: StoreData = {
       ...EMPTY_STORE,
       schedule: [
@@ -788,12 +943,12 @@ describe("renderer の組み立て: HUD", () => {
     expect(api.mutations.map((mutation) => mutation.op)).toEqual(["news.ingest-rss"]);
   });
 
-  it("th-boot-hide-window: 設定パネルの「お部屋を閉じる」は window:hide を呼ぶ", async () => {
-    const { api } = await boot();
+  it("th-boot-hide-window: 設定パネルの「お部屋を閉じる」は在席の close になり、ウィンドウを隠して hidden を送る", async () => {
+    const { api, platform } = await boot();
     click("launcher:settings");
     await sleep(20);
     click(UI_MARKS.windowHide);
-    expect(api.api.windowHide).toHaveBeenCalledTimes(1);
+    expect({ hidden: platform.calls.hidden, sent: api.sentPresence.at(-1) }).toEqual({ hidden: 1, sent: "hidden" });
   });
 });
 
@@ -1094,11 +1249,11 @@ describe("renderer の組み立て: モデルの起動と切り替え", () => {
     vi.restoreAllMocks();
   });
 
-  it("th-boot-model: 一覧から決めた描くモデルで bootStage を呼び、部屋の背景の src をそのモデルの backgroundUrl にする。設定のパネルでモデルを選ぶと、いまの保存データの settings の display.model だけを差し替えた settings.update を送り、保存データが変わるとそのモデルへ切り替える", async () => {
+  it("th-boot-model: 一覧から決めた描くモデルで bootStage を呼び、部屋の背景をそのモデルの backgroundUrl の画像にする。設定のパネルでモデルを選ぶと、いまの保存データの settings の display.model だけを差し替えた settings.update を送り、保存データが変わるとそのモデルへ切り替える", async () => {
     const saved = withModel(withFraming(EMPTY_STORE, "chest"), MINI_REF);
     const { api, bootCalls, background, stage } = await boot({ store: saved });
     const bootedWith = bootCalls.at(0);
-    const backgroundSrc = background.getAttribute("src");
+    const backgroundSrc = assetOf(background.getAttribute("src"));
     const current = withCity(saved, "大阪");
     api.emit.store(current);
     click("launcher:settings");
@@ -1111,19 +1266,19 @@ describe("renderer の組み立て: モデルの起動と切り替え", () => {
     expect([bootedWith, backgroundSrc, sent]).toEqual([MINI_ENTRY.rootUrl, MINI_ENTRY.backgroundUrl, expectedUpdate]);
     api.emit.store(withModel(current, DEFAULT_MODEL));
     await flush();
-    expect([bootCalls.length, stage.modelLoads.map((source) => source.rootUrl), background.getAttribute("src")]).toEqual([
+    expect([bootCalls.length, stage.modelLoads.map((source) => source.rootUrl), assetOf(background.getAttribute("src"))]).toEqual([
       1,
       [DEFAULT_ENTRY.rootUrl],
       DEFAULT_ENTRY.backgroundUrl,
     ]);
   });
 
-  it("th-boot-model-fallback: 一覧を取れない時は既定のモデルで 1 回だけ起動して rendererReady まで進む。選んだモデルの起動に失敗したら既定で起動し、描画先は failed にならず知らせは 1 つ。既定も失敗したら failed で runtime は 1 つだけ作られ、再読込を押しても bootStage を呼ばない", async () => {
+  it("th-boot-model-fallback: 一覧を取れない時は既定のモデルで 1 回だけ起動して clientReady まで進む。選んだモデルの起動に失敗したら既定で起動し、描画先は failed にならず知らせは 1 つ。既定も失敗したら failed で runtime は 1 つだけ作られ、再読込を押しても bootStage を呼ばない", async () => {
     const runtimes = vi.spyOn(characterRuntime, "createCharacterRuntime");
     const listFailed = await boot({ models: () => Promise.reject(new Error("model:list failed")) });
     const listRejected = {
       bootCalls: listFailed.bootCalls,
-      readyCalls: listFailed.api.calls.ready,
+      readyCalls: listFailed.api.calls.clientReady,
       started: listFailed.stage.frameRef.current !== null,
     };
     const mini = await boot({ store: withModel(EMPTY_STORE, MINI_REF), failRoots: [MINI_ENTRY.rootUrl] });
@@ -1178,13 +1333,13 @@ describe("renderer の組み立て: モデルの起動と切り替え", () => {
     ]);
   });
 
-  it.each<{ readonly name: string; readonly reply: () => ReturnType<PreloadApi["modelOpenFolder"]>; readonly bubble: string }>([
+  it.each<{ readonly name: string; readonly reply: () => ReturnType<PlatformPort["openModelsFolder"]>; readonly bubble: string }>([
     { name: "失敗（model-folder-failed）", reply: async () => ({ ok: false, code: "model-folder-failed" }), bubble: UI_MESSAGES.modelFolderFailed },
-    { name: "例外", reply: () => Promise.reject(new Error("ipc down")), bubble: UI_MESSAGES.modelFolderFailed },
+    { name: "例外", reply: () => Promise.reject(new Error("platform down")), bubble: UI_MESSAGES.modelFolderFailed },
     { name: "成功", reply: async () => ({ ok: true, value: true }), bubble: "panel-open" },
   ])("th-boot-model-folder: 設定のパネルのフォルダを開くが $name で終わると、吹き出しは「$bubble」になる", async ({ reply, bubble }) => {
-    const { api, advance } = await boot();
-    vi.spyOn(api.api, "modelOpenFolder").mockImplementation(reply);
+    const { platform, advance } = await boot();
+    vi.spyOn(platform.platform, "openModelsFolder").mockImplementation(reply);
     click("launcher:settings");
     await flush();
     click(UI_MARKS.modelFolderOpen);
@@ -1621,7 +1776,7 @@ describe("renderer の組み立て: 二重の送信", () => {
 });
 
 describe("renderer の組み立て: 保存の失敗", () => {
-  const addSchedule = async (code: StoreFailure | IpcFailure) => {
+  const addSchedule = async (code: StoreFailure | RelayFailure) => {
     const harness = await boot();
     harness.api.mutateReply.current = () => ({ ok: false, code });
     click("launcher:schedule");
@@ -1665,12 +1820,12 @@ describe("renderer の組み立て: 保存の失敗", () => {
 
 describe("renderer の組み立て: 「Orca を開く」", () => {
   it("開く操作が orca-app-missing を返すと、吹き出しに見つからなかった旨が出る。成功した時は出ない", async () => {
-    const { api, advance } = await boot({ store: ORCA_STORE, link: "connected" });
+    const { platform, advance } = await boot({ store: ORCA_STORE, link: "connected" });
     click("orca-open-button");
     await flush();
     await advance(TELL_MS);
     const afterSuccess = text("bubble");
-    api.orcaOpenReply.current = { ok: false, code: "orca-app-missing" };
+    platform.orcaOpenReply.current = { ok: false, code: "orca-app-missing" };
     click("orca-open-button");
     await flush();
     await advance(TELL_MS);
@@ -1704,8 +1859,8 @@ describe("renderer の組み立て: セリフの再生中の失敗の知らせ",
       name: "Orca.app が見つからない（orca-app-missing）",
       message: "Orca.app が見つかりませんでした。設定でパスを確かめてください。",
       ready: (): Promise<Harness> => boot({ store: ORCA_STORE, link: "connected" }),
-      fail: async ({ api }: Harness): Promise<void> => {
-        api.orcaOpenReply.current = { ok: false, code: "orca-app-missing" };
+      fail: async ({ platform }: Harness): Promise<void> => {
+        platform.orcaOpenReply.current = { ok: false, code: "orca-app-missing" };
         click("orca-open-button");
         await flush();
       },
@@ -2483,7 +2638,7 @@ describe("renderer の組み立て: 試し聞き", () => {
   it.each([
     ["unavailable", async () => ({ ok: true, value: payloadWith("unavailable") }) as const, UI_MESSAGES.ttsTestFailed],
     ["muted", async () => ({ ok: true, value: payloadWith("muted") }) as const, UI_MESSAGES.ttsTestMuted],
-    ["IPC の失敗", async () => ({ ok: false, code: "ipc-invalid-payload" }) as const, UI_MESSAGES.ttsTestFailed],
+    ["中継の失敗", async () => ({ ok: false, code: "relay-unreachable" }) as const, UI_MESSAGES.ttsTestFailed],
     [
       "例外",
       async () => {
@@ -2523,6 +2678,132 @@ describe("renderer の組み立て: 試し聞き", () => {
     expect({ shown, reopened: text(UI_MARKS.ttsTestStatus) }).toEqual({
       shown: `${UI_MESSAGES.ttsTestPlayed}${UI_MESSAGES.ttsEngineAivis}`,
       reopened: "",
+    });
+  });
+});
+
+describe("renderer の組み立て: 中継サーバーとの接続と起動の 2 段", () => {
+  const stageOf = (canvas: HTMLElement): string | null => canvas.getAttribute(STAGE_STATE.attribute);
+
+  it("tw-boot: 登録の時に open を渡す偽の api で起動すると、clientReady を 1 回だけ呼び、描画先は ready。2 回目以降の open では何もしない", async () => {
+    const { api, canvas } = await boot();
+    const first = { modelList: api.calls.modelList, stage: stageOf(canvas) };
+    api.emit.connection("reconnecting");
+    api.emit.connection("open");
+    await sleep(20);
+    expect(api.calls.clientReady).toBe(1);
+    expect({ first, modelList: api.calls.modelList }).toEqual({ first: { modelList: 1, stage: STAGE_STATE.ready }, modelList: 1 });
+  });
+
+  it("tw-boot: 1 段目を組み終える前に open を受けても、組み終えた時に 2 段目を 1 回だけ走らせる", async () => {
+    const snapshot = gate();
+    const harness = launch({ connection: "connecting", snapshotGate: snapshot.promise });
+    await flush();
+    harness.api.emit.connection("open");
+    const beforeSnapshot = harness.api.calls.clientReady;
+    snapshot.open();
+    await harness.booted;
+    await sleep(20);
+    expect(harness.api.calls.clientReady).toBe(1);
+    expect({ beforeSnapshot, stage: stageOf(harness.canvas) }).toEqual({ beforeSnapshot: 0, stage: STAGE_STATE.ready });
+  });
+
+  it("tw-boot: 最初の open までは canvas に何も描かず、clientReady を呼ばず、再読込と保存データの変更でもモデルの一覧を取らない。open になると、その時点の保存データのモデルで 1 回だけ起動する", async () => {
+    const { api, canvas, bootCalls } = await boot({ connection: "reconnecting" });
+    click("launcher:settings");
+    await sleep(20);
+    click(UI_MARKS.modelReload);
+    api.emit.store(withModel(EMPTY_STORE, MINI_REF));
+    await sleep(20);
+    const beforeOpen = {
+      clientReady: api.calls.clientReady,
+      modelList: api.calls.modelList,
+      bootCalls: bootCalls.length,
+      stage: stageOf(canvas),
+      bubble: text(UI_MARKS.bubble),
+    };
+    api.emit.connection("open");
+    await sleep(20);
+    expect(beforeOpen).toEqual({ clientReady: 0, modelList: 0, bootCalls: 0, stage: null, bubble: "" });
+    expect({ clientReady: api.calls.clientReady, modelList: api.calls.modelList, bootCalls, stage: stageOf(canvas) }).toEqual({
+      clientReady: 1,
+      modelList: 1,
+      bootCalls: [MINI_ENTRY.rootUrl],
+      stage: STAGE_STATE.ready,
+    });
+  });
+
+  it("tw-relay-banner: reconnecting の間は relay-banner に relayDisconnected、unauthorized なら relayUnauthorized、open なら relay-banner が無い", async () => {
+    const { api } = await boot({ connection: "reconnecting" });
+    const banner = (): HTMLElement | null => mark(UI_MARKS.relayBanner);
+    expect(banner()?.textContent).toBe(UI_MESSAGES.relayDisconnected);
+    api.emit.connection("unauthorized");
+    const unauthorized = banner()?.textContent;
+    api.emit.connection("open");
+    await sleep(20);
+    expect({ unauthorized, open: banner() }).toEqual({ unauthorized: UI_MESSAGES.relayUnauthorized, open: null });
+  });
+
+  it("tw-relay-banner: unauthorized の間は、設定のパネルを connection のタブで開いた状態にし、メニューとほかのパネルは開けない", async () => {
+    const { api } = await boot({ connection: "open" });
+    api.emit.connection("unauthorized");
+    await flush();
+    const opened = { panel: openedTitle(), tab: selectedSettingsTab() };
+    click(UI_MARKS.launcherHandle);
+    const menu = expanded(UI_MARKS.launcherHandle);
+    click(UI_MARKS.todoButton);
+    await flush();
+    click(UI_MARKS.panelClose);
+    await flush();
+    expect({ opened, menu, after: { panel: openedTitle(), tab: selectedSettingsTab() } }).toEqual({
+      opened: { panel: LAUNCHER_ITEMS.settings.title, tab: settingsTab("connection") },
+      menu: false,
+      after: { panel: LAUNCHER_ITEMS.settings.title, tab: settingsTab("connection") },
+    });
+  });
+
+  it("tw-capabilities: capabilities.openModelsFolder・openOrcaApp が false の時、model-folder-open と orca-open-button が DOM に無い", async () => {
+    await boot({ store: ORCA_STORE, link: "connected", capabilities: { openModelsFolder: false, openOrcaApp: false } });
+    click("launcher:settings");
+    await sleep(20);
+    expect(mark(UI_MARKS.modelFolderOpen)).toBe(null);
+    const settingsShown = countOf(UI_MARKS.modelReload);
+    click("launcher:tasks");
+    await flush();
+    expect({ settingsShown, orcaOpen: countOf("orca-open-button"), stack: countOf("item-stack"), panel: openedTitle() }).toEqual({
+      settingsShown: 1,
+      orcaOpen: 0,
+      stack: 1,
+      panel: LAUNCHER_ITEMS.tasks.title,
+    });
+  });
+
+  it("tw-capabilities: storeSnapshot と modelList が失敗しても、EMPTY_STORE と既定のモデルで描き、後から届いた保存データで描き直す", async () => {
+    const { api, bootCalls, canvas } = await boot({ snapshotFails: true, models: async () => ({ ok: false, code: "relay-unreachable" }) });
+    const drawn = {
+      handle: countOf(UI_MARKS.launcherHandle),
+      bootCalls: [...bootCalls],
+      stage: stageOf(canvas),
+      voice: mark(UI_MARKS.voiceToggle)?.getAttribute("aria-pressed"),
+    };
+    api.emit.store(withVoice(EMPTY_STORE, { enabled: false }));
+    expect({ drawn, voiceAfterHello: mark(UI_MARKS.voiceToggle)?.getAttribute("aria-pressed") }).toEqual({
+      drawn: { handle: 1, bootCalls: [DEFAULT_ENTRY.rootUrl], stage: STAGE_STATE.ready, voice: "true" },
+      voiceAfterHello: "false",
+    });
+  });
+
+  it("tw-asset-blob: 背景は fetchAsset の Blob から作った blob: の URL を img の src にし、モデルを替えたら前の URL を revoke する", async () => {
+    const { api, background } = await boot({ store: withModel(EMPTY_STORE, MINI_REF) });
+    const firstUrl = background.getAttribute("src") ?? "";
+    const first = { blob: firstUrl.startsWith("blob:"), asset: assetOf(firstUrl) };
+    api.emit.store(withModel(EMPTY_STORE, DEFAULT_MODEL));
+    await sleep(20);
+    expect(objectUrls.revoked).toEqual([firstUrl]);
+    expect({ first, second: assetOf(background.getAttribute("src")), fetched: api.assets }).toEqual({
+      first: { blob: true, asset: MINI_ENTRY.backgroundUrl },
+      second: DEFAULT_ENTRY.backgroundUrl,
+      fetched: [MINI_ENTRY.backgroundUrl, DEFAULT_ENTRY.backgroundUrl],
     });
   });
 });

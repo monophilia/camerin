@@ -1,9 +1,9 @@
 import { DEFAULT_MODEL, UI_MESSAGES } from "../../contract/types";
-import type { ActiveModel, ModelCatalog, ModelEntry, ModelProblem, ModelRef, StageModelSource } from "../../contract/types";
+import type { ActiveModel, ModelCatalog, ModelEntry, ModelProblem, ModelRef, RelayFailure, Result, StageModelSource } from "../../contract/types";
 import { resolveActiveModel, sameModel } from "../../shared/model/active";
 
 type SessionDeps = {
-  listModels(): Promise<ModelCatalog>;
+  listModels(): Promise<Result<ModelCatalog, RelayFailure>>;
   load(source: StageModelSource): Promise<boolean>;
   setBackground(url: string): void;
   notify(text: string): void;
@@ -73,8 +73,13 @@ export const createModelSession = (deps: SessionDeps): ModelSession => {
   const loadEntry = (entry: ModelEntry): Promise<boolean> =>
     settle(() => deps.load({ ref: entry.ref, rootUrl: entry.rootUrl }), false);
 
+  const listCatalog = async (): Promise<ModelCatalog | null> => {
+    const reply = await deps.listModels();
+    return reply.ok ? reply.value : null;
+  };
+
   const attempt = async (requested: ModelRef, mine: number): Promise<Loaded | "failed" | "superseded"> => {
-    const fetched = await settle<ModelCatalog | null>(() => deps.listModels(), null);
+    const fetched = await settle(listCatalog, null);
     if (mine !== ticket.current) return "superseded";
     const wanted = resolveActiveModel(fetched, requested);
     const readWanted = await loadEntry(wanted.entry);
