@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import {
@@ -22,14 +23,15 @@ import type { Clock, Logger, McpFailure, McpToolFailure, McpToolInputs, McpToolN
 import { APP_DISPLAY_NAME } from "../../shared/app-identity";
 import { tokenMatches } from "./mcp-token";
 
-type McpHttpServerDeps = {
-  token(): string;
+export type McpHandlerDeps = {
   handlers: Readonly<{ [K in McpToolName]: (input: McpToolInputs[K]) => Promise<Result<McpToolOutputs[K], McpToolFailure>> }>;
-  onAuthorized(): void;
+  onAuthorized: () => void;
   clock: Clock;
   logger: Logger;
   limits: { maxCallsPerMinute: number; maxBodyBytes: number };
 };
+
+type McpHttpServerDeps = McpHandlerDeps & { token(): string };
 
 type McpHttpServer = { start(port: number): Promise<Result<true, "mcp-port-in-use">>; stop(): Promise<void> };
 
@@ -199,15 +201,16 @@ const rejectWith = (res: ServerResponse, status: number, code: McpFailure, heade
 
 const boundPort = (address: AddressInfo | string | null): number => (typeof address === "object" && address !== null ? address.port : 0);
 
+const tooLargeBody = (maxBytes: number): string =>
+  JSON.stringify({
+    jsonrpc: "2.0",
+    error: { code: -32000, message: `Payload Too Large: Request body must not exceed ${maxBytes} bytes` },
+    id: null,
+  });
+
 const rejectTooLarge = (res: ServerResponse, maxBytes: number): void => {
   res.writeHead(413, JSON_HEADERS);
-  res.end(
-    JSON.stringify({
-      jsonrpc: "2.0",
-      error: { code: -32000, message: `Payload Too Large: Request body must not exceed ${maxBytes} bytes` },
-      id: null,
-    }),
-  );
+  res.end(tooLargeBody(maxBytes));
 };
 
 type BodyRead = { readonly tooLarge: true } | { readonly tooLarge: false; readonly text: string };
@@ -238,24 +241,85 @@ const parseJson = (text: string) => {
 const callCount = (body: ReturnType<typeof parseJson>): number =>
   body.ok && Array.isArray(body.value) ? Math.max(1, body.value.length) : 1;
 
-export const createMcpHttpServer = (deps: McpHttpServerDeps): McpHttpServer => {
+const createRateWindow = (deps: McpHandlerDeps): ((calls: number) => boolean) => {
   const recentCalls: { current: readonly number[] } = { current: [] };
-
-  const withinRate = (calls: number): boolean => {
+  return (calls) => {
     const now = deps.clock.now();
     const recent = recentCalls.current.filter((at) => now - at < MINUTE_MS);
     const allowed = recent.length + calls <= deps.limits.maxCallsPerMinute;
     recentCalls.current = allowed ? [...recent, ...Array.from({ length: calls }, () => now)] : recent;
     return allowed;
   };
+};
 
-  const runTool: ToolRunner = (name) => async (input) => {
+const createToolRunner =
+  (deps: McpHandlerDeps): ToolRunner =>
+  (name) =>
+  async (input) => {
     deps.logger.info("mcp-tool-called", { tool: name });
     const result = await deps.handlers[name](input);
     if (result.ok) return { content: [{ type: "text", text: JSON.stringify(result.value) }] };
     deps.logger.error("mcp-tool-failed", { tool: name, code: result.code });
     return { isError: true, content: [{ type: "text", text: JSON.stringify({ code: result.code }) }] };
   };
+
+const readWebBody = async (request: Request, maxBytes: number): Promise<BodyRead> => {
+  if (Number(request.headers.get("content-length")) > maxBytes) return { tooLarge: true };
+  const reader = request.body?.getReader();
+  if (reader === undefined) return { tooLarge: false, text: "" };
+  const chunks: Uint8Array[] = [];
+  const received = { current: 0 };
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    received.current += value.byteLength;
+    if (received.current > maxBytes) {
+      await reader.cancel();
+      return { tooLarge: true };
+    }
+    chunks.push(value);
+  }
+  return { tooLarge: false, text: new TextDecoder().decode(Buffer.concat(chunks)) };
+};
+
+const jsonResponse = (status: number, body: string, headers: Readonly<Record<string, string>> = {}): Response =>
+  new Response(body, { status, headers: { ...JSON_HEADERS, ...headers } });
+
+export const createMcpHandler = (deps: McpHandlerDeps): ((request: Request) => Promise<Response>) => {
+  const withinRate = createRateWindow(deps);
+  const runTool = createToolRunner(deps);
+
+  return async (request) => {
+    try {
+      if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
+      deps.onAuthorized();
+      const read = await readWebBody(request, deps.limits.maxBodyBytes);
+      if (read.tooLarge) {
+        deps.logger.error("mcp-rejected", { code: "mcp-body-too-large" });
+        return jsonResponse(413, tooLargeBody(deps.limits.maxBodyBytes));
+      }
+      const body = parseJson(read.text);
+      if (!withinRate(callCount(body))) {
+        deps.logger.error("mcp-rejected", { code: "mcp-rate-limited" });
+        return jsonResponse(429, JSON.stringify({ code: "mcp-rate-limited" satisfies McpFailure }));
+      }
+      const server = new McpServer({ name: APP_DISPLAY_NAME, version: SERVER_VERSION });
+      registerTools(server, runTool);
+      const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
+      await server.connect(transport);
+      const response = await transport.handleRequest(request, { parsedBody: body.ok ? body.value : read.text });
+      await server.close();
+      return response;
+    } catch {
+      deps.logger.error("mcp-request-failed", {});
+      return new Response(null, { status: 500 });
+    }
+  };
+};
+
+export const createMcpHttpServer = (deps: McpHttpServerDeps): McpHttpServer => {
+  const withinRate = createRateWindow(deps);
+  const runTool = createToolRunner(deps);
 
   const serveTools = async (req: IncomingMessage, res: ServerResponse, parsedBody: ParsedBody): Promise<void> => {
     const server = new McpServer({ name: APP_DISPLAY_NAME, version: SERVER_VERSION });

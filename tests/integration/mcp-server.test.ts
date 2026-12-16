@@ -9,7 +9,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { describe, expect, it, onTestFinished } from "vitest";
 import { MCP, MCP_TOOLS, ORCA_LINK, TTS } from "../../src/contract/types";
 import type { LogFields, Logger, McpToolFailure, McpToolName, McpToolOutputs, Result } from "../../src/contract/types";
-import { createMcpHttpServer } from "../../src/main/adapters/mcp-server";
+import { createMcpHandler, createMcpHttpServer } from "../../src/main/adapters/mcp-server";
 import { loadOrCreateToken, regenerateToken, tokenMatches } from "../../src/main/adapters/mcp-token";
 import { observeFileSyncs } from "../helpers/file-sync";
 
@@ -439,5 +439,72 @@ describe("createMcpHttpServer", () => {
 
     expect([zero?.isError, over?.isError, handlerCalls]).toEqual([true, true, 0]);
     expect([lowest?.isError ?? false, highest?.isError ?? false, calls.handler]).toEqual([false, false, 2]);
+  });
+});
+
+describe("createMcpHandler", () => {
+  const handlerHeaders = { "content-type": "application/json", accept: "application/json, text/event-stream" };
+
+  const makeHandler = (limits: Limits = DEFAULT_LIMITS) => {
+    const calls: Calls = { handler: 0, authorized: 0 };
+    const clock = { current: 0 };
+    const handler = createMcpHandler({
+      handlers: makeHandlers(calls),
+      onAuthorized: () => {
+        calls.authorized += 1;
+      },
+      clock: { now: () => clock.current },
+      logger: makeLogger().logger,
+      limits,
+    });
+    return { handler, calls, clock };
+  };
+
+  const send = (handler: (request: Request) => Promise<Response>, body: string, method: string = "POST") =>
+    handler(new Request(`http://${MCP.host}${MCP.path}`, { method, headers: handlerHeaders, ...(method === "POST" ? { body } : {}) }));
+
+  it("tr-mcp-tools: initialize の後の tools/list は MCP_TOOLS の 17 個を空でない説明文つきで返し、tools/call の heartbeat が成功する", async () => {
+    const { handler, calls } = makeHandler();
+
+    const init = await send(handler, rpc("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "t", version: "1" } }));
+    const list = await send(handler, rpc("tools/list", {}));
+    const tools: { name: string; description?: string }[] = (await list.json()).result.tools;
+    const beat = await send(handler, HEARTBEAT_CALL);
+
+    expect([init.status, list.status, beat.status]).toEqual([200, 200, 200]);
+    expect(tools.map((tool) => tool.name).toSorted()).toEqual([...MCP_TOOLS].toSorted());
+    expect(tools.filter((tool) => (tool.description ?? "").length < 1)).toEqual([]);
+    expect(JSON.parse((await beat.json()).result.content[0].text)).toEqual(RESULTS.heartbeat);
+    expect([calls.handler, calls.authorized]).toEqual([1, 3]);
+  });
+
+  it("tr-mcp-limits: 60 秒の窓で上限の回数目は通り次は 429 でツールを呼ばない。batch は要素の数で数える", async () => {
+    const { handler, calls, clock } = makeHandler({ ...DEFAULT_LIMITS, maxCallsPerMinute: 4 });
+
+    const first = await send(handler, HEARTBEAT_CALL);
+    const batch = await send(handler, heartbeatBatch(3));
+    const over = await send(handler, HEARTBEAT_CALL);
+    const handlerCalls = calls.handler;
+    clock.current += MINUTE_MS;
+    const afterWindow = await send(handler, HEARTBEAT_CALL);
+
+    expect([first.status, batch.status, over.status, handlerCalls, afterWindow.status]).toEqual([200, 200, 429, 4, 200]);
+  });
+
+  it("tr-mcp-limits: 本文が上限ちょうどなら 413 にならず、1 バイト超えると 413 の JSON-RPC error で、GET は 405", async () => {
+    const limits = { ...DEFAULT_LIMITS, maxBodyBytes: 256 };
+    const { handler, calls } = makeHandler(limits);
+    const padded = (size: number): string => {
+      const base = toolCall("heartbeat", { padding: "" });
+      return toolCall("heartbeat", { padding: "x".repeat(size - base.length) });
+    };
+
+    const exact = await send(handler, padded(256));
+    const over = await send(handler, padded(257));
+    const get = await send(handler, "", "GET");
+
+    expect(exact.status).not.toBe(413);
+    expect([over.status, (await over.json()).error.code, get.status]).toEqual([413, -32000, 405]);
+    expect(calls.handler).toBe(1);
   });
 });
