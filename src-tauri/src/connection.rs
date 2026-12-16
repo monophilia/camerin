@@ -104,10 +104,21 @@ pub fn validate_connection(
     }
 }
 
-fn read_connection(path: &Path) -> Result<ConnectionConfig, ConnectionFailure> {
+fn local_supported() -> bool {
+    cfg!(desktop)
+}
+
+fn read_connection(
+    path: &Path,
+    local_supported: bool,
+) -> Result<Option<ConnectionConfig>, ConnectionFailure> {
     match fs::read_to_string(path) {
-        Ok(text) => serde_json::from_str(&text).map_err(|_| ConnectionFailure::Io),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(default_config()),
+        Ok(text) => serde_json::from_str(&text)
+            .map(Some)
+            .map_err(|_| ConnectionFailure::Io),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok(local_supported.then(default_config))
+        }
         Err(_) => Err(ConnectionFailure::Io),
     }
 }
@@ -134,34 +145,68 @@ fn connection_path(app: &AppHandle) -> Result<PathBuf, ConnectionFailure> {
         .map_err(|_| ConnectionFailure::Io)
 }
 
-fn load(app: &AppHandle) -> Result<ConnectionConfig, ConnectionFailure> {
-    read_connection(&connection_path(app)?)
+fn load(app: &AppHandle) -> Result<Option<ConnectionConfig>, ConnectionFailure> {
+    read_connection(&connection_path(app)?, local_supported())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum EndpointPlan {
+    Unset,
+    Remote(RelayEndpoint),
+    StartLocal,
+}
+
+fn plan_endpoint(
+    config: Option<ConnectionConfig>,
+    local_supported: bool,
+) -> Result<EndpointPlan, ConnectionFailure> {
+    match config {
+        None => Ok(EndpointPlan::Unset),
+        Some(ConnectionConfig {
+            mode: ConnectionMode::Remote,
+            url,
+            token,
+        }) => Ok(EndpointPlan::Remote(RelayEndpoint {
+            base_url: url,
+            token,
+        })),
+        Some(_) => local_supported
+            .then_some(EndpointPlan::StartLocal)
+            .ok_or(ConnectionFailure::LocalUnsupported),
+    }
+}
+
+#[cfg(desktop)]
+fn start_local(app: &AppHandle) -> Result<RelayEndpoint, ConnectionFailure> {
+    crate::sidecar::ensure_started(app)
+}
+
+#[cfg(not(desktop))]
+fn start_local(_app: &AppHandle) -> Result<RelayEndpoint, ConnectionFailure> {
+    Err(ConnectionFailure::LocalUnsupported)
 }
 
 #[tauri::command]
-pub fn load_connection(app: AppHandle) -> Result<ConnectionConfig, String> {
+pub fn load_connection(app: AppHandle) -> Result<Option<ConnectionConfig>, String> {
     load(&app).map_err(|failure| failure.code().to_owned())
 }
 
 #[tauri::command]
 pub fn save_connection(app: AppHandle, config: ConnectionConfig) -> Result<(), String> {
     let save = || {
-        let valid = validate_connection(&config, true)?;
+        let valid = validate_connection(&config, local_supported())?;
         write_connection(&connection_path(&app)?, &valid)
     };
     save().map_err(|failure| failure.code().to_owned())
 }
 
 #[tauri::command]
-pub async fn relay_endpoint(app: AppHandle) -> Result<RelayEndpoint, String> {
-    let resolve = move || -> Result<RelayEndpoint, ConnectionFailure> {
-        let config = load(&app)?;
-        match config.mode {
-            ConnectionMode::Remote => Ok(RelayEndpoint {
-                base_url: config.url,
-                token: config.token,
-            }),
-            ConnectionMode::Local => crate::sidecar::ensure_started(&app),
+pub async fn relay_endpoint(app: AppHandle) -> Result<Option<RelayEndpoint>, String> {
+    let resolve = move || -> Result<Option<RelayEndpoint>, ConnectionFailure> {
+        match plan_endpoint(load(&app)?, local_supported())? {
+            EndpointPlan::Unset => Ok(None),
+            EndpointPlan::Remote(endpoint) => Ok(Some(endpoint)),
+            EndpointPlan::StartLocal => start_local(&app).map(Some),
         }
     };
     tauri::async_runtime::spawn_blocking(resolve)
@@ -268,6 +313,33 @@ mod tests {
             Err(ConnectionFailure::LocalUnsupported)
         );
         assert_eq!(validate_connection(&local, true), Ok(local));
+    }
+
+    #[test]
+    fn missing_file_is_local_default_on_desktop_and_none_on_mobile() {
+        let path = std::env::temp_dir().join("camerin-connection-test-missing/connection.json");
+        assert_eq!(read_connection(&path, true), Ok(Some(default_config())));
+        assert_eq!(read_connection(&path, false), Ok(None));
+    }
+
+    #[test]
+    fn plan_endpoint_follows_mode_and_platform() {
+        assert_eq!(plan_endpoint(None, false), Ok(EndpointPlan::Unset));
+        assert_eq!(
+            plan_endpoint(Some(with_url("http://h:1")), false),
+            Ok(EndpointPlan::Remote(RelayEndpoint {
+                base_url: "http://h:1".to_owned(),
+                token: TOKEN_43.to_owned(),
+            }))
+        );
+        assert_eq!(
+            plan_endpoint(Some(default_config()), true),
+            Ok(EndpointPlan::StartLocal)
+        );
+        assert_eq!(
+            plan_endpoint(Some(default_config()), false),
+            Err(ConnectionFailure::LocalUnsupported)
+        );
     }
 
     #[test]

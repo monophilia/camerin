@@ -51,3 +51,56 @@ describe("vite.config.ts", () => {
     expect(overlaps).toEqual([false, false]);
   });
 });
+
+const readTauriFile = (path: string): string =>
+  readFileSync(new URL(`../../src-tauri/${path}`, import.meta.url), "utf8");
+
+const readMobileCapability = (): unknown => JSON.parse(readTauriFile("capabilities/mobile.json"));
+
+const permissionIdentifier = (permission: unknown): unknown =>
+  typeof permission === "string" ? permission : field(permission, "identifier");
+
+const mobilePermissionIds = (): readonly unknown[] => {
+  const permissions = field(readMobileCapability(), "permissions");
+  return Array.isArray(permissions) ? permissions.map(permissionIdentifier) : [];
+};
+
+const DESKTOP_ONLY_PERMISSIONS = [
+  "allow-set-tray-title",
+  "allow-show-window",
+  "allow-hide-window",
+  "allow-quit-app",
+  "allow-open-orca-app",
+  "allow-open-models-folder",
+];
+
+describe("モバイルの設定", () => {
+  it("mobile.json の platforms は iOS と android", () => {
+    expect(field(readMobileCapability(), "platforms")).toEqual(["iOS", "android"]);
+  });
+
+  it("mobile.json はデスクトップだけのコマンドと shell の許可を持たない", () => {
+    const ids = mobilePermissionIds();
+    expect(ids.some((id) => DESKTOP_ONLY_PERMISSIONS.includes(String(id)))).toBe(false);
+    expect(ids.some((id) => String(id).startsWith("shell:"))).toBe(false);
+  });
+
+  it("mobile.json は接続の 3 コマンドと platform_info を許可する", () => {
+    expect(mobilePermissionIds()).toEqual(
+      expect.arrayContaining([
+        "allow-platform-info",
+        "allow-load-connection",
+        "allow-save-connection",
+        "allow-relay-endpoint",
+      ]),
+    );
+  });
+
+  it.each(["tauri.ios.conf.json", "tauri.android.conf.json"])("%s のウィンドウは visible true", (name) => {
+    expect(field(firstWindow(JSON.parse(readTauriFile(name))), "visible")).toBe(true);
+  });
+
+  it("Info.ios.plist は NSLocalNetworkUsageDescription を持つ", () => {
+    expect(readTauriFile("Info.ios.plist")).toContain("<key>NSLocalNetworkUsageDescription</key>");
+  });
+});

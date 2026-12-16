@@ -1,4 +1,3 @@
-#[cfg(desktop)]
 mod connection;
 #[cfg(desktop)]
 mod open;
@@ -66,7 +65,12 @@ fn build() -> tauri::Builder<tauri::Wry> {
         connection::relay_endpoint
     ]);
     #[cfg(not(desktop))]
-    let builder = builder.invoke_handler(tauri::generate_handler![platform_info]);
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        platform_info,
+        connection::load_connection,
+        connection::save_connection,
+        connection::relay_endpoint
+    ]);
     builder
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_websocket::init())
