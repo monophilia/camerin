@@ -99,6 +99,8 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const selectedChat: { current: string | null } = { current: null };
   const selectedNotice: { current: string | null } = { current: null };
   const noticeDetailOpen = { current: false };
+  const selectedNews: { current: string | null } = { current: null };
+  const newsDetailOpen = { current: false };
   const narrowQuery = typeof window.matchMedia === "function" ? window.matchMedia(`(max-width: ${HUD_LAYOUT.narrowBelowPx - 1}px)`) : null;
   const isNarrow = (): boolean => narrowQuery?.matches ?? false;
   const watchedChat: { current: string | null } = { current: null };
@@ -361,6 +363,17 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     openModelFolder: () => {
       void delivered(platform.openModelsFolder(), UI_MESSAGES.modelFolderFailed);
     },
+    selectNews: (id) => {
+      selectedNews.current = id ?? selectedNews.current;
+      newsDetailOpen.current = id !== null;
+      redrawOpenPanel();
+    },
+    reactNews: (id) => {
+      requestSpeech({ kind: "news-reaction", newsId: id });
+    },
+    openNewsLink: (url) => {
+      void delivered(platform.openExternal(url), UI_MESSAGES.newsOpenFailed);
+    },
     selectSettingsTab: (tab) => {
       settingsTab.current = tab;
     },
@@ -421,6 +434,9 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
             postal: postal.current,
             models: { catalog: session.catalog(), active: session.active(), reloading: session.reloading() },
             canOpenModelsFolder: platform.capabilities().openModelsFolder,
+            narrow: isNarrow(),
+            selectedNewsId: selectedNews.current,
+            newsDetailOpen: newsDetailOpen.current,
             settingsTab: settingsTab.current,
             voiceTest: voiceTest.current,
           },

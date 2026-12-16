@@ -1349,6 +1349,48 @@ describe("renderer の組み立て: モデルの起動と切り替え", () => {
   });
 });
 
+describe("renderer の組み立て: ニュースの 2 ペイン", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const linked = (url: string | null): NewsItem => ({
+    id: "n1",
+    source: "rss",
+    title: "記事",
+    summary: null,
+    url,
+    tag: "tag",
+    publishedAt: AT,
+    reactionText: null,
+  });
+
+  it.each<{ readonly name: string; readonly reply: () => ReturnType<PlatformPort["openExternal"]>; readonly bubble: string }>([
+    { name: "失敗（open-failed）", reply: async () => ({ ok: false, code: "open-failed" }), bubble: UI_MESSAGES.newsOpenFailed },
+    { name: "例外", reply: () => Promise.reject(new Error("platform down")), bubble: UI_MESSAGES.newsOpenFailed },
+    { name: "成功", reply: async () => ({ ok: true, value: true }), bubble: "panel-open" },
+  ])("tw-news-wire: 元の記事を開くが $name で終わると、吹き出しは「$bubble」になる", async ({ reply, bubble }) => {
+    const { platform, advance } = await boot({ store: { ...EMPTY_STORE, news: [linked("https://example.com/n1")] } });
+    const open = vi.spyOn(platform.platform, "openExternal").mockImplementation(reply);
+    click("launcher:news");
+    await flush();
+    click(UI_MARKS.newsOpenLink);
+    await flush();
+    await advance(TELL_MS);
+    expect([open.mock.calls, text(UI_MARKS.bubble)]).toEqual([[["https://example.com/n1"]], bubble]);
+  });
+
+  it("tw-news-wire: 反応のボタンで news-reaction のセリフを要求する", async () => {
+    const { api, advance } = await boot({ store: { ...EMPTY_STORE, news: [linked(null)] }, presence: MANUAL });
+    await advance(3000);
+    click("launcher:news");
+    await flush();
+    click(UI_MARKS.newsReact);
+    await advance(3000);
+    expect(api.requests.filter((trigger) => trigger.kind === "news-reaction")).toEqual([{ kind: "news-reaction", newsId: "n1" }]);
+  });
+});
+
 describe("renderer の組み立て: ページの表示状態とセリフ", () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -1425,11 +1467,12 @@ describe("renderer の組み立て: セリフの順序と状態", () => {
     api.gates.set("news-reaction", pending.promise);
     click("launcher:news");
     await flush();
-    const rows = Array.from(document.querySelectorAll<HTMLElement>('[name="news-item"]'));
-    const first = rows.find((row) => row.querySelector(".news-title")?.textContent === "a");
-    const second = rows.find((row) => row.querySelector(".news-title")?.textContent === "b");
-    first?.click();
-    second?.click();
+    const rowOf = (title: string): HTMLElement | undefined =>
+      Array.from(document.querySelectorAll<HTMLElement>('[name="news-item"]')).find((row) => row.querySelector(".news-title")?.textContent === title);
+    rowOf("a")?.click();
+    click(UI_MARKS.newsReact);
+    rowOf("b")?.click();
+    click(UI_MARKS.newsReact);
     pending.open();
     await advance(6000);
     expect(studio.finishedTexts().filter((line) => line.startsWith("news-"))).toEqual(["news-b"]);
