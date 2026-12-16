@@ -1,6 +1,6 @@
 {
-  "name": "character-room",
-  "version": "0.0.0",
+  "name": "camerin",
+  "version": "0.1.0",
   "private": true,
   "description": "Electron + 2D WebGL2 のリグ + AivisSpeech Engine による軽量なお部屋ホーム画面・常駐キャラクターアプリ",
   "type": "module",
