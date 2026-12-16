@@ -19,7 +19,6 @@ import type {
   RawFeed,
   RelayConfig,
   RelayServerEvent,
-  RendererBoot,
   Scheduler,
   Settings,
   StoreData,
@@ -319,9 +318,9 @@ export const startRelay = async (config: RelayConfig): Promise<{ stop(): Promise
           remove: ttsInstall.remove,
         },
         models: catalog,
-        clientReady: (): RendererBoot => {
+        clientReady: () => {
           speech.flush();
-          return { presence: { mode: hub.presenceMode(), intent: "autonomous", onBattery: false }, link: link.state() };
+          return { link: link.state() };
         },
         audio,
       },

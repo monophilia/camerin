@@ -87,7 +87,7 @@ const isOrcaPanel = (panel: PanelId): boolean => LAUNCHER_ITEMS[panel].group ===
 const unreadNotices = (store: StoreData): number => store.orca.notices.filter((notice) => !notice.read).length;
 
 const mcpSettingsChanged = (before: StoreData, after: StoreData): boolean =>
-  before.settings.mcp.enabled !== after.settings.mcp.enabled || before.settings.mcp.port !== after.settings.mcp.port;
+  before.settings.mcp.enabled !== after.settings.mcp.enabled;
 
 const showAppTitle = (doc: Document): void => {
   const element = doc.head.querySelector("title") ?? doc.head.appendChild(doc.createElement("title"));

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron, expect, test as base } from "@playwright/test";
 import type { ElectronApplication, Page } from "@playwright/test";
-import { APP_PROTOCOL, DEFAULT_SETTINGS, DEV_ENV, EMPTY_STORE, MCP, MODEL_CATALOG, POSTAL, UI_ATTRIBUTE, WEATHER } from "../../../src/contract/types";
+import { DEFAULT_SETTINGS, EMPTY_STORE, MCP, MODEL_CATALOG, POSTAL, RELAY, UI_ATTRIBUTE, WEATHER } from "../../../src/contract/types";
 import type { Json, StoreData } from "../../../src/contract/types";
 import { materializeFixtureModel } from "../../helpers/model-fixtures";
 import type { FixtureModelName } from "../../helpers/model-fixtures";
@@ -22,6 +22,8 @@ const DEFAULT_ASSET_ROOT = "assets";
 const STORE_FILE = "store.json";
 const USER_DATA_PREFIX = "character-room-e2e-";
 const ABSENT_CLI_FILE = "orca-cli-absent";
+const APP_ENTRY = "app://room/renderer/index.html";
+const DEV_ENV = { assetRoot: "CHARACTER_ROOM_ASSET_ROOT", userData: "CHARACTER_ROOM_USER_DATA", orcaCli: "CHARACTER_ROOM_ORCA_CLI" } as const;
 
 export const SEED_SETTINGS = { ...DEFAULT_SETTINGS, voice: { ...DEFAULT_SETTINGS.voice, enabled: false } };
 
@@ -91,7 +93,7 @@ export const freePort = (): Promise<number> =>
   new Promise((done, fail) => {
     const probe = createServer();
     probe.once("error", fail);
-    probe.listen(0, MCP.host, () => {
+    probe.listen(0, RELAY.defaultHost, () => {
       const address = probe.address();
       const port = typeof address === "object" && address !== null ? address.port : 0;
       probe.close(() => done(port));
@@ -178,7 +180,7 @@ export const test = base.extend<Fixtures>({
       page.on("console", (message) => {
         if (message.type() === "error") problems.push(`console: ${message.text()}`);
       });
-      await page.waitForURL(APP_PROTOCOL.entry);
+      await page.waitForURL(APP_ENTRY);
       return {
         electronApp,
         page,
@@ -187,7 +189,7 @@ export const test = base.extend<Fixtures>({
         orca,
         setIdleSeconds: (seconds) => stubIdle(electronApp, seconds),
         windowVisible: () =>
-          electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((window) => window.isVisible())),
+          electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((window: { isVisible(): boolean }) => window.isVisible())),
         openManually: () =>
           electronApp.evaluate(({ app }) => {
             app.emit("activate");

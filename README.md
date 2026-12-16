@@ -1,6 +1,6 @@
 # Camerin
 
-macOS に常駐する Electron ベースの軽量デスクトップキャラクター・ホーム画面アプリです。背景画像の上にデータ駆動の 2D WebGL2 キャラクターリグを描画し、無操作時の自動表示、音声読み上げ・リップシンク、時刻・Todo・予定・ニュース・天気の表示、および Orca との連携を提供します。
+macOS に常駐する Tauri v2 ベースの軽量デスクトップキャラクター・ホーム画面アプリです。保存データ・Orca 連携・MCP・音声合成は Hono の中継サーバーが受け持ち、アプリはデスクトップに同梱した中継サーバーか、宅内の常時稼働ホストで動かす中継サーバーにつなぎます。背景画像の上にデータ駆動の 2D WebGL2 キャラクターリグを描画し、無操作時の自動表示、音声読み上げ・リップシンク、時刻・Todo・予定・ニュース・天気の表示、および Orca との連携を提供します。
 
 ![Camerin ホーム画面](./docs/assets/01-home-local-1280.png)
 
@@ -8,7 +8,7 @@ macOS に常駐する Electron ベースの軽量デスクトップキャラク�
 
 - **データ駆動 2D WebGL2 キャラクターリグとモデル切り替え**: 定義 JSON とパーツ PNG で構成されるモデルフォルダを WebGL2 で描画します。同梱モデル（`violet-gothic`）に加え、利用者が配置したモデルを設定から再起動なしで切り替えられます。
 - **無操作検知による自動表示とトレイ常駐**: メニューバーに常駐し、OS の無操作状態が 5 分続くとウィンドウを自動表示し、操作を再開すると自動で隠します。メニューバーや Dock アイコンから手動で開閉することもできます。
-- **Orca 常時双方向同期と内蔵 MCP サーバー**: Orca の CLI による常時同期（既定）と、`127.0.0.1` で待ち受ける内蔵 MCP サーバーの 2 経路で連携します。接続中はチャット欄、item スタック・質問カード、タスク・通知・チャットパネル、Todo の Orca ホームチャット送信を利用できます。
+- **Orca 常時双方向同期と内蔵 MCP サーバー**: Orca の CLI による常時同期（既定）と、中継サーバーの MCP エンドポイント（`/mcp`）の 2 経路で連携します。接続中はチャット欄、item スタック・質問カード、タスク・通知・チャットパネル、Todo の Orca ホームチャット送信を利用できます。
 - **AivisSpeech / オンデマンド Irodori-TTS 読み上げ・リップシンク**: セリフを AivisSpeech Engine または Irodori-TTS で音声合成して再生し、発話に合わせて口を動かします。最上部のボタンで読み上げの入切を切り替えられ、設定パネルから試し聞きと Irodori-TTS の導入を行えます。
 - **時刻・Todo・予定・ニュース・天気**: 最上部の行に時刻・日付、Todo、読み上げ入切、天気ウィジェットを配置し、右下のメニューから予定・ニュース・設定パネルを開けます。天気の地点は 47 都道府県の選択または 7 桁の郵便番号検索で設定できます。
 
@@ -20,24 +20,67 @@ macOS に常駐する Electron ベースの軽量デスクトップキャラク�
 
 ## 必要環境
 
-- macOS（パッケージビルドには Xcode 26 以上が必要）
-- Node.js（動作確認版: v24.22.1）
+- macOS（Apple Silicon。アプリのビルドには Xcode 26 以上が必要）
+- Node.js（中継サーバーの実行、動作確認版: v24.22.1）
 - pnpm（動作確認版: 12.15.0）
-- Bun（保守用スクリプト実行時、動作確認版: 1.4.5）
+- Bun（中継サーバー・同梱の中継サーバーのビルドと保守用スクリプト、動作確認版: 1.4.5）
+- Rust（Tauri のビルド、動作確認版: 1.99.1）
 - 任意連携: AivisSpeech または Irodori-TTS（読み上げ利用時）、Orca.app（Orca 連携利用時）
 
-## 起動・検証・パッケージ
+## 起動・ビルド・検証
 
-### 依存のインストールと起動
+### デスクトップアプリ（Tauri）の起動
 
 ```sh
 pnpm install
-pnpm start
+pnpm build:sidecar   # 同梱する中継サーバー（src-tauri/binaries/camerin-relay-aarch64-apple-darwin）を作る
+pnpm tauri dev       # 画面の開発サーバー（pnpm dev:web）を立ててアプリを起動する
 ```
 
-- `pnpm install` 実行時に `postinstall`（`install-electron`）が Electron 本体を自動で取得します。
-- `pnpm start` はビルド後に Electron を起動します。起動直後のウィンドウは隠れているため、メニューバーの「部屋」→「お部屋を開く」、または Dock のアイコンから開いてください（無操作 5 分でも自動表示されます）。
-- ウィンドウの閉じるボタンや `Cmd+Q` ではウィンドウを隠して常駐を維持します。アプリを完全に終了する場合はメニューバーの「部屋」→「終了」を選択してください。
+- 接続先が未設定の間は、設定パネルの「接続」タブが開きます。「この Mac の中継サーバー」を選ぶと、アプリが同梱の中継サーバーを `127.0.0.1:47821` で起動してつなぎます。データは `~/Library/Application Support/character-room/` に置きます。
+- 宅内のホストの中継サーバーにつなぐ時は、「別の機械の中継サーバー」を選び、中継サーバーの URL（例: `http://relay.lan:47821`）とクライアントのトークン（下の「宅内のホストで中継サーバーを動かす」の手順 4）を入れて「保存して接続」を押します。
+- `pnpm tauri dev` の時だけ、下の「中継サーバーの環境変数」で同梱の中継サーバーの設定を上書きできます。
+
+### 宅内のホストで中継サーバーを動かす
+
+```sh
+pnpm install
+pnpm build:relay     # dist/relay/relay.js を作る
+CAMERIN_DATA_DIR="$HOME/camerin-data" \
+CAMERIN_ASSET_ROOT="$PWD/assets" \
+CAMERIN_HOST=0.0.0.0 \
+CAMERIN_ALLOWED_HOSTS="relay.lan:47821,192.168.0.120:47821" \
+CAMERIN_PUBLIC_URL="http://relay.lan:47821" \
+pnpm relay
+```
+
+中継サーバーの環境変数:
+
+- `CAMERIN_DATA_DIR`: 必須。保存データ・トークン・ログを置くフォルダの絶対パス
+- `CAMERIN_ASSET_ROOT`: 必須。同梱のモデル・背景・音声を置いた `assets/` の絶対パス
+- `CAMERIN_HOST`: 待ち受けるアドレス。既定は `127.0.0.1`。宅内の別の機械からつなぐ時は `0.0.0.0` かホストの LAN のアドレス
+- `CAMERIN_PORT`: 待ち受けるポート。既定は `47821`
+- `CAMERIN_ALLOWED_HOSTS`: 受け付ける `Host` ヘッダ（`名前:ポート`）をカンマ区切りで足す
+- `CAMERIN_PUBLIC_URL`: 設定パネルの MCP タブに出す接続先の基点。既定は `http://<CAMERIN_HOST>:<CAMERIN_PORT>`
+- `CAMERIN_ORCA_CLI`: Orca の CLI のパス。省くと、設定の Orca.app の中の CLI を使う
+- `CAMERIN_WEB_ROOT`: 指定すると、そのフォルダの画面のファイルも配る
+
+宅内のホストの名前で設定する手順:
+
+1. クライアント（デスクトップ・モバイル）が中継サーバーへつなぐ時の名前を決めます（例: `relay.lan`）。ルーターの DNS か各端末の hosts で、その名前をホストの LAN のアドレスに向けます。
+2. `CAMERIN_ALLOWED_HOSTS` に、クライアントが使う `名前:ポート` をすべて書きます。名前とアドレスの両方でつなぐなら両方を書きます（例: `relay.lan:47821,192.168.0.120:47821`）。大文字と小文字は区別せず、前後の空白と空の値は無視します。`<CAMERIN_HOST>:<ポート>`・`127.0.0.1:<ポート>`・`localhost:<ポート>` は書かなくても受け付けます。ここに無い `Host` の要求は 403 になります。
+3. MCP の接続先にも同じ名前を出す時は、`CAMERIN_PUBLIC_URL` を `http://relay.lan:47821` にします。
+4. 起動すると、`CAMERIN_DATA_DIR` の中にクライアントのトークン（`client-token`）と MCP のトークン（`mcp-token`）が作られます。アプリの「接続」タブには `client-token` の値を、AI エージェントには MCP タブの接続先と `mcp-token` の値を渡します。
+5. クライアントの端末で `curl http://relay.lan:47821/health` が `{"ok":true}` を返せば、名前と `CAMERIN_ALLOWED_HOSTS` の設定が通っています。
+
+### ビルド
+
+```sh
+pnpm build           # 画面（dist/renderer）と中継サーバー（dist/relay/relay.js）
+pnpm tauri build     # macOS のアプリ（画面と同梱の中継サーバーをビルドしてから束ねる）
+```
+
+`pnpm tauri build` は `src-tauri/target/release/bundle/macos/Camerin.app` にアプリを出力します。
 
 ### 検証コマンド
 
@@ -45,16 +88,8 @@ pnpm start
 pnpm typecheck     # TypeScript 型検査（tsc --noEmit）
 pnpm test          # 単体・結合テスト（Vitest）
 pnpm test:assets   # アセット受け入れ検査（モデル・背景・音声 manifest）
-pnpm test:e2e      # Electron E2E テスト（ビルド後に Playwright で実行）
+pnpm test:e2e      # E2E テスト（画面と中継サーバーをビルドして Playwright で実行）
 ```
-
-### macOS パッケージのビルド
-
-```sh
-pnpm package:mac
-```
-
-`release/mac-arm64/character-room.app`（Apple Silicon 環境の場合）に未署名の `.app` バンドルを出力します。
 
 ## モデルの追加・切り替え
 

@@ -2113,7 +2113,7 @@ describe("renderer の組み立て: 開いているパネルの描き直し", ()
     await sleep(20);
     const urlBefore = document.querySelector(".mcp-url")?.textContent ?? null;
     api.mcp.current = { state: "listening", url: "http://127.0.0.1:47822/mcp", token: "token-1" };
-    api.emit.store({ ...EMPTY_STORE, settings: { ...EMPTY_STORE.settings, mcp: { enabled: true, port: 47822 } } });
+    api.emit.store({ ...EMPTY_STORE, settings: { ...EMPTY_STORE.settings, mcp: { enabled: true } } });
     await sleep(20);
     expect([urlBefore, document.querySelector(".mcp-url")?.textContent ?? null, api.calls.mcpInfo]).toEqual([
       "http://127.0.0.1:47821/mcp",
