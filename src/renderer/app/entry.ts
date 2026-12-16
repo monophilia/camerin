@@ -1,40 +1,38 @@
 import { UI_ATTRIBUTE, UI_MARKS } from "../../contract/types";
-import type { Json } from "../../contract/types";
-import { fallbackEntry } from "../../shared/model/active";
+import type { Json, RoomApi } from "../../contract/types";
 import { createRng } from "../../shared/rng";
-import { getPreloadApi } from "../bridge/api";
+import { createRelayClient } from "../bridge/relay-client";
+import { createPlatform } from "../platform";
 import { bootStage } from "../rig/stage";
 import { createWebAudioPort } from "../speech/web-audio";
 import { bootRenderer } from "./main";
-import { createVersionedUrls } from "./versioned-url";
 
 const HUD_ROOT_ID = "hud-root";
-
-const versioned = createVersionedUrls();
 
 const requireElement = <T extends Element>(element: T | null, name: string): T => {
   if (element === null) throw new Error(`index.html に ${name} が無い`);
   return element;
 };
 
-const loadJson = async (url: string): Promise<Json> => {
+const loadJson = async (api: RoomApi, path: string): Promise<Json> => {
+  const reply = await api.fetchAsset(path);
+  if (!reply.ok) return null;
   try {
-    const response = await fetch(url);
-    return response.ok ? await response.json() : null;
+    return JSON.parse(await reply.value.text());
   } catch {
     return null;
   }
 };
 
-const loadImage = async (url: string): Promise<TexImageSource | null> => {
-  const image = new Image();
-  try {
-    image.setAttribute("src", versioned(url));
-    await image.decode();
-    return image;
-  } catch {
-    return null;
-  }
+const loadImage = async (api: RoomApi, path: string): Promise<TexImageSource | null> => {
+  const reply = await api.fetchAsset(path);
+  if (!reply.ok) return null;
+  return createImageBitmap(reply.value).catch(() => null);
+};
+
+const revokeBrokenBackground = (background: HTMLImageElement): void => {
+  const src = background.getAttribute("src");
+  if (src !== null && src.startsWith("blob:")) URL.revokeObjectURL(src);
 };
 
 export const start = async (): Promise<void> => {
@@ -47,24 +45,30 @@ export const start = async (): Promise<void> => {
     UI_MARKS.roomBackground,
   );
   const hudRoot = requireElement(document.getElementById(HUD_ROOT_ID), HUD_ROOT_ID);
-  background.setAttribute("src", fallbackEntry().backgroundUrl);
+  background.addEventListener("error", () => revokeBrokenBackground(background));
+  const timers = {
+    set: (callback: () => void, ms: number) => window.setTimeout(callback, ms),
+    clear: (handle: number) => window.clearTimeout(handle),
+  };
+  const platform = await createPlatform();
+  const client = await createRelayClient({ platform, timers });
+  const { api } = client;
   await bootRenderer({
-    api: getPreloadApi(),
+    api,
+    platform,
+    reconnect: () => client.reconnect(),
     canvas,
     hudRoot,
     audio: createWebAudioPort(),
     rng: createRng(Date.now()),
     clock: () => new Date(),
-    timers: {
-      set: (callback, ms) => window.setTimeout(callback, ms),
-      clear: (handle) => window.clearTimeout(handle),
-    },
+    timers,
     bootStage: (model) =>
       bootStage(
         {
           canvas,
           getContext: () => canvas.getContext("webgl2", { alpha: true, antialias: true, stencil: true, premultipliedAlpha: true }),
-          assets: { loadJson, loadImage },
+          assets: { loadJson: (path) => loadJson(api, path), loadImage: (path) => loadImage(api, path) },
           frames: {
             requestFrame: (callback) => requestAnimationFrame(callback),
             cancelFrame: (handle) => cancelAnimationFrame(handle),
@@ -76,7 +80,7 @@ export const start = async (): Promise<void> => {
         },
         model,
       ),
-    setBackground: (url) => background.setAttribute("src", versioned(url)),
+    setBackground: (url) => background.setAttribute("src", url),
   });
 };
 

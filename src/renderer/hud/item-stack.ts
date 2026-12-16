@@ -6,11 +6,12 @@ type Child = Node | string;
 type Actions = {
   answer(questionId: string, selected: readonly number[], freeText: string | null): Promise<boolean>;
   openOrca(): void;
+  readonly canOpenOrca: boolean;
   onHeight?: (px: number) => void;
 };
 type OpenStatus = (typeof OPEN_ITEM_STATUSES)[number];
 type Header = { readonly signature: string; readonly element: HTMLElement };
-type Card = { readonly element: HTMLElement; readonly header: Header | null; readonly button: HTMLButtonElement };
+type Card = { readonly element: HTMLElement; readonly header: Header | null; readonly buttons: readonly HTMLButtonElement[] };
 type Wanted = { readonly key: string; readonly card: Card; readonly attention: boolean };
 
 const orcaMark = (mark: (typeof ORCA_ONLY_UI)[number]): string => mark;
@@ -127,10 +128,11 @@ const questionBlock = (question: OrcaQuestion, actions: Actions, onAnswered: () 
   return form;
 };
 
-const openButton = (actions: Actions): HTMLButtonElement => {
+const openButton = (actions: Actions): readonly HTMLButtonElement[] => {
+  if (!actions.canOpenOrca) return [];
   const element = make("button", { type: "button", [UI_ATTRIBUTE]: OPEN_BUTTON, class: "orca-open" }, [UI_MESSAGES.openOrca]);
   element.addEventListener("click", () => actions.openOrca());
-  return element;
+  return [element];
 };
 
 const itemHeader = (item: OrcaItem, status: OpenStatus): Header => ({
@@ -193,7 +195,7 @@ export const createItemStack = (root: HTMLElement, actions: Actions): { render(o
   const newCard = (kind: "item" | "question", header: Header | null): Card => ({
     element: make("article", { class: "stack-card", "data-card": kind }),
     header,
-    button: openButton(actions),
+    buttons: openButton(actions),
   });
 
   const itemCardFor = (
@@ -207,14 +209,14 @@ export const createItemStack = (root: HTMLElement, actions: Actions): { render(o
     const header = base.header?.signature === JSON.stringify([status, item.title]) ? base.header : itemHeader(item, status);
     base.element.setAttribute("data-status", status);
     setMark(base.element, own.length === 0 ? null : QUESTION_CARD);
-    syncChildren(base.element, [header.element, ...own.map((question) => blockFor(question, used)), base.button]);
+    syncChildren(base.element, [header.element, ...own.map((question) => blockFor(question, used)), ...base.buttons]);
     return { ...base, header };
   };
 
   const questionCardFor = (previous: Card | undefined, question: OrcaQuestion, used: Set<string>): Card => {
     const base = previous ?? newCard("question", null);
     setMark(base.element, QUESTION_CARD);
-    syncChildren(base.element, [blockFor(question, used), base.button]);
+    syncChildren(base.element, [blockFor(question, used), ...base.buttons]);
     return base;
   };
 

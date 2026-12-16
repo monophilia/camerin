@@ -123,6 +123,7 @@ type MountOptions = {
   readonly selectedNoticeId?: string | null;
   readonly noticeDetailOpen?: boolean;
   readonly sendResult?: boolean;
+  readonly canOpenOrca?: boolean;
 };
 
 const mountPanel = (panel: PanelId, orca: Partial<OrcaData> = {}, options: MountOptions = {}) => {
@@ -138,6 +139,7 @@ const mountPanel = (panel: PanelId, orca: Partial<OrcaData> = {}, options: Mount
       narrow: options.narrow ?? true,
       selectedNoticeId: options.selectedNoticeId ?? null,
       noticeDetailOpen: options.noticeDetailOpen ?? false,
+      canOpenOrca: options.canOpenOrca ?? true,
     },
   };
   const draw = (): void => {
@@ -169,7 +171,7 @@ const mountPanel = (panel: PanelId, orca: Partial<OrcaData> = {}, options: Mount
   return { host, mutations, openOrca, sent };
 };
 
-const mountStack = (orca: Partial<OrcaData> = {}, link: OrcaLinkState = "connected") => {
+const mountStack = (orca: Partial<OrcaData> = {}, link: OrcaLinkState = "connected", canOpenOrca = true) => {
   const root = document.createElement("div");
   document.body.replaceChildren(root);
   const answers: (readonly [string, readonly number[], string | null])[] = [];
@@ -180,6 +182,7 @@ const mountStack = (orca: Partial<OrcaData> = {}, link: OrcaLinkState = "connect
       return Promise.resolve(true);
     },
     openOrca,
+    canOpenOrca,
   });
   const render = (next: Partial<OrcaData>, state: OrcaLinkState = "connected"): void => {
     stack.render({ ...EMPTY_ORCA, ...next }, state);
@@ -457,6 +460,25 @@ describe("「Orca を開く」ボタン", () => {
     const { root, openOrca } = mountStack({ items: [item(1, "確認", "needs-you")] });
     root.querySelector<HTMLElement>(selectorOf(OPEN_BUTTON))?.click();
     expect(openOrca.mock.calls.length).toBe(1);
+  });
+
+  it.each<readonly [PanelId, boolean]>([
+    ["tasks", true],
+    ["chat", true],
+    ["chat", false],
+    ["notices", true],
+    ["notices", false],
+  ])("canOpenOrca が false の時、%s のパネル（狭い幅 %s）にボタンを置かない", (panel, narrow) => {
+    const { host } = mountPanel(panel, { chats: [], notices: [] }, { narrow, canOpenOrca: false });
+    expect(host.querySelector(selectorOf(OPEN_BUTTON))).toBe(null);
+  });
+
+  it("canOpenOrca が false の時、item スタックのカードにボタンを置かない", () => {
+    const { root } = mountStack({ items: [item(1, "確認", "needs-you"), item(2, "作業", "in-progress")] }, "connected", false);
+    expect({ cards: root.querySelectorAll('[data-card="item"]').length, buttons: root.querySelectorAll(selectorOf(OPEN_BUTTON)).length }).toEqual({
+      cards: 2,
+      buttons: 0,
+    });
   });
 });
 

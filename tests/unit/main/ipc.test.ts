@@ -31,7 +31,6 @@ import { registerIpc } from "../../../src/main/ipc/register";
 import type { IpcDeps, IpcRegistrar } from "../../../src/main/ipc/register";
 import { createStoreService } from "../../../src/main/services/store-service";
 import { exposePreloadApi } from "../../../src/preload/index";
-import { getPreloadApi } from "../../../src/renderer/bridge/api";
 import { isStoreData } from "../../../src/shared/guards/store";
 
 const electron = vi.hoisted(() => ({
@@ -641,13 +640,5 @@ describe("preload と bridge", () => {
     unsubscribe();
     const [registration] = electron.ipcRenderer.on.mock.calls;
     expect(electron.ipcRenderer.removeListener.mock.calls).toEqual([[IPC_EVENT.ttsInstallChanged, registration?.[1]]]);
-  });
-
-  it("ts-ipc-channels: getPreloadApi は window の PRELOAD_GLOBAL を返し、無ければ起動を止める", () => {
-    const published = {} as PreloadApi;
-    vi.stubGlobal("window", { [PRELOAD_GLOBAL]: published });
-    expect(getPreloadApi()).toBe(published);
-    vi.stubGlobal("window", {});
-    expect(() => getPreloadApi()).toThrow();
   });
 });

@@ -225,6 +225,7 @@ const mount = (panel: PanelId, patch: Partial<LocalPanelView> = {}, override: Pa
     ttsConsent: false,
     postal: { phase: "idle" },
     models: { catalog: null, active: null, reloading: false },
+    canOpenModelsFolder: true,
     settingsTab: "weather",
     voiceTest: { phase: "idle" },
     ...patch,
@@ -853,11 +854,11 @@ describe("郵便番号の検索結果の判定", () => {
   it("th-place-postal-errors: 失敗はそのコードの failed 状態になり、候補が 0 件なら postal-not-found になる。どれも保存しない", () => {
     expect({
       timeout: settlePostal({ ok: false, code: "postal-timeout" }),
-      forbidden: settlePostal({ ok: false, code: "ipc-forbidden-sender" }),
+      forbidden: settlePostal({ ok: false, code: "relay-unauthorized" }),
       none: settlePostal({ ok: true, value: [] }),
     }).toEqual({
       timeout: { search: { phase: "failed", code: "postal-timeout" }, save: null },
-      forbidden: { search: { phase: "failed", code: "ipc-forbidden-sender" }, save: null },
+      forbidden: { search: { phase: "failed", code: "relay-unauthorized" }, save: null },
       none: { search: { phase: "failed", code: "postal-not-found" }, save: null },
     });
   });
@@ -946,8 +947,8 @@ describe("設定のパネル: 天気の地点", () => {
     ["postal-timeout", UI_MESSAGES.postalFailed],
     ["postal-too-large", UI_MESSAGES.postalFailed],
     ["postal-bad-response", UI_MESSAGES.postalFailed],
-    ["ipc-invalid-payload", UI_MESSAGES.postalFailed],
-    ["ipc-forbidden-sender", UI_MESSAGES.postalFailed],
+    ["relay-invalid-payload", UI_MESSAGES.postalFailed],
+    ["relay-unauthorized", UI_MESSAGES.postalFailed],
   ] as const)("th-place-postal-errors: 失敗の状態 %s は、コードごとの文を出し、設定を変えない。出典の文は常に在る", (code, message) => {
     const { host, places, mutations } = mount("settings", { store: SEARCH_STORE, postal: { phase: "failed", code } });
     expect({

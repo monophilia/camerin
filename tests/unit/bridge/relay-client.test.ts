@@ -216,6 +216,15 @@ describe("tb-rpc", () => {
     expect(request?.body === "" ? null : JSON.parse(request?.body ?? "")).toEqual(body);
   });
 
+  it("fetchAsset は HTTP のキャッシュを使わない（cache: no-store）", async () => {
+    const { fake, api } = await start(ENDPOINT);
+    fake.respond.current = async () => new Response(new Uint8Array([1]), { status: 200 });
+
+    await api.fetchAsset("/assets/background/room_bg.jpg");
+
+    expect(fake.requests.at(-1)?.cache).toBe("no-store");
+  });
+
   it("fetchAsset は接続先の baseUrl + path を Bearer で GET し、バイト列を Blob で返す", async () => {
     const bytes = new Uint8Array([137, 80, 78, 71]);
     const { fake, api } = await start(ENDPOINT);
