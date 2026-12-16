@@ -1,6 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { APP_ID, TAURI_CONTENT_SECURITY_POLICY, WINDOW } from "../../src/contract/types";
+import { APP_ID, RELAY, TAURI_CONTENT_SECURITY_POLICY, WINDOW } from "../../src/contract/types";
+import viteConfig from "../../vite.config";
+
+const VITE_DEFAULT_ASSETS_DIR = "assets";
 
 type JsonRecord = { readonly [key: string]: unknown };
 
@@ -36,5 +39,15 @@ describe("tauri.conf.json", () => {
     expect(field(win, "minHeight")).toBe(WINDOW.minHeightPx);
     expect(field(win, "visible")).toBe(false);
     expect(field(win, "backgroundThrottling")).toBe("disabled");
+  });
+});
+
+describe("vite.config.ts", () => {
+  it("画面のビルドの JS・CSS の置き場は、中継サーバーのアセットの経路（RELAY.assetsPrefix）と重ならない", () => {
+    const overlaps = ["production", "e2e"].map((mode) => {
+      const dir = field(field(viteConfig({ mode, command: "build" }), "build"), "assetsDir");
+      return `/${typeof dir === "string" ? dir : VITE_DEFAULT_ASSETS_DIR}/`.startsWith(RELAY.assetsPrefix);
+    });
+    expect(overlaps).toEqual([false, false]);
   });
 });

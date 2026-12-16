@@ -9,6 +9,7 @@ export default defineConfig(({ mode }) => {
     define: { __CAMERIN_PLATFORM__: JSON.stringify(e2e ? "web" : "tauri") },
     build: {
       outDir: resolve(e2e ? "dist/renderer-e2e" : "dist/renderer"),
+      assetsDir: "bundle",
       emptyOutDir: true,
       sourcemap: true,
     },
