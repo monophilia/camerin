@@ -3,7 +3,6 @@ import { RELAY, RELAY_ROUTES } from "../../src/contract/types";
 import type {
   McpInfo,
   ModelCatalog,
-  RendererBoot,
   SpeechMeta,
   SpeechPayload,
   StoreData,
@@ -18,7 +17,7 @@ const NEXT_STORE = { marker: "next-store" } as unknown as StoreData;
 const MCP_INFO = { state: "running", url: "http://x/mcp", token: "t" } as unknown as McpInfo;
 const CATALOG = { entries: [], userDir: "/models" } as unknown as ModelCatalog;
 const TTS_STATUS = { phase: "absent" } as unknown as TtsInstallStatus;
-const BOOT = { presence: { mode: "active" }, link: "connected" } as unknown as RendererBoot;
+const BOOT = { presence: { mode: "manual" }, link: "connected" } as const;
 const WAV = new Uint8Array([82, 73, 70, 70, 1, 2, 3]);
 const PAYLOAD = {
   utteranceId: "u/1",

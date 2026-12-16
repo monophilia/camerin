@@ -93,7 +93,7 @@ const fullStore: StoreData = {
     },
     weather: { latitude: 35.68, longitude: 139.76, cityLabel: "東京" },
     news: { feedUrls: ["https://example.com/feed.xml"] },
-    mcp: { enabled: true, port: 47821 },
+    mcp: { enabled: true },
     orca: { appPath: "/Applications/Orca.app", botName: "room-bot" },
     display: { framing: "waist", model: DEFAULT_MODEL },
   },
@@ -252,7 +252,7 @@ describe("保存データの型ガード", () => {
   });
 
   it("設定は契約の型どおりなら通り、欄の型が違えば通らない", () => {
-    const wrongType = { ...DEFAULT_SETTINGS, mcp: { enabled: "yes", port: 47821 } };
+    const wrongType = { ...DEFAULT_SETTINGS, mcp: { enabled: "yes" } };
     expect([isSettings(DEFAULT_SETTINGS), isSettings(wrongType)]).toEqual([true, false]);
   });
 
@@ -298,7 +298,6 @@ describe("保存データの型ガード", () => {
   );
 
   it.each([
-    { field: "mcp.port", section: "mcp", key: "port", accepted: [1, 65535], rejected: [0, 65536, 47821.5] },
     { field: "voice.volume", section: "voice", key: "volume", accepted: [0, 1], rejected: [-0.01, 1.01] },
     { field: "voice.speakerStyleId", section: "voice", key: "speakerStyleId", accepted: [0, 3, null], rejected: [-1, 1.5] },
     { field: "weather.latitude", section: "weather", key: "latitude", accepted: [-90, 90], rejected: [-90.01, 90.01] },
@@ -310,7 +309,7 @@ describe("保存データの型ガード", () => {
   });
 
   it("範囲外の設定は、設定の更新の変更としても通らない", () => {
-    const outOfRange = settingsWith("mcp", { port: 65536 });
+    const outOfRange = settingsWith("voice", { volume: 1.01 });
     expect([isStoreMutation({ op: "settings.update", settings: DEFAULT_SETTINGS }), isStoreMutation({ op: "settings.update", settings: outOfRange })]).toEqual([
       true,
       false,
@@ -392,6 +391,13 @@ describe("保存データの正規化", () => {
       orca: { ...old.settings.orca, botName: "" },
       voice: { ...old.settings.voice, irodori: DEFAULT_SETTINGS.voice.irodori },
     });
+  });
+
+  it("ts-store-compat: settings.mcp に port の鍵を持つ保存データは、正規化で port が取り除かれ、型ガードを通る（退避されない）", () => {
+    const legacy: Json = { ...fullStore, settings: { ...fullStore.settings, mcp: { enabled: true, port: 47821 } } };
+    const normalized = normalizeStoreJson(legacy);
+    expect(isStoreData(normalizeStoreJson(legacy))).toBe(true);
+    expect(storeOrNull(normalized)?.settings.mcp).toEqual({ enabled: true });
   });
 
   it("ts-store-still-corrupt: 補いを当てても形が合わない保存データ（todos が配列でない・todo の sentAt の型が違う）は型ガードを通らない", () => {

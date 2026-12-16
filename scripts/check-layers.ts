@@ -34,14 +34,14 @@ const LAYER_RULES: readonly LayerRule[] = [
     dir: "src/main/adapters/",
     mayRead: ["contract", "main.adapters", "shared"],
     typeOnlyRead: [],
-    externals: ["electron", NODE_BUILTINS, "@modelcontextprotocol/sdk", "zod"],
+    externals: [NODE_BUILTINS, "@modelcontextprotocol/sdk", "zod"],
   },
   {
     name: "main.app",
     dir: "src/main/app/",
-    mayRead: ["contract", "main.adapters", "main.app", "main.http", "main.ipc", "main.services", "shared"],
+    mayRead: ["contract", "main.adapters", "main.app", "main.http", "main.services", "shared"],
     typeOnlyRead: [],
-    externals: ["electron", NODE_BUILTINS, "hono", "@hono/node-server", "@hono/node-ws"],
+    externals: [NODE_BUILTINS, "hono", "@hono/node-server", "@hono/node-ws"],
   },
   {
     name: "main.http",
@@ -51,20 +51,12 @@ const LAYER_RULES: readonly LayerRule[] = [
     externals: ["hono"],
   },
   {
-    name: "main.ipc",
-    dir: "src/main/ipc/",
-    mayRead: ["contract", "main.ipc", "main.services", "shared"],
-    typeOnlyRead: [],
-    externals: ["electron"],
-  },
-  {
     name: "main.services",
     dir: "src/main/services/",
     mayRead: ["contract", "main.services", "shared"],
     typeOnlyRead: [],
     externals: [],
   },
-  { name: "preload", dir: "src/preload/", mayRead: ["contract"], typeOnlyRead: [], externals: ["electron"] },
   {
     name: "renderer.app",
     dir: "src/renderer/app/",

@@ -49,7 +49,6 @@ describe("層の向きと import の検査", () => {
         'import { join } from "path";',
         'import { z } from "zod";',
         'import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";',
-        'import { app } from "electron";',
         'import { clock } from "../../shared/clock";',
       ],
       "scripts/other.ts": ["export const other = 1;"],
@@ -175,7 +174,7 @@ describe("層の向きと import の検査", () => {
   it("g-layers: 層ごとの外部ライブラリに無い import は exit 1", () => {
     const externalRoot = makeRoot({
       "src/shared/clock.ts": ['import { z } from "zod";', 'import { readFileSync } from "node:fs";'],
-      "scripts/tool.ts": ['import { app } from "electron";', 'import { Database } from "bun:sqlite";'],
+      "scripts/tool.ts": ['import { Hono } from "hono";', 'import { Database } from "bun:sqlite";'],
     });
 
     const result = run(externalRoot);

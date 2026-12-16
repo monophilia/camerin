@@ -540,7 +540,7 @@ describe("設定のパネル", () => {
     expect(saved).toEqual(
       expect.objectContaining({
         voice: expect.objectContaining({ enabled: false }),
-        mcp: { enabled: true, port: 47821 },
+        mcp: { enabled: true },
       }),
     );
     expect([saved?.news.feedUrls, saved?.orca.appPath]).toEqual([["https://example.com/feed.xml"], "/Applications/Orca2.app"]);
@@ -748,18 +748,6 @@ describe("設定のパネル: タブ", () => {
       lastCall: "news",
       saves: 0,
       reason: "https の URL を入れてください。",
-    });
-  });
-
-  it("th-settings-invalid-tab: ポートが範囲の外のまま別のタブで保存すると、MCP のタブへ移り、保存しない", () => {
-    const { host, mutations } = mount("settings", { store: storeWith({ settings: DEFAULT_SETTINGS }), settingsTab: "mcp" });
-    fill(control(host, "mcp-port"), "70000");
-    tabOf(host, "orca")?.click();
-    control(host, "save")?.click();
-    expect({ shown: shownTabpanels(host), saves: settingsUpdates(mutations).length, valid: control(host, "mcp-port")?.validity.valid }).toEqual({
-      shown: [`${UI_MARKS.settingsTabpanelPrefix}mcp`],
-      saves: 0,
-      valid: false,
     });
   });
 });

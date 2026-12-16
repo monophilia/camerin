@@ -2,18 +2,6 @@ export type Result<T, C extends string> = { readonly ok: true; readonly value: T
 
 export const APP_ID = "com.monophilia.character-room" as const;
 
-export const APP_PROTOCOL = {
-  scheme: "app",
-  host: "room",
-  rendererPrefix: "/renderer/",
-  assetsPrefix: "/assets/",
-  modelsPrefix: "/models/",
-  entry: "app://room/renderer/index.html",
-} as const;
-
-export const CONTENT_SECURITY_POLICY =
-  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" as const;
-
 export const TAURI_CONTENT_SECURITY_POLICY =
   "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src ipc: http://ipc.localhost; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" as const;
 
@@ -465,8 +453,6 @@ export const MODEL_CATALOG_RULE = "main は、model:list を受けるたびに�
 export const ACTIVE_MODEL_RULE = "描くモデルは、一覧に settings.display.model と source と id が同じで ready のモデルがあればそれで、problem は null。無ければ DEFAULT_MODEL のモデルで、problem は、同じ source と id のモデルが invalid ならその problem、一覧に無ければ model-not-found。一覧を取れなかった時は、DEFAULT_MODEL の rootUrl と既定の背景で作ったモデルを描く。選んだモデルを renderer が読めなかった時（画像が読めない、検査に通らない、GPU の資源を作れない）は、DEFAULT_MODEL のモデルを読み、problem は model-load-failed（GPU の資源は、作れた分を消してから戻す）。DEFAULT_MODEL も読めなければ、STAGE_STATE_RULE の失敗。problem が null でない時、settings.display.model は書き換えない" as const;
 
 export const MODEL_SWITCH_RULE = "renderer は、起動した時と、保存データの settings.display.model が前に読んだものと変わった時と、設定のパネルの再読込を押した時に、model:list で一覧を取り、ACTIVE_MODEL_RULE で描くモデルを決めて、ステージの loadModel で読む。読み終えるまでは前のモデルを描き続け、読めたら同じ画面の更新から新しいモデルを描き、前のモデルのテクスチャ・バッファ・頂点配列・シェーダのプログラムを消す。読んでいる途中に次の切り替えが来たら、後の切り替えだけを使い、先に読み終えた分は描かずに消す。部屋の背景の img の src は、描くモデルの backgroundUrl にする。problem が null でない時は UI_MESSAGES.modelFallback を吹き出しに出す（同じ problem と requested の組では 1 回だけ。再読込を押した時はもう一度出す）。描画先の要素の STAGE_STATE.modelAttribute は、描いているモデルの source + : + id。アプリの再起動は要らない" as const;
-
-export const MODEL_PROTOCOL_RULE = "app://room + APP_PROTOCOL.modelsPrefix + source + / + id + / + 残りのパスの要求は、source が MODEL_SOURCES、id が MODEL_NAME.pattern に合う時だけ扱う。残りのパスは URL のデコードをした後で、空でなく、NUL と \\ を含まず、/ で分けたどの部分も空・.・.. でなく、拡張子（最後の . から後）が .json・.png・.jpg のどれか。モデルの根は、builtin ならアセットの根 + / + MODEL_CATALOG.builtinDir、user なら userData + / + MODEL_CATALOG.userDir。ファイルの実パス（シンボリックリンクを解いたもの）が、モデルの根の実パス + 区切り + id の下に無ければ、または実パスがふつうのファイルでなければ 404。renderer と assets の配信も、ファイルの実パスがそれぞれの根の実パスの下に無ければ 404。どの応答にも CONTENT_SECURITY_POLICY を付け、その値は変えない" as const;
 
 export const MODEL_PANEL_RULE = "設定のパネルの表示の欄に、画角の選択に続けて、モデルの選択（目印 model-select）、いまの状態（目印 model-status）、再読込のボタン（目印 model-reload）、ユーザーのモデルのフォルダの案内（目印 model-folder。UI_MESSAGES.modelFolderGuide と、一覧の userDir を出す）、フォルダを開くボタン（目印 model-folder-open）を置く。選択の項目は一覧の並びで、文は displayName（ユーザーのモデルは続けて UI_MESSAGES.modelUserSuffix）。invalid のモデルは押せない項目にし、文の後ろに（MODEL_PROBLEM_MESSAGES[problem]）を付ける。settings.display.model と同じモデルが一覧に無い時は、先頭に UI_MESSAGES.modelMissing + id の押せない項目を置いて選んだ状態にする。項目を選ぶと、settings.display.model をそのモデルの source と id にして直ちに保存する。状態は、problem が null なら UI_MESSAGES.modelShowing + displayName、null でなければ UI_MESSAGES.modelFallbackStatus + MODEL_PROBLEM_MESSAGES[problem]。再読込は、一覧を取り直して、描くモデルを読み直す（同じモデルでも読み直す）。読み直している間は再読込を押せない。フォルダを開くは、PlatformPort の capabilities().openModelsFolder が true の時（デスクトップで接続の mode が local の時）だけ出し、PlatformPort.openModelsFolder がデータフォルダの下の MODEL_CATALOG.userDir を作ってから OS のファイルの画面で開き、失敗したら UI_MESSAGES.modelFolderFailed を吹き出しに出す。一覧を取れない間は、選択に DEFAULT_MODEL だけを出す" as const;
 
@@ -962,7 +948,7 @@ export type Settings = {
   readonly voice: { readonly enabled: boolean; readonly volume: number; readonly engine: TtsEngineId; readonly enginePath: string; readonly speakerStyleId: number | null; readonly irodori: { readonly binaryPath: string; readonly modelPath: string; readonly voiceFilePath: string } };
   readonly weather: { readonly latitude: number; readonly longitude: number; readonly cityLabel: string };
   readonly news: { readonly feedUrls: readonly string[] };
-  readonly mcp: { readonly enabled: boolean; readonly port: number };
+  readonly mcp: { readonly enabled: boolean };
   readonly orca: { readonly appPath: string; readonly botName: string };
   readonly display: { readonly framing: FramingPreference; readonly model: ModelRef };
 };
@@ -971,7 +957,7 @@ export const DEFAULT_SETTINGS: Settings = {
   voice: { enabled: true, volume: 0.8, engine: "aivis", enginePath: TTS.defaultEnginePath, speakerStyleId: null, irodori: { binaryPath: "", modelPath: "", voiceFilePath: "" } },
   weather: { latitude: 35.68, longitude: 139.76, cityLabel: "東京" },
   news: { feedUrls: [] },
-  mcp: { enabled: false, port: 47821 },
+  mcp: { enabled: false },
   orca: { appPath: "/Applications/Orca.app", botName: "" },
   display: { framing: "auto", model: DEFAULT_MODEL },
 } as const;
@@ -1150,7 +1136,7 @@ export const EMPTY_STORE: StoreData = {
 
 export const LEGACY_STORE_KEYS = ["login", "requests"] as const;
 
-export const STORE_COMPAT_RULE = "store.json を読む時は、型ガードの前に次を当てる。(1) 最上位の LEGACY_STORE_KEYS の鍵を取り除く。(2) settings がオブジェクトで display の鍵を持たなければ、DEFAULT_SETTINGS.display を足す。(3) 最上位に todos の鍵が無ければ、空の配列を足す。(4) settings.orca がオブジェクトで botName の鍵を持たなければ、DEFAULT_SETTINGS.orca.botName を足す。(5) orca.outbox が配列なら、kind が request のエントリを取り除く。(6) settings.voice がオブジェクトで irodori の鍵を持たなければ、DEFAULT_SETTINGS.voice.irodori を足す。(7) settings.display がオブジェクトで model の鍵を持たなければ、DEFAULT_SETTINGS.display.model を足す（(2) で足した display は、すでに model を持つ）。当てた後の値が型ガードを通れば採用し、次の保存からはその形で書く。通らなければ、これまでどおり破損として退避する。version は 1 のまま" as const;
+export const STORE_COMPAT_RULE = "store.json を読む時は、型ガードの前に次を当てる。(1) 最上位の LEGACY_STORE_KEYS の鍵を取り除く。(2) settings がオブジェクトで display の鍵を持たなければ、DEFAULT_SETTINGS.display を足す。(3) 最上位に todos の鍵が無ければ、空の配列を足す。(4) settings.orca がオブジェクトで botName の鍵を持たなければ、DEFAULT_SETTINGS.orca.botName を足す。(5) orca.outbox が配列なら、kind が request のエントリを取り除く。(6) settings.voice がオブジェクトで irodori の鍵を持たなければ、DEFAULT_SETTINGS.voice.irodori を足す。(7) settings.display がオブジェクトで model の鍵を持たなければ、DEFAULT_SETTINGS.display.model を足す（(2) で足した display は、すでに model を持つ）。(8) settings.mcp がオブジェクトで port の鍵を持てば取り除く。当てた後の値が型ガードを通れば採用し、次の保存からはその形で書く。通らなければ、これまでどおり破損として退避する。version は 1 のまま" as const;
 
 
 export const STORE_LIMITS = {
@@ -1329,7 +1315,6 @@ export interface FeedProvider<T> {
 }
 
 export const MCP = {
-  host: "127.0.0.1",
   path: "/mcp",
   maxBodyBytes: 2097152,
   tokenBytes: 32,
@@ -1351,10 +1336,10 @@ export const MCP_TOOLS = [
 ] as const;
 export type McpToolName = (typeof MCP_TOOLS)[number];
 
-export const MCP_FAILURES = ["mcp-unauthorized", "mcp-rate-limited", "mcp-queue-full", "mcp-port-in-use", "mcp-body-too-large"] as const;
+export const MCP_FAILURES = ["mcp-unauthorized", "mcp-rate-limited", "mcp-queue-full", "mcp-body-too-large"] as const;
 export type McpFailure = (typeof MCP_FAILURES)[number];
 
-export const MCP_SERVER_STATES = ["disabled", "listening", "port-in-use"] as const;
+export const MCP_SERVER_STATES = ["disabled", "listening"] as const;
 export type McpServerState = (typeof MCP_SERVER_STATES)[number];
 export type McpInfo = { readonly state: McpServerState; readonly url: string; readonly token: string };
 
@@ -1368,73 +1353,11 @@ export type OrcaFailure = (typeof ORCA_FAILURES)[number];
 
 export const TRAY = { shortLabel: "部屋", unreadRule: "接続中は、未読の通知の件数と未回答の質問の件数の和を「部屋 3」の形で出す。0 件の時と未接続の時は件数を出さない" } as const;
 
-export const IPC_INVOKE = {
-  storeSnapshot: "store:snapshot",
-  storeMutate: "store:mutate",
-  speechRequest: "speech:request",
-  weatherGet: "feed:weather",
-  newsRaw: "feed:news-raw",
-  mcpInfo: "mcp:info",
-  mcpRegenerateToken: "mcp:regenerate-token",
-  windowHide: "window:hide",
-  rendererReady: "renderer:ready",
-  orcaOpen: "orca:open",
-  orcaSendChat: "orca:send-chat",
-  orcaAnswer: "orca:answer",
-  orcaSendTodo: "orca:send-todo",
-  orcaWatchChat: "orca:watch-chat",
-  placeLookupPostal: "place:lookup-postal",
-  ttsInstallStatus: "tts:install-status",
-  ttsInstallStart: "tts:install-start",
-  ttsInstallCancel: "tts:install-cancel",
-  ttsInstallRemove: "tts:install-remove",
-  modelList: "model:list",
-  modelOpenFolder: "model:open-folder",
-} as const;
-
 export type OrcaSendChatRequest = { readonly chatId: string; readonly text: string };
 export type OrcaAnswerRequest = { readonly questionId: string; readonly selected: readonly number[]; readonly freeText: string | null };
 export type OrcaSendTodoRequest = { readonly todoId: string };
 export type OrcaWatchChatRequest = { readonly chatId: string | null };
 export type PostalLookupRequest = { readonly postal: string };
-
-export const IPC_EVENT = { presenceChanged: "presence:changed", storeChanged: "store:changed", speechPush: "speech:push", linkChanged: "orca:link-changed", ttsInstallChanged: "tts:install-changed" } as const;
-
-export type RendererBoot = { readonly presence: PresenceNotice; readonly link: OrcaLinkState };
-
-export const IPC_FAILURES = ["ipc-invalid-payload", "ipc-forbidden-sender"] as const;
-export type IpcFailure = (typeof IPC_FAILURES)[number];
-
-export interface PreloadApi {
-  storeSnapshot(): Promise<StoreData>;
-  storeMutate(mutation: StoreMutation): Promise<Result<StoreData, StoreFailure | IpcFailure>>;
-  speechRequest(trigger: SpeechTrigger): Promise<Result<SpeechPayload, IpcFailure>>;
-  weatherGet(refresh: boolean): Promise<Result<WeatherView, FeedFailure | IpcFailure>>;
-  newsRaw(): Promise<Result<readonly RawFeed[], FeedFailure | IpcFailure>>;
-  mcpInfo(): Promise<McpInfo>;
-  mcpRegenerateToken(): Promise<McpInfo>;
-  windowHide(): Promise<void>;
-  rendererReady(): Promise<RendererBoot>;
-  orcaOpen(): Promise<Result<true, OrcaFailure | IpcFailure>>;
-  orcaSendChat(request: OrcaSendChatRequest): Promise<Result<true, OrcaSendFailure | StoreFailure | IpcFailure>>;
-  orcaAnswer(request: OrcaAnswerRequest): Promise<Result<true, OrcaSendFailure | StoreFailure | IpcFailure>>;
-  orcaSendTodo(request: OrcaSendTodoRequest): Promise<Result<true, OrcaSendFailure | StoreFailure | IpcFailure>>;
-  orcaWatchChat(request: OrcaWatchChatRequest): Promise<void>;
-  placeLookupPostal(request: PostalLookupRequest): Promise<Result<readonly PlaceCandidate[], PostalFailure | IpcFailure>>;
-  ttsInstallStatus(): Promise<Result<TtsInstallStatus, IpcFailure>>;
-  ttsInstallStart(): Promise<Result<true, TtsInstallFailure | IpcFailure>>;
-  ttsInstallCancel(): Promise<Result<true, IpcFailure>>;
-  ttsInstallRemove(): Promise<Result<true, TtsInstallFailure | IpcFailure>>;
-  modelList(): Promise<ModelCatalog>;
-  modelOpenFolder(): Promise<Result<true, ModelFolderFailure | IpcFailure>>;
-  onTtsInstallChanged(listener: (status: TtsInstallStatus) => void): () => void;
-  onLinkChanged(listener: (state: OrcaLinkState) => void): void;
-  onPresenceChanged(listener: (notice: PresenceNotice) => void): void;
-  onStoreChanged(listener: (store: StoreData) => void): void;
-  onSpeechPush(listener: (payload: SpeechPayload) => void): void;
-}
-
-export const PRELOAD_GLOBAL = "characterRoom" as const;
 
 export const RELAY = {
   defaultHost: "127.0.0.1",
@@ -1656,10 +1579,6 @@ export const STAGE_FAILURES = ["asset-load-failed", "render-backend-unsupported"
 export type StageFailure = (typeof STAGE_FAILURES)[number];
 
 
-export const PROTOCOL_FAILURES = ["protocol-not-found"] as const;
-export type ProtocolFailure = (typeof PROTOCOL_FAILURES)[number];
-
-
 export const SPEAKING_RULE = "speaking は、requestSpeech を呼んだ時点から、そのセリフの再生が終わるか失敗するまで true" as const;
 
 export type LineContext = { readonly hour: number; readonly store: StoreData; readonly weather: WeatherView | null; readonly tapIndex: number; readonly link: OrcaLinkState };
@@ -1854,8 +1773,6 @@ export const UI_MARKS = {
 
 export const CONNECTION_TAB_RULE = "設定のパネルの connection のタブは、ほかのタブと別の form（目印 connection-form）で、接続先の種類（目印 connection-mode。capabilities().localRelay が true の端末だけ local と remote の 2 つ、false の端末は remote だけ）、URL の入力（目印 connection-url。mode が remote の時だけ）、トークンの入力（目印 connection-token。type は password。mode が remote の時だけ）、保存のボタン（目印 connection-save）、いまの接続の状態（目印 connection-status。RelayConnectionState を UI_MESSAGES の connection の文にしたもの）を置く。保存で PlatformPort.saveConnection を呼び、成功したら接続を開き直し、失敗したら失敗コードを UI_MESSAGES の文にして connection-status に出す。接続が not-configured か unauthorized の間は、設定のパネルをこのタブで開いた状態にし、ほかのパネルとメニューは開けない。保存が成功したら、capabilities() と接続の状態を読み直して描き直す。画面の起動は 2 つに分ける。パネル・接続の帯・設定のパネルはすぐに組む。最初のモデルの一覧と描くモデルの読み込み、clientReady、キャラクターの動きの開始は、接続が最初に open になった時に 1 回だけ行う（それまでは canvas に何も描かず、読み込みの失敗として扱わない。再読込と保存データの変更によるモデルの切り替えも、それまでは始めない。最初の読み込みは、その時点の保存データの settings.display.model で行う。clientReady が失敗しても、キャラクターの動きの開始へ進む）。2 回目以降に open になった時は、hello で保存データと接続の状態を置き換えるだけにする" as const;
 
-export const DEV_ENV = { assetRoot: "CHARACTER_ROOM_ASSET_ROOT", userData: "CHARACTER_ROOM_USER_DATA", orcaCli: "CHARACTER_ROOM_ORCA_CLI", rule: "app.isPackaged が false の時だけ読む" } as const;
-
 export type Json = string | number | boolean | null | readonly Json[] | { readonly [key: string]: Json };
 
 export const UI_MESSAGES = { sceneFailed: "お部屋を読み込めませんでした。", weatherFailed: "天気を取得できませんでした。", weatherLoading: "天気を取得中", weatherRetry: "再試行", weatherRefresh: "更新", windowHide: "お部屋を閉じる", newsEmpty: "ニュースはまだありません。", outboxQueued: "送信待ち", outboxPulled: "回収済み", outboxAcked: "受領済み", openOrca: "Orca を開く", weatherFailedShort: "取得失敗", chatPlaceholder: "Orca へメッセージを送る", chatNoDestination: "送り先のチャットがありません", chatSend: "送信", chatSendFailed: "送れませんでした。Orca の状態を確かめてください。", chatUntitled: "無題のチャット", chatHome: "ホーム", chatEmpty: "まだ会話がありません。", todoButton: "Todo", todoEmpty: "Todo はまだありません。", todoSend: "Orca ホームチャットへ送る", todoSent: "送信済み", todoSendFailed: "Todo を送れませんでした。", answerFailed: "回答を送れませんでした。", postalInvalid: "郵便番号は 7 桁の数字で入れてください。", postalNotFound: "該当する郵便番号がありません。都道府県から選んでください。", postalFailed: "検索できませんでした。都道府県から選んでください。", postalSearching: "検索中", prefectureNone: "都道府県を選ぶ", ttsEngineAivis: "AivisSpeech", ttsEngineIrodori: "Irodori-TTS", ttsDownload: "ダウンロード（約 1.7 GB）", ttsCancel: "取り消す", ttsRemove: "削除して容量を空ける", ttsRemoveConfirm: "もう一度押すと、実行ファイルとモデルを削除します", ttsConsent: "利用の条件に同意する", ttsUnsupported: "この機械では自動ダウンロードに対応していません。実行ファイルとモデルのパスを指定すると使えます。", ttsEthics: "Irodori-TTS の利用の条件: 本人の同意なく声をまねること、人をだます音声を作ることは禁じられています。", ttsLicense: "speech.cpp と Irodori-TTS のモデルは MIT License、irodori-cpu は Apache License 2.0 です。", modelLabel: "モデル・衣装", modelReload: "再読込", modelFolderGuide: "自分のモデルや衣装は、次のフォルダに 1 体ずつフォルダを作って置きます:", modelFolderOpen: "フォルダを開く", modelFolderFailed: "フォルダを開けませんでした。", modelFallback: "選んだモデルを読み込めなかったので、いつものモデルで表示しています。", modelShowing: "表示中: ", modelFallbackStatus: "選んだモデルを読み込めないため、既定のモデルで表示しています: ", modelUserSuffix: "（追加）", modelMissing: "見つからないモデル: ", voiceToggleOn: "読み上げをオフにする", voiceToggleOff: "読み上げをオンにする", ttsTest: "試し聞き", ttsTestRunning: "音声を用意しています。", ttsTestPlayed: "次のエンジンで再生しました: ", ttsTestFailed: "音声を出せませんでした。エンジンの導入状態やパスを確認してください。", ttsTestMuted: "読み上げがオフのため、音声を出しませんでした。", ttsTestSaveFailed: "設定を保存できなかったため、試し聞きできませんでした。", splitBack: "一覧へ戻る", splitEmpty: "項目を選んでください。", newsReact: "読み上げて反応する", newsOpenLink: "元の記事を開く", newsOpenFailed: "記事を開けませんでした。", noticeItemPrefix: "item #", relayDisconnected: "中継サーバーにつながっていません。再接続しています。", relayUnauthorized: "中継サーバーのトークンが違います。接続の設定を確かめてください。", connectionTab: "接続", connectionLocal: "この Mac の中継サーバー", connectionRemote: "別の機械の中継サーバー", connectionUrl: "中継サーバーの URL", connectionToken: "クライアントのトークン", connectionSave: "保存して接続", connectionStateConnecting: "接続しています", connectionStateOpen: "接続しています（正常）", connectionStateReconnecting: "再接続しています", connectionStateUnauthorized: "トークンが違います", connectionStateNotConfigured: "接続先が未設定です", connectionInvalidUrl: "URL は http:// か https:// で始まる、パスの無い形で入れてください。", connectionInvalidToken: "トークンは 43 文字の英数字と - _ で入れてください。", connectionLocalUnsupported: "この端末ではローカルの中継サーバーを使えません。", connectionIo: "接続の設定を保存できませんでした。", connectionLocalFailed: "ローカルの中継サーバーを起動できませんでした。" } as const;
@@ -1933,21 +1850,3 @@ export const LIST_OVERFLOW = {
 } as const;
 
 export const LIST_OVERFLOW_RULE = "上限に達したリストへの追加は、reject なら store-limit-exceeded で保存データを変えない。drop-oldest なら古いものから捨てて上限に収める。outbox は、古い acked から捨て、acked が無ければ store-limit-exceeded。todos は、古い完了済み（done が true）から捨て、完了済みが無ければ store-limit-exceeded。同じ ID の差し替えは追加に数えない" as const;
-
-export type IpcReply =
-  | StoreData
-  | McpInfo
-  | RendererBoot
-  | null
-  | Result<StoreData, StoreFailure | IpcFailure>
-  | Result<SpeechPayload, IpcFailure>
-  | Result<WeatherView, FeedFailure | IpcFailure>
-  | Result<readonly RawFeed[], FeedFailure | IpcFailure>
-  | Result<true, OrcaFailure | IpcFailure>
-  | Result<true, OrcaSendFailure | StoreFailure | IpcFailure>
-  | Result<readonly PlaceCandidate[], PostalFailure | IpcFailure>
-  | Result<TtsInstallStatus, IpcFailure>
-  | Result<true, TtsInstallFailure | IpcFailure>
-  | Result<true, IpcFailure>
-  | ModelCatalog
-  | Result<true, ModelFolderFailure | IpcFailure>;

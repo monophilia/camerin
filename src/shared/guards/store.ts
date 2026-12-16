@@ -37,7 +37,6 @@ import {
   isWithinBounds,
   LATITUDE_BOUNDS,
   LONGITUDE_BOUNDS,
-  PORT_BOUNDS,
   STYLE_BOUNDS,
   VOLUME_BOUNDS,
 } from "../settings-bounds";
@@ -112,7 +111,7 @@ export const isSettings = shape<Settings>({
     cityLabel: limited("cityLabel"),
   }),
   news: shape<Settings["news"]>({ feedUrls: listOf(limited("feedUrls"), STORE_LIMITS.feedUrls) }),
-  mcp: shape<Settings["mcp"]>({ enabled: isBoolean, port: within(PORT_BOUNDS) }),
+  mcp: shape<Settings["mcp"]>({ enabled: isBoolean }),
   orca: shape<Settings["orca"]>({ appPath: limited("appPath"), botName: limited("botName") }),
   display: shape<Settings["display"]>({ framing: oneOf(FRAMING_PREFERENCES), model: isModelRef }),
 });
@@ -238,6 +237,11 @@ type CompatStep = (root: JsonObject) => JsonObject;
 
 const withoutLegacyKeys: CompatStep = (root) => Object.fromEntries(Object.entries(root).filter(([key]) => !legacyKeys.includes(key)));
 
+const withoutKey =
+  (key: string): CompatStep =>
+  (target) =>
+    Object.fromEntries(Object.entries(target).filter(([name]) => name !== key));
+
 const withMissingKey = (target: JsonObject, key: string, fallback: Json): JsonObject =>
   Object.hasOwn(target, key) ? target : { ...target, [key]: fallback };
 
@@ -284,6 +288,7 @@ const COMPAT_STEPS: readonly CompatStep[] = [
         withChild(settings, "voice", whenObject((voice) => withMissingKey(voice, "irodori", DEFAULT_SETTINGS.voice.irodori))),
       ),
     ),
+  (root) => withChild(root, "settings", whenObject((settings) => withChild(settings, "mcp", whenObject(withoutKey("port"))))),
 ];
 
 export const normalizeStoreJson = (value: Json): Json =>

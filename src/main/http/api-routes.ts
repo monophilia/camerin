@@ -8,9 +8,9 @@ import type {
   FeedProvider,
   McpInfo,
   ModelCatalog,
+  OrcaLinkState,
   PostalLookupPort,
   RawFeed,
-  RendererBoot,
   Result,
   SpeechMeta,
   SpeechPayload,
@@ -42,7 +42,7 @@ export type RelayApiDeps = {
   readonly postal: PostalLookupPort;
   readonly ttsInstall: Pick<TtsInstall, "status" | "start" | "cancel" | "remove">;
   readonly models: { list(): Promise<ModelCatalog> };
-  readonly clientReady: () => RendererBoot;
+  readonly clientReady: () => { readonly link: OrcaLinkState };
   readonly audio: { toMeta(payload: SpeechPayload): SpeechMeta; get(id: string): Uint8Array | null };
 };
 

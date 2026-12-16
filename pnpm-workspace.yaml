@@ -1,2 +1,1 @@
-allowBuilds:
-  electron-winstaller: false
+allowBuilds: {}

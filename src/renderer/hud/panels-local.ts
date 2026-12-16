@@ -16,7 +16,7 @@ import {
   UI_MESSAGES,
 } from "../../contract/types";
 import { isHttpsUrl } from "../../shared/https-url";
-import { type Bounds, isWithinBounds, PORT_BOUNDS, STYLE_BOUNDS, VOLUME_BOUNDS } from "../../shared/settings-bounds";
+import { type Bounds, isWithinBounds, STYLE_BOUNDS, VOLUME_BOUNDS } from "../../shared/settings-bounds";
 import { prefectureOf } from "../../shared/weather-place";
 import { todoPanel } from "./panel-todo";
 import type {
@@ -149,7 +149,6 @@ const LABELS = {
   ttsInstallTitle: "Irodori-TTS の導入",
   feedUrl: "RSS の URL",
   mcpEnabled: "MCP サーバーを使う",
-  mcpPort: "ポート",
   mcpUrl: "接続先",
   mcpToken: "トークン",
   reveal: "表示",
@@ -268,7 +267,6 @@ const FRAMING_LABELS: Readonly<Record<FramingPreference, string>> = { auto: "自
 const MCP_STATE_LABELS: Readonly<Record<McpServerState, string>> = {
   disabled: "無効",
   listening: "待ち受け中",
-  "port-in-use": "ポートが使用中",
 };
 
 const TOKEN_MASK = "••••••••";
@@ -422,7 +420,7 @@ const newsPanel = (view: LocalPanelView, actions: LocalPanelActions): readonly H
   return [make("div", { class: "split", "data-detail": String(!view.narrow || detailOnly) }, panes)];
 };
 
-const mcpSection = (info: McpInfo, actions: LocalPanelActions, enabled: HTMLInputElement, port: HTMLInputElement): readonly HTMLElement[] => {
+const mcpSection = (info: McpInfo, actions: LocalPanelActions, enabled: HTMLInputElement): readonly HTMLElement[] => {
   const latest = { current: info };
   const state = make("span", { class: "mcp-state" });
   const url = make("code", { class: "mcp-url" });
@@ -464,7 +462,6 @@ const mcpSection = (info: McpInfo, actions: LocalPanelActions, enabled: HTMLInpu
 
   return [
     make("label", { class: "field-inline" }, [enabled, LABELS.mcpEnabled]),
-    labeled(LABELS.mcpPort, port),
     make("p", { class: "mcp-row" }, [make("span", {}, [LABELS.mcpUrl]), state, url]),
     make("p", { class: "mcp-row" }, [make("span", {}, [LABELS.mcpToken]), token]),
     make("div", { class: "mcp-actions" }, [reveal, copy, regenerate]),
@@ -912,7 +909,6 @@ const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): LocalP
     return input;
   });
   const mcpEnabled = checkbox("mcp-enabled", current.mcp.enabled);
-  const mcpPort = make("input", { type: "number", name: "mcp-port", min: String(PORT_BOUNDS.min), max: String(PORT_BOUNDS.max), step: "1", value: String(current.mcp.port) });
   const orcaPath = make("input", { type: "text", name: "orca-app-path", maxlength: String(FIELD_CHAR_LIMITS.appPath), value: current.orca.appPath });
   const botName = make("input", { type: "text", name: "orca-bot-name", maxlength: String(FIELD_CHAR_LIMITS.botName), autocomplete: "off", value: current.orca.botName });
 
@@ -927,7 +923,7 @@ const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): LocalP
     },
     weather: current.weather,
     news: { feedUrls: feeds.map((input) => input.value.trim()).filter((url) => url !== "") },
-    mcp: { enabled: mcpEnabled.checked, port: numberIn(mcpPort.value, PORT_BOUNDS) ?? current.mcp.port },
+    mcp: { enabled: mcpEnabled.checked },
     orca: { appPath: orcaPath.value.trim(), botName: botName.value.trim() },
     display: {
       framing: FRAMING_PREFERENCES.find((preference) => preference === framing.value) ?? current.display.framing,
@@ -966,7 +962,7 @@ const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): LocalP
     ]),
     tabpanel("display", selected, [labeled(LABELS.framing, framing), ...modelSection(view.models, current.display.model, view.canOpenModelsFolder, actions)]),
     tabpanel("news", selected, feeds),
-    tabpanel("mcp", selected, mcpSection(view.mcp, actions, mcpEnabled, mcpPort)),
+    tabpanel("mcp", selected, mcpSection(view.mcp, actions, mcpEnabled)),
     tabpanel("orca", selected, [
       labeled(LABELS.orcaPath, orcaPath),
       make("label", { class: "field" }, [
