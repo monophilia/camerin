@@ -625,7 +625,7 @@ export const HUD_LAYOUT = {
   fab: { desktopSizePx: 56, narrowSizePx: 52 },
   badge: { fab: { topPx: -3, rightPx: -3 }, item: { topPx: -2, rightPx: -2 }, maxCount: 9, overflowText: "9+" },
   topBar: { heightPx: { regular: 40, compact: 36, tight: 32 }, gapPx: 8, edgePx: 16, bubbleGapPx: 8 },
-  chatBar: { heightPx: 44, maxWidthPx: 640, sideRailPx: 96, narrowLeftPx: 10, narrowRightPx: 76, bottomPx: 12, gapPx: 8 },
+  chatBar: { heightPx: 44, narrowLeftPx: 10, narrowRightPx: 76, bottomPx: 12, gapPx: 8 },
   panel: { widthPx: 368, rightPx: 20, clearancePx: 12 },
   splitPanel: { maxWidthPx: 960, maxHeightPx: 640, listWidthPx: 320, bottomPx: 86, rightPx: 20, topClearancePx: 84 },
 } as const;
