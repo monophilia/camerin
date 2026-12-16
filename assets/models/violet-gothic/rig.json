@@ -29,10 +29,10 @@
       "meshCols": 16,
       "meshRows": 14,
       "bounds": {
-        "x": 435,
-        "y": 106,
-        "w": 286,
-        "h": 268
+        "x": 431,
+        "y": 102,
+        "w": 294,
+        "h": 269
       },
       "anchor": "head",
       "parallax": {
@@ -186,7 +186,7 @@
         "x": 523,
         "y": 373,
         "w": 109,
-        "h": 112
+        "h": 113
       },
       "anchor": "body",
       "chestLift": true,
@@ -236,10 +236,10 @@
       "meshCols": 4,
       "meshRows": 4,
       "bounds": {
-        "x": 489,
-        "y": 246,
-        "w": 33,
-        "h": 52
+        "x": 488,
+        "y": 245,
+        "w": 34,
+        "h": 54
       },
       "anchor": "head",
       "parallax": {
@@ -263,10 +263,10 @@
       "meshCols": 4,
       "meshRows": 4,
       "bounds": {
-        "x": 633,
-        "y": 246,
-        "w": 33,
-        "h": 52
+        "x": 631,
+        "y": 245,
+        "w": 36,
+        "h": 54
       },
       "anchor": "head",
       "parallax": {
@@ -290,10 +290,10 @@
       "meshCols": 14,
       "meshRows": 14,
       "bounds": {
-        "x": 497,
-        "y": 141,
-        "w": 160,
-        "h": 204
+        "x": 496,
+        "y": 142,
+        "w": 162,
+        "h": 205
       },
       "anchor": "head",
       "parallax": {
@@ -317,10 +317,10 @@
       "meshCols": 2,
       "meshRows": 2,
       "bounds": {
-        "x": 568,
-        "y": 278,
-        "w": 12,
-        "h": 17
+        "x": 573,
+        "y": 287,
+        "w": 8,
+        "h": 9
       },
       "anchor": "head"
     },
@@ -334,10 +334,10 @@
       "meshCols": 8,
       "meshRows": 4,
       "bounds": {
-        "x": 517,
-        "y": 246,
-        "w": 42,
-        "h": 29
+        "x": 516,
+        "y": 245,
+        "w": 44,
+        "h": 35
       },
       "anchor": "head",
       "eye": {
@@ -357,10 +357,10 @@
       "meshCols": 6,
       "meshRows": 6,
       "bounds": {
-        "x": 526,
-        "y": 243,
-        "w": 30,
-        "h": 33
+        "x": 525,
+        "y": 244,
+        "w": 31,
+        "h": 32
       },
       "clipBy": "eye_R_sclera",
       "anchor": "head",
@@ -381,9 +381,9 @@
       "meshCols": 4,
       "meshRows": 4,
       "bounds": {
-        "x": 547,
+        "x": 540,
         "y": 263,
-        "w": 8,
+        "w": 14,
         "h": 7
       },
       "clipBy": "eye_R_sclera",
@@ -406,9 +406,9 @@
       "meshRows": 4,
       "bounds": {
         "x": 536,
-        "y": 249,
-        "w": 9,
-        "h": 9
+        "y": 250,
+        "w": 8,
+        "h": 8
       },
       "clipBy": "eye_R_sclera",
       "anchor": "head",
@@ -453,10 +453,10 @@
       "meshCols": 6,
       "meshRows": 2,
       "bounds": {
-        "x": 521,
-        "y": 263,
-        "w": 32,
-        "h": 13
+        "x": 518,
+        "y": 255,
+        "w": 35,
+        "h": 23
       },
       "anchor": "head",
       "eye": {
@@ -476,10 +476,10 @@
       "meshCols": 8,
       "meshRows": 4,
       "bounds": {
-        "x": 505,
-        "y": 241,
-        "w": 56,
-        "h": 31
+        "x": 504,
+        "y": 236,
+        "w": 58,
+        "h": 35
       },
       "anchor": "head",
       "eye": {
@@ -499,10 +499,10 @@
       "meshCols": 6,
       "meshRows": 2,
       "bounds": {
-        "x": 523,
+        "x": 519,
         "y": 238,
-        "w": 35,
-        "h": 12
+        "w": 41,
+        "h": 20
       },
       "anchor": "head",
       "eye": {
@@ -522,10 +522,10 @@
       "meshCols": 8,
       "meshRows": 4,
       "bounds": {
-        "x": 506,
-        "y": 241,
-        "w": 55,
-        "h": 21
+        "x": 507,
+        "y": 249,
+        "w": 54,
+        "h": 20
       },
       "anchor": "head",
       "eye": {
@@ -545,10 +545,10 @@
       "meshCols": 8,
       "meshRows": 4,
       "bounds": {
-        "x": 598,
-        "y": 247,
-        "w": 42,
-        "h": 28
+        "x": 596,
+        "y": 246,
+        "w": 45,
+        "h": 35
       },
       "anchor": "head",
       "eye": {
@@ -568,10 +568,10 @@
       "meshCols": 6,
       "meshRows": 6,
       "bounds": {
-        "x": 602,
-        "y": 243,
-        "w": 29,
-        "h": 33
+        "x": 600,
+        "y": 245,
+        "w": 34,
+        "h": 32
       },
       "clipBy": "eye_L_sclera",
       "anchor": "head",
@@ -592,10 +592,10 @@
       "meshCols": 4,
       "meshRows": 4,
       "bounds": {
-        "x": 622,
+        "x": 610,
         "y": 263,
-        "w": 7,
-        "h": 6
+        "w": 18,
+        "h": 9
       },
       "clipBy": "eye_L_sclera",
       "anchor": "head",
@@ -664,10 +664,10 @@
       "meshCols": 6,
       "meshRows": 2,
       "bounds": {
-        "x": 605,
-        "y": 262,
-        "w": 32,
-        "h": 13
+        "x": 604,
+        "y": 255,
+        "w": 33,
+        "h": 28
       },
       "anchor": "head",
       "eye": {
@@ -687,10 +687,10 @@
       "meshCols": 8,
       "meshRows": 4,
       "bounds": {
-        "x": 596,
-        "y": 241,
-        "w": 55,
-        "h": 31
+        "x": 595,
+        "y": 235,
+        "w": 57,
+        "h": 36
       },
       "anchor": "head",
       "eye": {
@@ -710,10 +710,10 @@
       "meshCols": 6,
       "meshRows": 2,
       "bounds": {
-        "x": 599,
-        "y": 239,
-        "w": 35,
-        "h": 11
+        "x": 597,
+        "y": 234,
+        "w": 40,
+        "h": 24
       },
       "anchor": "head",
       "eye": {
@@ -733,9 +733,9 @@
       "meshCols": 8,
       "meshRows": 4,
       "bounds": {
-        "x": 596,
-        "y": 241,
-        "w": 55,
+        "x": 595,
+        "y": 247,
+        "w": 54,
         "h": 21
       },
       "anchor": "head",
@@ -756,10 +756,10 @@
       "meshCols": 8,
       "meshRows": 6,
       "bounds": {
-        "x": 559,
-        "y": 302,
-        "w": 37,
-        "h": 23
+        "x": 560,
+        "y": 300,
+        "w": 36,
+        "h": 28
       },
       "anchor": "head",
       "mouth": "open"
@@ -774,10 +774,10 @@
       "meshCols": 6,
       "meshRows": 4,
       "bounds": {
-        "x": 563,
-        "y": 309,
-        "w": 29,
-        "h": 16
+        "x": 560,
+        "y": 308,
+        "w": 33,
+        "h": 20
       },
       "clipBy": "mouth_cavity",
       "anchor": "head",
@@ -793,10 +793,10 @@
       "meshCols": 6,
       "meshRows": 2,
       "bounds": {
-        "x": 563,
+        "x": 560,
         "y": 302,
-        "w": 29,
-        "h": 8
+        "w": 35,
+        "h": 14
       },
       "clipBy": "mouth_cavity",
       "anchor": "head",
@@ -812,9 +812,9 @@
       "meshCols": 8,
       "meshRows": 6,
       "bounds": {
-        "x": 559,
-        "y": 301,
-        "w": 37,
+        "x": 560,
+        "y": 300,
+        "w": 36,
         "h": 28
       },
       "anchor": "head",
@@ -830,10 +830,10 @@
       "meshCols": 6,
       "meshRows": 6,
       "bounds": {
-        "x": 569,
-        "y": 306,
-        "w": 17,
-        "h": 14
+        "x": 561,
+        "y": 308,
+        "w": 34,
+        "h": 10
       },
       "anchor": "head",
       "mouth": "pout"
@@ -848,10 +848,10 @@
       "meshCols": 8,
       "meshRows": 4,
       "bounds": {
-        "x": 561,
+        "x": 560,
         "y": 306,
-        "w": 33,
-        "h": 13
+        "w": 35,
+        "h": 9
       },
       "anchor": "head",
       "mouth": "closed"
@@ -866,7 +866,7 @@
       "meshCols": 8,
       "meshRows": 2,
       "bounds": {
-        "x": 505,
+        "x": 506,
         "y": 223,
         "w": 56,
         "h": 14
@@ -884,9 +884,9 @@
       "meshCols": 8,
       "meshRows": 2,
       "bounds": {
-        "x": 593,
+        "x": 592,
         "y": 223,
-        "w": 56,
+        "w": 57,
         "h": 14
       },
       "anchor": "head",
@@ -902,10 +902,10 @@
       "meshCols": 12,
       "meshRows": 10,
       "bounds": {
-        "x": 474,
-        "y": 104,
-        "w": 204,
-        "h": 130
+        "x": 466,
+        "y": 102,
+        "w": 221,
+        "h": 154
       },
       "anchor": "head",
       "parallax": {
@@ -941,10 +941,10 @@
       "meshCols": 10,
       "meshRows": 16,
       "bounds": {
-        "x": 430,
-        "y": 108,
-        "w": 156,
-        "h": 252
+        "x": 429,
+        "y": 110,
+        "w": 123,
+        "h": 256
       },
       "anchor": "head",
       "parallax": {
@@ -983,10 +983,10 @@
       "meshCols": 10,
       "meshRows": 16,
       "bounds": {
-        "x": 584,
-        "y": 108,
-        "w": 139,
-        "h": 252
+        "x": 602,
+        "y": 111,
+        "w": 123,
+        "h": 253
       },
       "anchor": "head",
       "parallax": {
@@ -1025,10 +1025,10 @@
       "meshCols": 8,
       "meshRows": 14,
       "bounds": {
-        "x": 472,
-        "y": 122,
+        "x": 470,
+        "y": 119,
         "w": 73,
-        "h": 228
+        "h": 232
       },
       "anchor": "head",
       "parallax": {
@@ -1067,10 +1067,10 @@
       "meshCols": 8,
       "meshRows": 14,
       "bounds": {
-        "x": 607,
-        "y": 122,
-        "w": 75,
-        "h": 228
+        "x": 611,
+        "y": 119,
+        "w": 73,
+        "h": 232
       },
       "anchor": "head",
       "parallax": {
@@ -1110,9 +1110,9 @@
       "meshRows": 14,
       "bounds": {
         "x": 470,
-        "y": 112,
-        "w": 99,
-        "h": 154
+        "y": 131,
+        "w": 80,
+        "h": 220
       },
       "anchor": "head",
       "parallax": {
@@ -1148,10 +1148,10 @@
       "meshCols": 10,
       "meshRows": 14,
       "bounds": {
-        "x": 584,
-        "y": 112,
-        "w": 101,
-        "h": 154
+        "x": 599,
+        "y": 131,
+        "w": 85,
+        "h": 220
       },
       "anchor": "head",
       "parallax": {
@@ -1187,10 +1187,10 @@
       "meshCols": 12,
       "meshRows": 12,
       "bounds": {
-        "x": 502,
-        "y": 109,
-        "w": 148,
-        "h": 133
+        "x": 533,
+        "y": 114,
+        "w": 71,
+        "h": 135
       },
       "anchor": "head",
       "parallax": {
@@ -1226,10 +1226,10 @@
       "meshCols": 6,
       "meshRows": 6,
       "bounds": {
-        "x": 398,
-        "y": 304,
-        "w": 84,
-        "h": 42
+        "x": 421,
+        "y": 313,
+        "w": 86,
+        "h": 65
       },
       "anchor": "peek-hand",
       "hand": "R"
@@ -1244,10 +1244,10 @@
       "meshCols": 6,
       "meshRows": 6,
       "bounds": {
-        "x": 670,
-        "y": 304,
-        "w": 84,
-        "h": 42
+        "x": 647,
+        "y": 313,
+        "w": 88,
+        "h": 65
       },
       "anchor": "peek-hand",
       "hand": "L"
