@@ -6,6 +6,7 @@
   "type": "module",
   "main": "out/main/main.js",
   "scripts": {
+    "postinstall": "install-electron",
     "typecheck": "tsc --noEmit",
     "test": "vitest run tests/unit tests/integration",
     "test:unit": "vitest run tests/unit tests/integration",
