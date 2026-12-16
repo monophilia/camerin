@@ -2806,4 +2806,22 @@ describe("renderer の組み立て: 中継サーバーとの接続と起動の 2
       fetched: [MINI_ENTRY.backgroundUrl, DEFAULT_ENTRY.backgroundUrl],
     });
   });
+
+  it("tw-asset-blob: 接続が閉じても、2 回目の open で hello の保存データに置き換わっても、表示中の背景はそのまま", async () => {
+    const store = withModel(EMPTY_STORE, MINI_REF);
+    const { api, background } = await boot({ store });
+    const shown = background.getAttribute("src");
+    api.emit.connection("reconnecting");
+    await sleep(20);
+    const whileClosed = background.getAttribute("src");
+    api.emit.connection("open");
+    api.emit.store(store);
+    await sleep(20);
+    expect({ whileClosed, reopened: background.getAttribute("src"), revoked: objectUrls.revoked, fetched: api.assets }).toEqual({
+      whileClosed: shown,
+      reopened: shown,
+      revoked: [],
+      fetched: [MINI_ENTRY.backgroundUrl],
+    });
+  });
 });
