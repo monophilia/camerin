@@ -225,6 +225,26 @@ button:focus-visible {
   display: none;
 }
 
+[data-ui="relay-banner"] {
+  position: fixed;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 20;
+  height: var(--top-edge);
+  padding: 0 var(--top-edge);
+  overflow: hidden;
+  border-bottom: 1px solid #e14d7b;
+  background: #fff0f5;
+  color: #b8285a;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: calc(var(--top-edge) - 1px);
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 [data-ui="bubble"][data-speaking="true"]::after {
   display: inline-block;
   width: 8px;
@@ -1159,6 +1179,21 @@ button:focus-visible {
 .model-folder code {
   display: block;
   overflow-wrap: anywhere;
+}
+
+.connection-status {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+[data-ui="connection-token"] {
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--accent-border);
+  border-radius: 10px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
 }
 
 .tts-ethics {

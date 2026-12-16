@@ -1,4 +1,5 @@
 import {
+  CONNECTION_MODES,
   DEFAULT_MODEL,
   FIELD_CHAR_LIMITS,
   FRAMING_PREFERENCES,
@@ -20,6 +21,9 @@ import { prefectureOf } from "../../shared/weather-place";
 import { todoPanel } from "./panel-todo";
 import type {
   ActiveModel,
+  ConnectionConfig,
+  ConnectionFailure,
+  ConnectionMode,
   FramingPreference,
   McpInfo,
   McpServerState,
@@ -32,6 +36,7 @@ import type {
   PanelId,
   PlaceCandidate,
   PostalFailure,
+  RelayConnectionState,
   RelayFailure,
   Result,
   ScheduleItem,
@@ -75,6 +80,12 @@ export type LocalPanelView = {
   readonly newsDetailOpen: boolean;
   readonly settingsTab: SettingsTabId;
   readonly voiceTest: VoiceTestState;
+  readonly connection: {
+    readonly config: ConnectionConfig | null;
+    readonly state: RelayConnectionState;
+    readonly localSupported: boolean;
+    readonly error: ConnectionFailure | null;
+  };
 };
 
 export type LocalPanelContent = { readonly heading: HTMLElement | null; readonly body: readonly HTMLElement[] };
@@ -100,6 +111,7 @@ export type LocalPanelActions = {
   openNewsLink(url: string): void;
   selectSettingsTab(tab: SettingsTabId): void;
   testVoice(voice: Settings["voice"]): void;
+  saveConnection(config: ConnectionConfig): void;
 };
 
 export type TtsInstallActions = Pick<LocalPanelActions, "ttsInstallStart" | "ttsInstallCancel" | "ttsInstallRemove" | "setTtsConsent">;
@@ -153,6 +165,7 @@ const LABELS = {
   installedPrefix: "導入済み: ",
   save: "保存",
   settingsTabs: "設定の項目",
+  connectionMode: "接続先",
 } as const;
 
 const MESSAGES = { feedNotHttps: "https の URL を入れてください。" } as const;
@@ -194,6 +207,33 @@ const POSTAL_FAILURE_MESSAGES: Readonly<Record<PostalFailure | RelayFailure, str
   "relay-invalid-payload": UI_MESSAGES.postalFailed,
   "relay-not-configured": UI_MESSAGES.postalFailed,
 };
+
+const CONNECTION_MODE_LABELS: Readonly<Record<ConnectionMode, string>> = {
+  local: UI_MESSAGES.connectionLocal,
+  remote: UI_MESSAGES.connectionRemote,
+};
+
+const CONNECTION_STATE_MESSAGES: Readonly<Record<RelayConnectionState, string>> = {
+  connecting: UI_MESSAGES.connectionStateConnecting,
+  open: UI_MESSAGES.connectionStateOpen,
+  reconnecting: UI_MESSAGES.connectionStateReconnecting,
+  unauthorized: UI_MESSAGES.connectionStateUnauthorized,
+  "not-configured": UI_MESSAGES.connectionStateNotConfigured,
+};
+
+const CONNECTION_FAILURE_MESSAGES: Readonly<Record<ConnectionFailure, string>> = {
+  "connection-invalid-url": UI_MESSAGES.connectionInvalidUrl,
+  "connection-invalid-token": UI_MESSAGES.connectionInvalidToken,
+  "connection-local-unsupported": UI_MESSAGES.connectionLocalUnsupported,
+  "connection-io": UI_MESSAGES.connectionIo,
+  "local-relay-failed": UI_MESSAGES.connectionLocalFailed,
+};
+
+const LOCAL_CONNECTION: ConnectionConfig = { mode: "local", url: "", token: "" };
+
+const CONNECTION_MODE_ATTRIBUTE = "data-connection-mode";
+
+const OUTSIDE_SETTINGS_FORM: readonly SettingsTabId[] = ["weather", "connection"];
 
 const weatherOf = (place: PlaceCandidate): Settings["weather"] => ({ latitude: place.latitude, longitude: place.longitude, cityLabel: place.label });
 
@@ -703,7 +743,14 @@ const showSettingsTab = (frame: ParentNode, selected: SettingsTabId): void => {
     button?.setAttribute("tabindex", tab === selected ? "0" : "-1");
     frame.querySelector(marked(tabpanelMark(tab)))?.toggleAttribute("hidden", tab !== selected);
   }
-  frame.querySelector('.settings-form button[name="save"]')?.toggleAttribute("hidden", selected === "weather");
+  frame.querySelector('.settings-form button[name="save"]')?.toggleAttribute("hidden", OUTSIDE_SETTINGS_FORM.includes(selected));
+};
+
+const syncConnectionMode = (frame: ParentNode): void => {
+  const mode = frame.querySelector<HTMLSelectElement>(marked(UI_MARKS.connectionMode))?.value ?? null;
+  for (const element of frame.querySelectorAll(`[${CONNECTION_MODE_ATTRIBUTE}]`)) {
+    element.toggleAttribute("hidden", element.getAttribute(CONNECTION_MODE_ATTRIBUTE) !== mode);
+  }
 };
 
 const selectedSettingsTab = (frame: ParentNode): SettingsTabId | null => {
@@ -714,6 +761,7 @@ const selectedSettingsTab = (frame: ParentNode): SettingsTabId | null => {
 export const syncSettingsPanel = (frame: ParentNode): void => {
   const selected = selectedSettingsTab(frame);
   if (selected !== null) showSettingsTab(frame, selected);
+  syncConnectionMode(frame);
   const engine = frame.querySelector<HTMLSelectElement>(marked(UI_MARKS.ttsEngineSelect))?.value ?? null;
   for (const element of frame.querySelectorAll(`[${ENGINE_ATTRIBUTE}]`)) element.toggleAttribute("hidden", element.getAttribute(ENGINE_ATTRIBUTE) !== engine);
   const test = frame.querySelector<HTMLButtonElement>(marked(UI_MARKS.ttsTest));
@@ -768,6 +816,54 @@ const voiceTestText = (state: VoiceTestState): string => {
     case "save-failed":
       return UI_MESSAGES.ttsTestSaveFailed;
   }
+};
+
+const connectionStatusText = (connection: LocalPanelView["connection"]): string =>
+  connection.error === null ? CONNECTION_STATE_MESSAGES[connection.state] : CONNECTION_FAILURE_MESSAGES[connection.error];
+
+const forConnectionMode = <T extends HTMLElement>(mode: ConnectionMode, selected: ConnectionMode, element: T): T => {
+  element.setAttribute(CONNECTION_MODE_ATTRIBUTE, mode);
+  element.toggleAttribute("hidden", mode !== selected);
+  return element;
+};
+
+const connectionForm = (connection: LocalPanelView["connection"], actions: LocalPanelActions): HTMLFormElement => {
+  const modes = CONNECTION_MODES.filter((mode) => mode === "remote" || connection.localSupported);
+  const saved = connection.config?.mode ?? "local";
+  const selected = modes.find((mode) => mode === saved) ?? "remote";
+  const mode = make(
+    "select",
+    { name: UI_MARKS.connectionMode, [UI_ATTRIBUTE]: UI_MARKS.connectionMode },
+    modes.map((value) => make("option", value === selected ? { value, selected: "" } : { value }, [CONNECTION_MODE_LABELS[value]])),
+  );
+  const url = make("input", {
+    type: "text",
+    name: UI_MARKS.connectionUrl,
+    [UI_ATTRIBUTE]: UI_MARKS.connectionUrl,
+    inputmode: "url",
+    autocomplete: "off",
+    spellcheck: "false",
+    value: connection.config?.url ?? "",
+  });
+  const token = make("input", { type: "password", name: UI_MARKS.connectionToken, [UI_ATTRIBUTE]: UI_MARKS.connectionToken, autocomplete: "off" });
+  // value 属性に置くと、トークンが DOM の直列化（outerHTML）に残るため、属性でなく入力の値だけに入れる
+  token.setRangeText(connection.config?.token ?? "");
+  const save = make("button", { type: "submit", [UI_ATTRIBUTE]: UI_MARKS.connectionSave }, [UI_MESSAGES.connectionSave]);
+  const status = make("p", { class: "field-hint connection-status", role: "status", [UI_ATTRIBUTE]: UI_MARKS.connectionStatus }, [connectionStatusText(connection)]);
+  const form = make("form", { class: "panel-form connection-form", [UI_ATTRIBUTE]: UI_MARKS.connectionForm, novalidate: "" }, [
+    status,
+    labeled(LABELS.connectionMode, mode),
+    forConnectionMode("remote", selected, labeled(UI_MESSAGES.connectionUrl, url)),
+    forConnectionMode("remote", selected, labeled(UI_MESSAGES.connectionToken, token)),
+    save,
+  ]);
+  mode.addEventListener("change", () => syncConnectionMode(form));
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const picked = modes.find((value) => value === mode.value) ?? selected;
+    actions.saveConnection(picked === "local" ? LOCAL_CONNECTION : { mode: picked, url: url.value.trim(), token: token.value.trim() });
+  });
+  return form;
 };
 
 const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): LocalPanelContent => {
@@ -854,7 +950,7 @@ const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): LocalP
   engine.addEventListener("change", () => sync(engine));
 
   const save = button("save", LABELS.save, "submit");
-  save.toggleAttribute("hidden", selected === "weather");
+  save.toggleAttribute("hidden", OUTSIDE_SETTINGS_FORM.includes(selected));
   const form = make("form", { class: "panel-form settings-form", novalidate: "" }, [
     tabpanel("voice", selected, [
       make("label", { class: "field-inline" }, [voiceEnabled, LABELS.voiceEnabled]),
@@ -907,7 +1003,12 @@ const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): LocalP
   hideWindow.addEventListener("click", () => actions.hideWindow());
   return {
     heading: settingsTabs(selected, choose),
-    body: [tabpanel("weather", selected, [placeSection(current, view.postal, actions)]), form, tabpanel("connection", selected, []), hideWindow],
+    body: [
+      tabpanel("weather", selected, [placeSection(current, view.postal, actions)]),
+      form,
+      tabpanel("connection", selected, [connectionForm(view.connection, actions)]),
+      hideWindow,
+    ],
   };
 };
 

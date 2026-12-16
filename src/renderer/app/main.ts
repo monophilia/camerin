@@ -1,6 +1,8 @@
 import { EMPTY_STORE, HUD_LAYOUT, LAUNCHER_ITEMS, STAGE_STATE, UI_ATTRIBUTE, UI_MARKS, UI_MESSAGES } from "../../contract/types";
 import type {
   AudioPort,
+  ConnectionConfig,
+  ConnectionFailure,
   McpInfo,
   OrcaLinkState,
   PanelId,
@@ -77,6 +79,8 @@ const VOICE_TEST_RUNNING: VoiceTestState = { phase: "running" };
 const VOICE_TEST_UNAVAILABLE: VoiceTestState = { phase: "unavailable" };
 
 const LOCKED_CONNECTIONS: readonly RelayConnectionState[] = ["not-configured", "unauthorized"];
+const CONNECTION_READ_THREW: Result<ConnectionConfig | null, ConnectionFailure> = { ok: false, code: "connection-io" };
+const CONNECTION_SAVE_THREW: Result<true, ConnectionFailure> = { ok: false, code: "connection-io" };
 
 const isOrcaPanel = (panel: PanelId): boolean => LAUNCHER_ITEMS[panel].group === "orca";
 
@@ -129,6 +133,9 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const modelNoticeCount = { current: 0 };
   const inFlight = new Map<string, Promise<boolean>>();
   const connection: { current: RelayConnectionState } = { current: "connecting" };
+  const connectionConfig: { current: ConnectionConfig | null } = { current: null };
+  const connectionReadFailure: { current: ConnectionFailure | null } = { current: null };
+  const connectionSaveFailure: { current: ConnectionFailure | null } = { current: null };
   const openSeen = { current: false };
   const liveStarted = { current: false };
   const pushedStore: { current: StoreData | null } = { current: null };
@@ -282,6 +289,17 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     }
   };
 
+  const loadConnection = async (): Promise<void> => {
+    const read = await platform.loadConnection().catch(() => CONNECTION_READ_THREW);
+    connectionConfig.current = read.ok ? read.value : null;
+    connectionReadFailure.current = read.ok ? null : read.code;
+  };
+
+  const connectionFailure = (): ConnectionFailure | null => {
+    const localFailed = connectionConfig.current?.mode === "local" && connection.current === "not-configured";
+    return connectionSaveFailure.current ?? connectionReadFailure.current ?? (localFailed ? "local-relay-failed" : null);
+  };
+
   const refreshNews = async (): Promise<void> => {
     try {
       const feeds = await api.newsRaw();
@@ -380,6 +398,9 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     testVoice: (voice) => {
       void testVoice(voice);
     },
+    saveConnection: (config) => {
+      void saveConnection(config);
+    },
   };
 
   const orcaActions: OrcaPanelActions = {
@@ -439,6 +460,12 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
             newsDetailOpen: newsDetailOpen.current,
             settingsTab: settingsTab.current,
             voiceTest: voiceTest.current,
+            connection: {
+              config: connectionConfig.current,
+              state: connection.current,
+              localSupported: platform.capabilities().localRelay,
+              error: connectionFailure(),
+            },
           },
           localActions,
         );
@@ -568,6 +595,16 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     if (outcome.save !== null) void savePlace(outcome.save);
   };
 
+  const saveConnection = async (config: ConnectionConfig): Promise<void> => {
+    const saved = await platform.saveConnection(config).catch(() => CONNECTION_SAVE_THREW);
+    connectionSaveFailure.current = saved.ok ? null : saved.code;
+    if (saved.ok) {
+      await loadConnection();
+      await deps.reconnect().catch(() => undefined);
+    }
+    redrawSettings();
+  };
+
   const locked = (): boolean => LOCKED_CONNECTIONS.includes(connection.current);
 
   const canOpen = (panel: PanelId): boolean => !locked() && (!isOrcaPanel(panel) || link.current === "connected");
@@ -584,6 +621,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     if (mine !== openTicket.current || !canOpen(panel)) return;
     widget.closePopover();
     ttsConsent.current = false;
+    connectionSaveFailure.current = null;
     resetPostal();
     resetVoiceTest();
     draw(panel, null);
@@ -717,6 +755,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
 
   const applyConnection = (): Promise<void> => {
     holdConnectionTab();
+    if (!locked()) redrawSettings();
     return openSeen.current ? goLive() : Promise.resolve();
   };
 
@@ -750,7 +789,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     if (frame !== null && shell.openedPanel() === "settings") refreshTtsInstall(frame, status, ttsConsent.current, localActions);
   });
 
-  const [snapshot] = await Promise.all([api.storeSnapshot(), loadTtsInstall()]);
+  const [snapshot] = await Promise.all([api.storeSnapshot(), loadTtsInstall(), loadConnection()]);
   store.current = pushedStore.current ?? (snapshot.ok ? snapshot.value : EMPTY_STORE);
 
   const launcher = createLauncher(deps.hudRoot, {
