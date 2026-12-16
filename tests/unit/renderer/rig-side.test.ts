@@ -49,6 +49,38 @@ const footDx = (id: string, frame: SideFrame): number => bottomCenterDx(partOf(i
 
 const maxAbs = (values: readonly number[]): number => Math.max(...values.map(Math.abs));
 
+const deformedVerticesOf = (part: SidePart, frame: SideFrame): readonly (readonly [number, number])[] => {
+  const { rest } = buildGridMesh(part.bounds, part.meshCols, part.meshRows);
+  const out = new Float32Array(rest.length);
+  deformSidePart(part, rig, rest, out, frame);
+  return Array.from({ length: rest.length / 2 }, (_, index) => [out[index * 2] ?? 0, out[index * 2 + 1] ?? 0]);
+};
+
+const centerPointAtRow = (part: SidePart, frame: SideFrame, row: number): readonly [number, number] => {
+  const index = row * (part.meshCols + 1) + Math.floor(part.meshCols / 2);
+  return deformedVerticesOf(part, frame)[index] ?? [Number.NaN, Number.NaN];
+};
+
+const segmentAngle = (from: readonly [number, number], to: readonly [number, number]): number =>
+  Math.atan2(-(to[0] - from[0]), to[1] - from[1]);
+
+const distanceBetween = (a: readonly [number, number], b: readonly [number, number]): number =>
+  Math.hypot(b[0] - a[0], b[1] - a[1]);
+
+const armElbowFlexAngle = (part: SidePart, frame: SideFrame): number => {
+  const upperAngle = segmentAngle(centerPointAtRow(part, frame, 1), centerPointAtRow(part, frame, 5));
+  const forearmAngle = segmentAngle(centerPointAtRow(part, frame, 7), centerPointAtRow(part, frame, part.meshRows));
+  return forearmAngle - upperAngle;
+};
+
+const kneeBendAngleAt = (frame: SideFrame): number => {
+  const thigh = partOf("side_thigh_near");
+  const shin = partOf("side_shin_near");
+  const thighAngle = segmentAngle(centerPointAtRow(thigh, frame, 1), centerPointAtRow(thigh, frame, thigh.meshRows - 1));
+  const shinAngle = segmentAngle(centerPointAtRow(shin, frame, 1), centerPointAtRow(shin, frame, shin.meshRows - 1));
+  return shinAngle - thighAngle;
+};
+
 const sideWithoutBend = (): SideRigJson => {
   const stripped = JSON.parse(JSON.stringify(modelJson.side), (key, value) => (key === "bend" ? undefined : value));
   if (!isSideRigJson(stripped)) throw new Error("bend を省いた side_rig が SideRigJson の形でない");
@@ -127,4 +159,92 @@ describe("横向きリグの変形", () => {
       ]).toEqual([0, 0, 1]);
     },
   );
+
+  it("tr-side-arm-elbow: 腕を前方へ振り出す時に肘が前方（負角）へ大きく曲がり、後引き時より屈曲が大きく、前腕長と肘の結合が保たれる", () => {
+    const arm = partOf("side_arm_near");
+    const forwardFrame: SideFrame = { ...STILL, breath: 0, walkAmp: 1, walkPhase: Math.PI / 2 };
+    const backwardFrame: SideFrame = { ...STILL, breath: 0, walkAmp: 1, walkPhase: (3 * Math.PI) / 2 };
+    const forwardFlex = armElbowFlexAngle(arm, forwardFrame);
+    const backwardFlex = armElbowFlexAngle(arm, backwardFrame);
+    const restForearmLen = distanceBetween(centerPointAtRow(arm, STILL, 7), centerPointAtRow(arm, STILL, arm.meshRows));
+    const forwardForearmLen = distanceBetween(
+      centerPointAtRow(arm, forwardFrame, 7),
+      centerPointAtRow(arm, forwardFrame, arm.meshRows),
+    );
+    const restElbowSpan = distanceBetween(centerPointAtRow(arm, STILL, 5), centerPointAtRow(arm, STILL, 7));
+    const forwardElbowSpan = distanceBetween(
+      centerPointAtRow(arm, forwardFrame, 5),
+      centerPointAtRow(arm, forwardFrame, 7),
+    );
+
+    expect(forwardFlex).toBeLessThan(-0.12);
+    expect(backwardFlex).toBeLessThanOrEqual(0.01);
+    expect(Math.abs(forwardFlex)).toBeGreaterThan(Math.abs(backwardFlex) * 1.8);
+    expect(Math.abs(forwardForearmLen - restForearmLen)).toBeLessThan(0.5);
+    expect(Math.abs(forwardElbowSpan - restElbowSpan)).toBeLessThan(3.0);
+  });
+
+  it("tr-side-knee-curve: 膝屈曲は全位相で非負であり、遊脚期にピーク屈曲を持ち、接地直後に立脚終盤より大きいクッション屈曲がある", () => {
+    const samples = Array.from({ length: 32 }, (_, index) => {
+      const phase = (index / 32) * Math.PI * 2;
+      const frame: SideFrame = { ...STILL, breath: 0, walkAmp: 1, walkPhase: phase };
+      return { phase, bend: kneeBendAngleAt(frame) };
+    });
+    const minBend = Math.min(...samples.map(({ bend }) => bend));
+    const swingPeak = Math.max(
+      ...samples.filter(({ phase }) => phase > Math.PI / 2 && phase < (3 * Math.PI) / 2).map(({ bend }) => bend),
+    );
+    const stancePeak = Math.max(
+      ...samples.filter(({ phase }) => phase <= Math.PI / 2 || phase >= (3 * Math.PI) / 2).map(({ bend }) => bend),
+    );
+    const cushionBend = kneeBendAngleAt({ ...STILL, breath: 0, walkAmp: 1, walkPhase: 1.75 * Math.PI });
+    const pushOffPrepBend = kneeBendAngleAt({ ...STILL, breath: 0, walkAmp: 1, walkPhase: 0.25 * Math.PI });
+
+    expect(minBend).toBeGreaterThanOrEqual(-1e-6);
+    expect(swingPeak).toBeGreaterThan(0.35);
+    expect(swingPeak).toBeGreaterThan(stancePeak * 2.5);
+    expect(cushionBend).toBeGreaterThan(pushOffPrepBend + 0.02);
+  });
+
+  it("tr-side-walk-bob: 歩行時は 2*walkPhase 周期の上下動が胴体・脚・頭に一貫して乗り、走行時は通常歩行より振幅が大きく、膝関節が分離しない", () => {
+    const phases = [0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2] as const;
+    const torso = partOf("side_torso");
+    const thigh = partOf("side_thigh_near");
+    const shin = partOf("side_shin_near");
+    const head = partOf("side_head_face");
+    const walkFrameAt = (walkPhase: number, isRun = false): SideFrame => ({
+      ...STILL,
+      breath: 0,
+      walkAmp: 1,
+      walkPhase,
+      isRun,
+    });
+    const torsoYs = phases.map((phase) => centerPointAtRow(torso, walkFrameAt(phase), torso.meshRows)[1]);
+    const headYs = phases.map((phase) => centerPointAtRow(head, walkFrameAt(phase), 0)[1]);
+    const thighYs = phases.map((phase) => centerPointAtRow(thigh, walkFrameAt(phase), 0)[1]);
+    const walkBobAmp = ((torsoYs[1] ?? 0) - (torsoYs[0] ?? 0)) / 2;
+    const runBobAmp =
+      (centerPointAtRow(torso, walkFrameAt(Math.PI / 2, true), torso.meshRows)[1] -
+        centerPointAtRow(torso, walkFrameAt(0, true), torso.meshRows)[1]) /
+      2;
+    const restKneeGap = distanceBetween(
+      centerPointAtRow(thigh, STILL, thigh.meshRows),
+      centerPointAtRow(shin, STILL, 0),
+    );
+    const walkKneeGap = distanceBetween(
+      centerPointAtRow(thigh, walkFrameAt(Math.PI / 2), thigh.meshRows),
+      centerPointAtRow(shin, walkFrameAt(Math.PI / 2), 0),
+    );
+
+    expect(torsoYs[0]).toBeCloseTo(torsoYs[2] ?? Number.NaN, 3);
+    expect(torsoYs[1]).toBeCloseTo(torsoYs[3] ?? Number.NaN, 3);
+    expect(torsoYs[1]).toBeGreaterThan(torsoYs[0] ?? Number.NaN);
+    expect(headYs[1]).toBeGreaterThan(headYs[0] ?? Number.NaN);
+    expect(thighYs[1]).toBeGreaterThan(thighYs[0] ?? Number.NaN);
+    expect(walkBobAmp).toBeGreaterThanOrEqual(2.5);
+    expect(walkBobAmp).toBeLessThanOrEqual(3.5);
+    expect(runBobAmp).toBeGreaterThanOrEqual(5.0);
+    expect(runBobAmp).toBeLessThanOrEqual(6.5);
+    expect(Math.abs(walkKneeGap - restKneeGap)).toBeLessThan(1.5);
+  });
 });
