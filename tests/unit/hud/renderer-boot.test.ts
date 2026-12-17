@@ -629,15 +629,23 @@ const createApi = (
     },
     newsRaw: async () => {
       calls.newsRaw += 1;
+      await gates.get("news-raw");
       return { ok: true, value: [{ url: "https://example.com/feed", xml: RSS }] };
     },
     mcpInfo: async () => {
       calls.mcpInfo += 1;
-      return { ok: true, value: mcp.current };
+      const value = mcp.current;
+      await gates.get("mcp-info");
+      return { ok: true, value };
     },
-    mcpRegenerateToken: async () => ({ ok: true, value: mcp.current }),
+    mcpRegenerateToken: async () => {
+      const value = mcp.current;
+      await gates.get("mcp-regenerate");
+      return { ok: true, value };
+    },
     clientReady: async () => {
       calls.clientReady += 1;
+      await gates.get("client-ready");
       return gating.clientReadyFails === true ? { ok: false, code: "relay-unreachable" } : { ok: true, value: { link: initial.link } };
     },
     orcaSendChat: async (request) => {
@@ -3086,6 +3094,138 @@ describe("renderer の組み立て: 接続のタブ", () => {
     api.emit.connection("open");
     await sleep(20);
     expect({ before, after: api.calls.newsRaw }).toEqual({ before: 1, after: 2 });
+  });
+
+  describe("保存をまたいだ HTTP の結果", () => {
+    const SAVED_REMOTE = { savedConnection: { ok: true, value: REMOTE_CONNECTION } } as const;
+    const OLD_MCP: McpInfo = { state: "listening", url: "http://192.168.0.120:47821/mcp", token: "token-old" };
+    const CHIYODA: readonly PlaceCandidate[] = [{ prefecture: "東京都", label: "千代田区千代田", latitude: 35.69, longitude: 139.75 }];
+    const withMcpEnabled = (store: StoreData): StoreData => ({ ...store, settings: { ...store.settings, mcp: { enabled: true } } });
+    const clickRegenerate = (): void => {
+      document.querySelector<HTMLElement>('[name="token-regenerate"]')?.click();
+    };
+
+    const switchServer = async (api: ReturnType<typeof launch>["api"]): Promise<void> => {
+      click(settingsTab("connection"));
+      await submitConnection(NEXT_REMOTE);
+      api.emit.connection("open");
+      await sleep(20);
+    };
+
+    it("ニュースの取得の途中で接続の設定を保存すると、前のサーバーから届いたニュースを保存データへ入れない", async () => {
+      const news = gate();
+      const { api } = await boot(SAVED_REMOTE);
+      api.gates.set("news-raw", news.promise);
+      click("launcher:news");
+      await sleep(20);
+      api.gates.delete("news-raw");
+      click("launcher:settings");
+      await sleep(20);
+      await switchServer(api);
+      news.open();
+      await sleep(20);
+      expect(api.mutations.filter((mutation) => mutation.op === "news.ingest-rss")).toEqual([]);
+    });
+
+    it("MCP の情報の取得の途中で接続の設定を保存すると、前のサーバーが返した MCP の情報で、新しいサーバーから読み直した情報を上書きしない", async () => {
+      const info = gate();
+      const { api } = await boot(SAVED_REMOTE);
+      click("launcher:settings");
+      await sleep(20);
+      api.mcp.current = OLD_MCP;
+      api.gates.set("mcp-info", info.promise);
+      api.emit.store(withMcpEnabled(EMPTY_STORE));
+      await sleep(20);
+      api.gates.delete("mcp-info");
+      api.mcp.current = NEXT_MCP;
+      await switchServer(api);
+      info.open();
+      await sleep(20);
+      api.emit.store(withFraming(withMcpEnabled(EMPTY_STORE), "chest"));
+      await sleep(20);
+      expect(mcpUrl()).toBe(NEXT_MCP.url);
+    });
+
+    it("トークンの再発行の途中で接続の設定を保存すると、前のサーバーが返した MCP の情報で、新しいサーバーから読み直した情報を上書きしない", async () => {
+      const renewed = gate();
+      const { api } = await boot(SAVED_REMOTE);
+      click("launcher:settings");
+      await sleep(20);
+      click(settingsTab("mcp"));
+      api.mcp.current = OLD_MCP;
+      api.gates.set("mcp-regenerate", renewed.promise);
+      clickRegenerate();
+      clickRegenerate();
+      await sleep(20);
+      api.gates.delete("mcp-regenerate");
+      api.mcp.current = NEXT_MCP;
+      await switchServer(api);
+      renewed.open();
+      await sleep(20);
+      api.emit.store(withFraming(EMPTY_STORE, "chest"));
+      await sleep(20);
+      expect(mcpUrl()).toBe(NEXT_MCP.url);
+    });
+
+    it("clientReady の途中で接続の設定を保存すると、前のサーバーが返した接続の状態ではなく、新しいサーバーの hello の接続の状態で Orca の UI を出し分ける", async () => {
+      const ready = gate();
+      const harness = launch({ ...SAVED_REMOTE, store: ORCA_STORE, link: "connected" });
+      harness.api.gates.set("client-ready", ready.promise);
+      await sleep(20);
+      click("launcher:settings");
+      await sleep(20);
+      click(settingsTab("connection"));
+      await submitConnection(NEXT_REMOTE);
+      harness.api.emit.link("disconnected");
+      harness.api.emit.connection("open");
+      await sleep(20);
+      ready.open();
+      await harness.booted;
+      await sleep(20);
+      expect({ clientReady: harness.api.calls.clientReady, orca: marks().filter((shown) => orcaMarks.includes(shown)) }).toEqual({ clientReady: 1, orca: [] });
+    });
+
+    it("郵便番号の検索の途中で接続の設定を保存すると、前のサーバーで引いた地点を新しいサーバーへ保存しない", async () => {
+      const lookup = gate();
+      const { api } = await boot(SAVED_REMOTE);
+      click("launcher:settings");
+      await sleep(20);
+      api.postal.reply.current = { ok: true, value: CHIYODA };
+      api.gates.set("place-lookup-postal", lookup.promise);
+      fill(mark<HTMLInputElement>(UI_MARKS.postalInput), "1000001");
+      mark<HTMLInputElement>(UI_MARKS.postalInput)?.form?.requestSubmit();
+      await sleep(20);
+      await switchServer(api);
+      lookup.open();
+      await sleep(20);
+      expect({ lookups: api.postal.lookups.length, saved: settingsUpdates(api.mutations) }).toEqual({ lookups: 1, saved: [] });
+    });
+
+    it("モデルの一覧の取得の途中で接続の設定を保存すると、前のサーバーの一覧で、新しいサーバーの一覧から決めた描くモデルを上書きしない", async () => {
+      const list = gate();
+      const held: { current: Promise<void> | undefined } = { current: undefined };
+      const catalog: { current: ModelCatalog } = { current: { entries: [DEFAULT_ENTRY], userDir: "/data/models" } };
+      const { api, stage } = await boot({
+        ...SAVED_REMOTE,
+        store: withModel(EMPTY_STORE, MINI_REF),
+        models: async () => {
+          const value = catalog.current;
+          await held.current;
+          return { ok: true, value };
+        },
+      });
+      click("launcher:settings");
+      await sleep(20);
+      held.current = list.promise;
+      click(UI_MARKS.modelReload);
+      await sleep(20);
+      held.current = undefined;
+      catalog.current = MODEL_CATALOG;
+      await switchServer(api);
+      list.open();
+      await sleep(20);
+      expect({ modelList: api.calls.modelList, loads: stage.modelLoads.map((source) => source.rootUrl) }).toEqual({ modelList: 3, loads: [MINI_ENTRY.rootUrl] });
+    });
   });
 });
 
