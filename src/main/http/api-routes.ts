@@ -59,7 +59,7 @@ const invalid = (c: Context) => c.json(INVALID, 400);
 export const createApiRoutes = (deps: RelayApiDeps) =>
   new Hono()
     .onError((_error, c) => {
-      deps.logger.error("relay-route-failed", { route: routePath(c, -1) });
+      deps.logger.error("relay-route-failed", { route: routePath(c) });
       return c.json(INTERNAL, 500);
     })
     .use("*", async (c, next) => {

@@ -8,7 +8,7 @@ import { createNodeWebSocket } from "@hono/node-ws";
 import { Hono } from "hono";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { MCP, MODEL_CATALOG, RELAY, RELAY_ROUTES } from "../../src/contract/types";
-import type { Logger } from "../../src/contract/types";
+import type { LogFields, Logger } from "../../src/contract/types";
 import { createAssetFiles } from "../../src/main/adapters/asset-files";
 import { createFileStore } from "../../src/main/adapters/file-store";
 import { createMcpHandler } from "../../src/main/adapters/mcp-server";
@@ -212,4 +212,30 @@ describe("createRelayApp: 経路ごとの認証", () => {
       expect(reply).toEqual(expected);
     },
   );
+});
+
+describe("createRelayApp: API の失敗のログ", () => {
+  it("tr-rpc-failure: webRoot が在る中継でも、GET の経路の service が投げると、その経路の path を relay-route-failed に書く", async () => {
+    const logged: { readonly event: string; readonly fields: LogFields }[] = [];
+    const logger: Logger = {
+      info: () => undefined,
+      error: (event, fields) => {
+        logged.push({ event, fields });
+      },
+    };
+    const { upgradeWebSocket } = createNodeWebSocket({ app: new Hono() });
+    const app = createRelayApp({
+      auth: { allowedHosts: [HOST], clientToken: () => CLIENT_TOKEN, mcpToken: () => MCP_TOKEN, tokenMatches, secretEquals, logger: SILENT },
+      api: { ...storeOnlyApi({ snapshot: unused, mutate: unused }), logger },
+      events: { upgradeWebSocket, hub: createClientHub(), hello: () => ({ type: "link-changed", link: "disconnected" }), newId: () => "id" },
+      assets: { model: async () => null, background: async () => null },
+      mcp: { enabled: () => false, handler: async () => new Response(null, { status: 500 }) },
+      web: async () => null,
+    });
+
+    const res = await app.request(`http://${HOST}${RELAY_ROUTES.storeSnapshot.path}`, { headers: { host: HOST, ...bearer(CLIENT_TOKEN) } });
+
+    expect(res.status).toBe(500);
+    expect(logged).toEqual([{ event: "relay-route-failed", fields: { route: RELAY_ROUTES.storeSnapshot.path } }]);
+  });
 });
