@@ -64,16 +64,17 @@ describe("relay auth: bearer", () => {
     { name: "トークンだけ", protocol: `${RELAY.wsTokenProtocolPrefix}${CLIENT_TOKEN}` },
     { name: "違うトークン", protocol: `${RELAY.wsProtocol}, ${RELAY.wsTokenProtocolPrefix}wrong` },
     { name: "MCP のトークン", protocol: `${RELAY.wsProtocol}, ${RELAY.wsTokenProtocolPrefix}${MCP_TOKEN}` },
+    { name: "正しいトークンを camerin.v1 より先に並べた要求", protocol: `${RELAY.wsTokenProtocolPrefix}${CLIENT_TOKEN},${RELAY.wsProtocol}` },
   ])("tr-auth-bearer: clientSocket は $name を 401 で止める", async ({ protocol }) => {
     const res = await get("/ws/events", protocol === undefined ? { host: HOST } : { host: HOST, "sec-websocket-protocol": protocol });
 
     expect([res.status, res.headers.get("www-authenticate")]).toEqual([401, "Bearer"]);
   });
 
-  it("tr-auth-bearer: clientSocket はプロトコルと正しいトークンが揃う時だけ通す", async () => {
+  it("tr-auth-bearer: clientSocket は先頭の camerin.v1 と正しいトークンが揃う時だけ通す", async () => {
     const res = await get("/ws/events", {
       host: HOST,
-      "sec-websocket-protocol": `${RELAY.wsTokenProtocolPrefix}${CLIENT_TOKEN},${RELAY.wsProtocol}`,
+      "sec-websocket-protocol": `${RELAY.wsProtocol},${RELAY.wsTokenProtocolPrefix}${CLIENT_TOKEN}`,
     });
 
     expect(res.status).toBe(200);

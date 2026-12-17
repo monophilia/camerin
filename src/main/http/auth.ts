@@ -36,7 +36,7 @@ export const createAuthGuards = (deps: AuthDeps): AuthGuards => {
       const values = (c.req.header("sec-websocket-protocol") ?? "").split(",").map((value) => value.trim());
       const token = values.find((value) => value.startsWith(RELAY.wsTokenProtocolPrefix));
       const accepted =
-        values.includes(RELAY.wsProtocol) &&
+        values[0] === RELAY.wsProtocol &&
         token !== undefined &&
         deps.secretEquals(token.slice(RELAY.wsTokenProtocolPrefix.length), deps.clientToken());
       return accepted ? next() : Promise.resolve(unauthorized());
