@@ -78,6 +78,7 @@ const storeOnlyApi = (store: RelayApiDeps["store"]): RelayApiDeps => ({
   models: { list: unused },
   clientReady: unused,
   audio: { toMeta: unused, get: unused },
+  logger: SILENT,
 });
 
 const startRelayServer = async (): Promise<number> => {

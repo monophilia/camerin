@@ -324,6 +324,7 @@ export const startRelay = async (config: RelayConfig): Promise<{ stop(): Promise
           return { link: link.state() };
         },
         audio,
+        logger,
       },
       events: {
         upgradeWebSocket,

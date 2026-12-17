@@ -110,6 +110,7 @@ const relayApp = (overrides: Partial<RelayApiDeps> = {}) =>
     models: { list: async () => CATALOG },
     clientReady: () => ({ presence: { mode: "manual", intent: "attentive", onBattery: false }, link: "connected" }),
     audio: { toMeta: () => META, get: (id) => (id === "u/1" ? WAV : null) },
+    logger: { info: () => undefined, error: () => undefined },
     ...overrides,
   });
 
