@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { HUD_LAYOUT, LAUNCHER, LIST_GLASS, UI_ATTRIBUTE, UI_MARKS } from "../../../src/contract/types";
+import { HUD_LAYOUT, LAUNCHER, LIST_GLASS, PANE_STATE, UI_ATTRIBUTE, UI_MARKS } from "../../../src/contract/types";
 
 const CSS_PATH = resolve(dirname(fileURLToPath(import.meta.url)), "../../../src/renderer/hud/hud.css");
 
@@ -27,11 +27,23 @@ const BUBBLE_BOTTOM_MAX = "22vh";
 const ERROR_LABEL = '.task-row[data-state="failed"] .task-state, .notice-row[data-kind="error"] .notice-kind';
 const WIDE_QUERY = `(min-width: ${HUD_LAYOUT.narrowBelowPx}px)`;
 const LIST_ROWS = ".news-item, .chat-select, .notice-select, .task-row, .schedule-row, .todo-row";
-const FAB_DESKTOP_BOTTOM_PX = 18;
 const FAB_NARROW_BOTTOM_PX = 16;
-const STACK_EDGE_PX = 16;
-const STACK_MIN_WIDTH_PX = 320;
-const STACK_MAX_WIDTH_PX = 640;
+const STACK_WIDE_MAX_WIDTH_PX = 560;
+const STACK_WIDE_MARGIN_PX = 32;
+const SPLIT_LAYOUT = '.split[data-layout="split"]';
+const SPLIT_STACKED = '.split[data-layout="stacked"]';
+const PANE = `[${UI_ATTRIBUTE}="${UI_MARKS.workspacePane}"]`;
+const PANE_TOGGLE = `[${UI_ATTRIBUTE}="${UI_MARKS.paneToggle}"]`;
+const PANE_TABS = `[${UI_ATTRIBUTE}="${UI_MARKS.paneTabs}"]`;
+const PANE_SLOT = `[${UI_ATTRIBUTE}="${UI_MARKS.paneSlot}"]`;
+const PANE_OPEN = `html[${PANE_STATE.attribute}="${PANE_STATE.open}"]`;
+const PANE_CLOSED = `html[${PANE_STATE.attribute}="${PANE_STATE.closed}"]`;
+const DOCKED_PANEL = `[${UI_ATTRIBUTE}="${UI_MARKS.panel}"][data-docked]`;
+const OPEN_COMPACT_QUERY = `(min-width: ${HUD_LAYOUT.narrowBelowPx}px) and (max-width: ${HUD_LAYOUT.workspacePane.openCompactBelowPx - 1}px)`;
+const OPEN_TIGHT_QUERY = `(min-width: ${HUD_LAYOUT.narrowBelowPx}px) and (max-width: ${HUD_LAYOUT.workspacePane.openTightBelowPx - 1}px)`;
+const COMPACT_VARIABLES = ["--top-h", "--top-date-size", "--top-icon-size", "--top-weather-pad", "--top-pill-pad", "--bubble-size"] as const;
+const TIGHT_VARIABLES = ["--top-h", "--top-time-size", "--top-date-size", "--top-icon-size", "--top-weather-pad", "--top-pill-pad", "--bubble-size"] as const;
+const WEATHER_TEXT = [".weather-condition", ".weather-city"].map((part) => `${PANE_OPEN} [${UI_ATTRIBUTE}="weather-widget"] ${part}`).join(", ");
 
 type Block = { readonly head: string; readonly body: string };
 type Rule = { readonly media: string | null; readonly selector: string; readonly declarations: Readonly<Record<string, string>> };
@@ -131,7 +143,7 @@ describe("hud css", () => {
       edge: `${edgePx}px`,
       gap: `${gapPx}px`,
       bubbleGap: `${bubbleGapPx}px`,
-      edges: ["var(--top-edge)", "var(--top-edge)", "var(--top-edge)"],
+      edges: ["var(--top-edge)", "calc(var(--stage-left) + var(--top-edge))", "var(--top-edge)"],
       columnGap: "var(--top-gap)",
       columns: ["2", "3", "4", "5"],
       voiceSize: ["var(--top-h)", "var(--top-h)", "50%"],
@@ -240,20 +252,19 @@ describe("hud css", () => {
     ]);
   });
 
-  it("th-css-bottom: item スタックはチャット欄のすぐ上から始まり、1120px 以上は中央、768px 以上 1120px 未満は左 16px から右端がパネルの左端より 12px 以上左に収まる幅、768px 未満は左右いっぱい", () => {
-    const { widthPx, rightPx, clearancePx } = HUD_LAYOUT.panel;
+  it("th-css-bottom: item スタックはチャット欄のすぐ上から始まり、ステージの中央に置き、768px 以上はステージの幅に収まる幅、768px 未満は左右いっぱい。768px 以上 1120px 未満の左寄せの規則は無い", () => {
     const stack = (property: string, media: string | null = null): string | null => declaration(ITEM_STACK, property, media);
     expect({
       bottom: stack("bottom"),
       centered: [stack("left"), stack("transform")],
-      centeredWidth: stack("width"),
-      mid: [stack("left", MID_QUERY), stack("width", MID_QUERY), stack("transform", MID_QUERY)],
+      wideWidth: stack("width", WIDE_QUERY),
+      midRules: rules.filter((rule) => rule.media === MID_QUERY && rule.selector === ITEM_STACK).length,
       narrowWidth: stack("width", NARROW_QUERY),
     }).toEqual({
       bottom: "max(12px, env(safe-area-inset-bottom), var(--bar-inset))",
-      centered: ["50%", "translateX(-50%)"],
-      centeredWidth: `min(${STACK_MAX_WIDTH_PX}px, max(${STACK_MIN_WIDTH_PX}px, 100vw - ${2 * (widthPx + rightPx + clearancePx)}px))`,
-      mid: [`${STACK_EDGE_PX}px`, `min(${STACK_MAX_WIDTH_PX}px, 100vw - ${STACK_EDGE_PX}px - ${widthPx}px - ${rightPx}px - ${clearancePx}px)`, "none"],
+      centered: ["calc(var(--stage-left) + (100vw - var(--stage-left)) / 2)", "translateX(-50%)"],
+      wideWidth: `min(${STACK_WIDE_MAX_WIDTH_PX}px, calc(100vw - var(--stage-left) - ${STACK_WIDE_MARGIN_PX}px))`,
+      midRules: 0,
       narrowWidth: "calc(100vw - 20px)",
     });
   });
@@ -304,24 +315,20 @@ describe("hud css", () => {
     expect(declaration(HANDLE, "bottom")?.includes("--fab-lift")).toBe(false);
   });
 
-  it("th-css-bottom: 768px 未満のシートは幕つきで下端がチャット欄の上に収まり、チャット欄はシートの幕より手前。768px 以上のパネルは右下のボタンとチャット欄の上に開く", () => {
+  it("th-css-bottom: 768px 未満のシートは幕つきで下端がチャット欄の上に収まり、チャット欄はシートの幕より手前。ペインに入れたパネルは固定の位置を持たず、ペインの枠を埋める", () => {
     const zOf = (selector: string, media: string | null): number => Number.parseInt(declaration(selector, "z-index", media) ?? "", 10);
-    const { heightPx, bottomPx } = HUD_LAYOUT.chatBar;
-    const desktopPanelBottom = Number.parseFloat(declaration(PANEL, "bottom") ?? "");
     expect({
       sheetBottomUsesBar: declaration(PANEL, "bottom", NARROW_QUERY)?.includes("var(--bar-inset)"),
       sheetShowsBackdrop: declaration(PANEL_BACKDROP, "display", NARROW_QUERY),
       barAboveBackdrop: zOf(CHAT_BAR, NARROW_QUERY) > zOf(PANEL_BACKDROP, NARROW_QUERY),
       sheetAboveBackdrop: zOf(PANEL, NARROW_QUERY) > zOf(PANEL_BACKDROP, NARROW_QUERY),
-      panelAboveFab: desktopPanelBottom >= FAB_DESKTOP_BOTTOM_PX + HUD_LAYOUT.fab.desktopSizePx,
-      panelAboveBar: desktopPanelBottom >= bottomPx + heightPx,
+      docked: ["position", "flex", "width", "height", "max-height", "min-height"].map((property) => declaration(DOCKED_PANEL, property)),
     }).toEqual({
       sheetBottomUsesBar: true,
       sheetShowsBackdrop: "block",
       barAboveBackdrop: true,
       sheetAboveBackdrop: true,
-      panelAboveFab: true,
-      panelAboveBar: true,
+      docked: ["static", "1 1 auto", "auto", "auto", "none", "0"],
     });
   });
 
@@ -337,13 +344,13 @@ describe("hud css", () => {
     });
   });
 
-  it("th-split-css: 768px 以上で [data-split] の枠は右 20px・下 86px で幅 min(960px, 100vw - 40px)・高さ min(640px, 100dvh - 86px - max(84px, 吹き出しの下端の最大値 22vh + 吹き出しの間))、.split は 320px と 1fr の 2 列でペインは縦に流れる。チャットの右ペインは縦の flex で、会話の履歴が残りの高さを使って流れ、送信のフォームは下で縮まない。767px 以下では詳細を出していない時 .split-detail を隠し、会話の履歴は 200px で切る", () => {
-    const { maxWidthPx, maxHeightPx, listWidthPx, bottomPx, rightPx, topClearancePx } = HUD_LAYOUT.splitPanel;
+  it("th-split-css: 768px 以上で [data-split] は固定の位置と大きさを持たず、.split[data-layout=split] は一覧 minmax(200px, 2fr)・詳細 3fr の 2 列、stacked は縦の flex で、ペインは縦に流れる。チャットの右ペインは縦の flex で、会話の履歴が残りの高さを使って流れ、送信のフォームは下で縮まない。767px 以下では詳細を出していない時 .split-detail を隠し、会話の履歴は 200px で切る", () => {
     const wide = (selector: string, property: string): string | null => declaration(selector, property, WIDE_QUERY);
     const wideOf = (selector: string, properties: readonly string[]): readonly (string | null)[] => properties.map((property) => wide(selector, property));
     expect({
       frame: ["right", "bottom", "width", "height"].map((property) => wide("[data-split]", property)),
-      columns: [wide(".split", "display"), wide(".split", "grid-template-columns")],
+      columns: [declaration(SPLIT_LAYOUT, "display"), declaration(SPLIT_LAYOUT, "grid-template-columns"), declaration(SPLIT_LAYOUT, "height")],
+      stacked: [declaration(SPLIT_STACKED, "display"), declaration(SPLIT_STACKED, "flex-direction"), declaration(SPLIT_STACKED, "height")],
       scroll: wide(".split-list, .split-detail", "overflow-y"),
       chatPane: {
         pane: wideOf('[data-split][data-panel="chat"] .split-detail', ["display", "flex-direction"]),
@@ -358,13 +365,9 @@ describe("hud css", () => {
       hiddenDetail: declaration('.split[data-detail="false"] .split-detail', "display", NARROW_QUERY),
       barRules: rules.filter((rule) => rule.selector === CHAT_BAR && rule.media === WIDE_QUERY).length,
     }).toEqual({
-      frame: [
-        `${rightPx}px`,
-        `${bottomPx}px`,
-        `min(${maxWidthPx}px, calc(100vw - ${2 * rightPx}px))`,
-        `min(${maxHeightPx}px, calc(100dvh - ${bottomPx}px - max(${topClearancePx}px, ${BUBBLE_BOTTOM_MAX} + var(--bubble-gap))))`,
-      ],
-      columns: ["grid", `${listWidthPx}px 1fr`],
+      frame: [null, null, null, null],
+      columns: ["grid", `minmax(${HUD_LAYOUT.workspacePane.listMinPx}px, 2fr) 3fr`, "100%"],
+      stacked: ["flex", "column", "100%"],
       scroll: "auto",
       chatPane: {
         pane: ["flex", "column"],
@@ -378,14 +381,9 @@ describe("hud css", () => {
     });
   });
 
-  it("th-split-css: 分割のパネルの枠は item スタックより手前、右下のボタンより後ろで、右下のボタンの上端より上に収まる", () => {
+  it("th-split-css: パネルの枠は item スタックより手前、右下のボタンより後ろ", () => {
     const z = (selector: string): number => Number.parseInt(declaration(selector, "z-index") ?? "", 10);
-    const bottom = Number.parseFloat(declaration(PANEL, "bottom") ?? "");
-    expect({
-      aboveStack: z(PANEL) > z(ITEM_STACK),
-      belowFab: z(PANEL) < z(HANDLE),
-      clearOfFab: bottom >= FAB_DESKTOP_BOTTOM_PX + HUD_LAYOUT.fab.desktopSizePx,
-    }).toEqual({ aboveStack: true, belowFab: true, clearOfFab: true });
+    expect({ aboveStack: z(PANEL) > z(ITEM_STACK), belowFab: z(PANEL) < z(HANDLE) }).toEqual({ aboveStack: true, belowFab: true });
   });
 
   it("th-css-detail-gap: ニュースと通知の詳細は、題・要約・反応の文・本文をそれぞれ 1 行に置き、タグ・種類・日時・item の番号を間を空けて並べる。通知の行の種類と題も間を空けて並べる", () => {
@@ -467,6 +465,90 @@ describe("hud css", () => {
       settings: "var(--glass-strong)",
       lighter: true,
       readable: true,
+    });
+  });
+
+  describe("th-hud-css-stage", () => {
+    const wide = (selector: string, property: string): string | null => declaration(selector, property, WIDE_QUERY);
+    const STAGE_CENTER = "calc(var(--stage-left) + (100vw - var(--stage-left)) / 2)";
+
+    it("768px 以上でペインを開くと、右半分がステージになり、ペインは左半分に収まりランチャーは消える", () => {
+      expect({
+        stageDefault: declaration(":root", "--stage-left"),
+        stageOpen: wide(PANE_OPEN, "--stage-left"),
+        canvas: ["top", "bottom", "left", "width"].map((property) => declaration('[data-ui="room-canvas"]', property)),
+        pane: ["position", "top", "bottom", "left", "width", "display", "flex-direction", "gap"].map((property) => wide(PANE, property)),
+        paneDefault: declaration(PANE, "display"),
+        paneClosed: wide(`${PANE_CLOSED} ${PANE}`, "display"),
+        launcher: wide(".launcher", "display"),
+      }).toEqual({
+        stageDefault: "0px",
+        stageOpen: "50vw",
+        canvas: ["0", "0", "var(--stage-left)", "calc(100vw - var(--stage-left))"],
+        pane: ["fixed", "var(--top-edge)", "var(--top-edge)", "var(--top-edge)", "calc(50vw - var(--top-edge) - 8px)", "flex", "column", "8px"],
+        paneDefault: "none",
+        paneClosed: "none",
+        launcher: "none",
+      });
+    });
+
+    it("767px 以下ではペインと畳むボタンを出さず、最上部の行・吹き出し・要確認のスタックはステージの基準で並ぶ", () => {
+      const shown = (selector: string): readonly (string | null)[] => [declaration(selector, "display"), declaration(selector, "display", NARROW_QUERY)];
+      expect({
+        pane: shown(PANE),
+        toggle: shown(PANE_TOGGLE),
+        topBarLeft: declaration(TOP_BAR, "left"),
+        bubble: [declaration(BUBBLE, "left"), declaration(BUBBLE, "width")],
+        stack: [declaration(ITEM_STACK, "left"), wide(ITEM_STACK, "width")],
+        stackList: wide(".stack-list", "max-height"),
+      }).toEqual({
+        pane: ["none", null],
+        toggle: ["none", null],
+        topBarLeft: "calc(var(--stage-left) + var(--top-edge))",
+        bubble: [STAGE_CENTER, "min(490px, calc(100vw - var(--stage-left) - 2 * var(--top-edge)))"],
+        stack: [STAGE_CENTER, "min(560px, calc(100vw - var(--stage-left) - 32px))"],
+        stackList: "min(22vh, 420px)",
+      });
+    });
+
+    it("ペインのタブの行・枠・畳むボタンの置き場所と、一覧・詳細の列", () => {
+      const tab = `${PANE_TABS} [role="tab"]`;
+      expect({
+        tabs: ["display", "flex-wrap", "gap", "padding-right", "background", "border", "backdrop-filter"].map((property) => declaration(PANE_TABS, property)),
+        selected: [declaration(`${tab}[aria-selected="true"]`, "background"), declaration(`${tab}[aria-selected="true"]`, "color")],
+        disabled: declaration(`${tab}:disabled`, "opacity"),
+        slot: ["flex", "min-height", "display"].map((property) => declaration(PANE_SLOT, property)),
+        toggleDefault: declaration(PANE_TOGGLE, "display"),
+        toggleBase: ["position", "z-index", "width", "height", "border-radius", "background"].map((property) => wide(PANE_TOGGLE, property)),
+        toggleOpen: ["top", "left"].map((property) => wide(`${PANE_OPEN} ${PANE_TOGGLE}`, property)),
+        toggleClosed: ["top", "left"].map((property) => wide(`${PANE_CLOSED} ${PANE_TOGGLE}`, property)),
+        cells: [".split-list, .split-detail"].flatMap((selector) => ["min-height", "overflow-y"].map((property) => wide(selector, property))),
+      }).toEqual({
+        tabs: ["flex", "wrap", "4px", "calc(var(--top-h) + 12px)", "var(--glass-bg)", "1px solid var(--glass-border)", "blur(14px)"],
+        selected: ["var(--accent-soft)", "var(--accent)"],
+        disabled: "0.45",
+        slot: ["1 1 auto", "0", "flex"],
+        toggleDefault: "none",
+        toggleBase: ["fixed", "31", "var(--top-h)", "var(--top-h)", "50%", "var(--glass-bg)"],
+        toggleOpen: ["calc(var(--top-edge) + 6px)", "calc(50vw - 8px - 6px - var(--top-h))"],
+        toggleClosed: ["var(--top-edge)", "var(--top-edge)"],
+        cells: ["0", "auto"],
+      });
+    });
+
+    it("ペインを開いた狭めの幅では、最上部の行の寸法が 767px 以下・599px 以下と同じ値になり、天気の文字を隠す", () => {
+      const sameAs = (media: string, query: string, names: readonly string[]): readonly (string | null)[] =>
+        names.map((name) => (declaration(PANE_OPEN, name, media) === declaration(":root", name, query) ? declaration(":root", name, query) : null));
+      expect({
+        compact: sameAs(OPEN_COMPACT_QUERY, NARROW_QUERY, COMPACT_VARIABLES),
+        tight: sameAs(OPEN_TIGHT_QUERY, TIGHT_QUERY, TIGHT_VARIABLES),
+        weather: declaration(WEATHER_TEXT, "display", OPEN_COMPACT_QUERY),
+      }).toEqual({
+        compact: COMPACT_VARIABLES.map((name) => declaration(":root", name, NARROW_QUERY)),
+        tight: TIGHT_VARIABLES.map((name) => declaration(":root", name, TIGHT_QUERY)),
+        weather: "none",
+      });
+      expect(declaration(":root", "--top-h", NARROW_QUERY)).not.toBeNull();
     });
   });
 
