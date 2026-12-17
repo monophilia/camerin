@@ -75,6 +75,7 @@ export type LocalPanelView = {
   readonly postal: PostalSearch;
   readonly models: { readonly catalog: ModelCatalog | null; readonly active: ActiveModel | null; readonly reloading: boolean };
   readonly canOpenModelsFolder: boolean;
+  readonly canHideWindow: boolean;
   readonly narrow: boolean;
   readonly selectedNewsId: string | null;
   readonly newsDetailOpen: boolean;
@@ -1003,7 +1004,7 @@ const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): LocalP
       tabpanel("weather", selected, [placeSection(current, view.postal, actions)]),
       form,
       tabpanel("connection", selected, [connectionForm(view.connection, actions)]),
-      hideWindow,
+      ...(view.canHideWindow ? [hideWindow] : []),
     ],
   };
 };

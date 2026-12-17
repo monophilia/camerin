@@ -244,6 +244,7 @@ const mount = (panel: PanelId, patch: Partial<LocalPanelView> = {}, override: Pa
     postal: { phase: "idle" },
     models: { catalog: null, active: null, reloading: false },
     canOpenModelsFolder: true,
+    canHideWindow: true,
     narrow: false,
     selectedNewsId: null,
     newsDetailOpen: false,
@@ -498,6 +499,11 @@ describe("設定のパネル", () => {
       1,
       [],
     ]);
+  });
+
+  it("canHideWindow が false の時、どのタブでもお部屋を閉じるのボタンを置かない", () => {
+    const placed = SETTINGS_TAB_IDS.map((tab) => mark(mount("settings", { canHideWindow: false, settingsTab: tab }).host, UI_MARKS.windowHide));
+    expect(placed).toEqual(SETTINGS_TAB_IDS.map(() => null));
   });
 
   it("表示の操作をするまでトークンを画面に出さない", () => {

@@ -2979,6 +2979,13 @@ describe("renderer の組み立て: 中継サーバーとの接続と起動の 2
     });
   });
 
+  it("tw-capabilities: capabilities.windowControl が false の時、設定のパネルに window-hide が無い", async () => {
+    await boot({ capabilities: { windowControl: false } });
+    click("launcher:settings");
+    await sleep(20);
+    expect({ settingsShown: countOf(UI_MARKS.modelReload), hide: countOf(UI_MARKS.windowHide) }).toEqual({ settingsShown: 1, hide: 0 });
+  });
+
   it("tw-capabilities: storeSnapshot と modelList が失敗しても、EMPTY_STORE と既定のモデルで描き、後から届いた保存データで描き直す", async () => {
     const { api, bootCalls, canvas } = await boot({ snapshotFails: true, models: async () => ({ ok: false, code: "relay-unreachable" }) });
     const drawn = {

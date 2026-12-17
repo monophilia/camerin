@@ -472,6 +472,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
             postal: postal.current,
             models: { catalog: session.catalog(), active: session.active(), reloading: session.reloading() },
             canOpenModelsFolder: platform.capabilities().openModelsFolder,
+            canHideWindow: platform.capabilities().windowControl,
             narrow: isNarrow(),
             selectedNewsId: selectedNews.current,
             newsDetailOpen: newsDetailOpen.current,
