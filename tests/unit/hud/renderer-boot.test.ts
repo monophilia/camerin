@@ -72,6 +72,7 @@ import type {
 } from "../../../src/contract/types";
 import * as characterRuntime from "../../../src/renderer/app/character-runtime";
 import { bootRenderer } from "../../../src/renderer/app/main";
+import { CHAT_SENDING_ATTRIBUTE } from "../../../src/renderer/hud/chat-send";
 import { APP_DISPLAY_NAME } from "../../../src/shared/app-identity";
 import { createRng } from "../../../src/shared/rng";
 
@@ -1678,6 +1679,69 @@ describe("renderer の組み立て: チャット欄の幅", () => {
     mark(UI_MARKS.chatPaneSend)?.click();
     await flush();
     expect({ calls: api.orca.chats, bar: countOf(UI_MARKS.chatBar) }).toEqual({ calls: [{ chatId: "home", text: "こんにちは" }], bar: 0 });
+  });
+});
+
+describe("renderer の組み立て: 2 ペインのチャットの送信", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const paneInput = (): HTMLInputElement | null => mark<HTMLInputElement>(UI_MARKS.chatPaneInput);
+  const paneSend = (): HTMLButtonElement | null => mark<HTMLButtonElement>(UI_MARKS.chatPaneSend);
+  const paneState = () => ({
+    sending: mark(UI_MARKS.chatPaneForm)?.hasAttribute(CHAT_SENDING_ATTRIBUTE),
+    input: paneInput()?.disabled,
+    send: paneSend()?.disabled,
+    text: paneInput()?.value,
+  });
+
+  const sendWhileRedrawn = async (reply: SendReply, pressAgain = false) => {
+    stubViewport(1024);
+    const pending = gate();
+    const harness = await boot({ store: HOME_AND_C2, link: "connected" });
+    harness.api.gates.set("orca-send-chat", pending.promise);
+    harness.api.orca.chatReply.current = reply;
+    click("launcher:chat");
+    await flush();
+    fill(paneInput(), "こんにちは");
+    paneInput()?.focus();
+    paneSend()?.click();
+    harness.api.emit.store(storeWith({ chats: HOME_AND_C2.orca.chats, messages: [{ id: "u1", chatId: "home", role: "user", text: "こんにちは", at: AT }] }));
+    const whileSending = paneState();
+    if (pressAgain) {
+      paneSend()?.click();
+      paneInput()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    }
+    const callsWhileSending = harness.api.orca.chats.length;
+    pending.open();
+    await flush();
+    return { harness, whileSending, callsWhileSending };
+  };
+
+  it("th-split-chat: 送っている間に保存データが変わってパネルが描き直されても、送信のフォームは押せないままで、成功すると入力が空の押せる形に戻り、入力にフォーカスが戻る", async () => {
+    const { harness, whileSending } = await sendWhileRedrawn(SENT);
+    expect({ whileSending, after: paneState(), focused: document.activeElement === paneInput(), calls: harness.api.orca.chats }).toEqual({
+      whileSending: { sending: true, input: true, send: true, text: "こんにちは" },
+      after: { sending: false, input: false, send: false, text: "" },
+      focused: true,
+      calls: [{ chatId: "home", text: "こんにちは" }],
+    });
+  });
+
+  it("th-split-chat: 送っている間に描き直されたフォームで送信のボタンと Enter をもう一度押しても、orcaSendChat は 1 回だけ", async () => {
+    const { harness, callsWhileSending } = await sendWhileRedrawn(SENT, true);
+    expect({ callsWhileSending, calls: harness.api.orca.chats.length }).toEqual({ callsWhileSending: 1, calls: 1 });
+  });
+
+  it("th-split-chat: 送っている間にパネルが描き直された後に送信が失敗すると、本文が残った押せる形に戻り、吹き出しに chatSendFailed が出る", async () => {
+    const { harness, whileSending } = await sendWhileRedrawn(SEND_FAILED);
+    await harness.advance(TELL_MS);
+    expect({ whileSending: whileSending.sending, after: paneState(), bubble: text(UI_MARKS.bubble) }).toEqual({
+      whileSending: true,
+      after: { sending: false, input: false, send: false, text: "こんにちは" },
+      bubble: UI_MESSAGES.chatSendFailed,
+    });
   });
 });
 

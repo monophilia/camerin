@@ -1,5 +1,5 @@
 import { FIELD_CHAR_LIMITS, UI_ATTRIBUTE, UI_MARKS, UI_MESSAGES } from "../../contract/types";
-import { bindChatSend } from "./chat-send";
+import { bindChatSend, CHAT_SENDING_ATTRIBUTE } from "./chat-send";
 import type {
   ChatMessage,
   ChatState,
@@ -22,6 +22,7 @@ export type OrcaPanelView = {
   readonly selectedNoticeId: string | null;
   readonly noticeDetailOpen: boolean;
   readonly canOpenOrca: boolean;
+  readonly sendingChatIds: ReadonlySet<string>;
 };
 
 export type OrcaPanelActions = {
@@ -212,7 +213,7 @@ const chatList = (chats: readonly OrcaChat[], selected: OrcaChat, actions: OrcaP
   return make("ul", { class: "panel-list chat-list" }, rows);
 };
 
-const chatPaneForm = (chat: OrcaChat, actions: OrcaPanelActions): HTMLFormElement => {
+const chatPaneForm = (chat: OrcaChat, sending: boolean, actions: OrcaPanelActions): HTMLFormElement => {
   const input = make("input", {
     type: "text",
     name: UI_MARKS.chatPaneInput,
@@ -223,7 +224,18 @@ const chatPaneForm = (chat: OrcaChat, actions: OrcaPanelActions): HTMLFormElemen
     "aria-label": LABELS.message,
   });
   const button = make("button", { type: "button", [UI_ATTRIBUTE]: UI_MARKS.chatPaneSend }, [UI_MESSAGES.chatSend]);
-  const form = make("form", { class: "chat-pane-form", [UI_ATTRIBUTE]: UI_MARKS.chatPaneForm, "aria-label": LABELS.message }, [input, button]);
+  input.toggleAttribute("disabled", sending);
+  button.toggleAttribute("disabled", sending);
+  const form = make(
+    "form",
+    {
+      class: "chat-pane-form",
+      [UI_ATTRIBUTE]: UI_MARKS.chatPaneForm,
+      "aria-label": LABELS.message,
+      ...(sending ? { [CHAT_SENDING_ATTRIBUTE]: "true" } : {}),
+    },
+    [input, button],
+  );
   bindChatSend({ form, input, button }, (text) => actions.sendChat(chat.id, text));
   return form;
 };
@@ -244,7 +256,9 @@ const chatPanel = (view: OrcaPanelView, actions: OrcaPanelActions): readonly HTM
   const detail = splitPane(
     UI_MARKS.splitDetail,
     "split-detail",
-    selected === undefined ? [empty(UI_MESSAGES.splitEmpty)] : [chatView(selected, view.store), chatPaneForm(selected, actions)],
+    selected === undefined
+      ? [empty(UI_MESSAGES.splitEmpty)]
+      : [chatView(selected, view.store), chatPaneForm(selected, view.sendingChatIds.has(selected.id), actions)],
   );
   return [make("div", { class: "split", "data-detail": "true" }, [list, detail])];
 };

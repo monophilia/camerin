@@ -17,6 +17,7 @@ import type {
   StoreMutation,
   TaskState,
 } from "../../../src/contract/types";
+import { CHAT_SENDING_ATTRIBUTE } from "../../../src/renderer/hud/chat-send";
 import { createItemStack } from "../../../src/renderer/hud/item-stack";
 import { renderOrcaPanel } from "../../../src/renderer/hud/panels-orca";
 import type { OrcaPanelActions, OrcaPanelView } from "../../../src/renderer/hud/panels-orca";
@@ -124,6 +125,7 @@ type MountOptions = {
   readonly noticeDetailOpen?: boolean;
   readonly sendResult?: boolean;
   readonly canOpenOrca?: boolean;
+  readonly sendingChatIds?: ReadonlySet<string>;
 };
 
 const mountPanel = (panel: PanelId, orca: Partial<OrcaData> = {}, options: MountOptions = {}) => {
@@ -140,6 +142,7 @@ const mountPanel = (panel: PanelId, orca: Partial<OrcaData> = {}, options: Mount
       selectedNoticeId: options.selectedNoticeId ?? null,
       noticeDetailOpen: options.noticeDetailOpen ?? false,
       canOpenOrca: options.canOpenOrca ?? true,
+      sendingChatIds: options.sendingChatIds ?? new Set(),
     },
   };
   const draw = (): void => {
@@ -376,6 +379,26 @@ describe("2 ペインのチャットと通知", () => {
       failedSent: [["home", "やあ"]],
       kept: "やあ",
       blankSent: [],
+    });
+  });
+
+  it("th-split-chat: 送信中のチャットの送信のフォームは data-sending を付け、入力と送信のボタンを押せない形で描き、押しても送らない。送信中でないチャットのフォームは押せる", async () => {
+    const formState = (host: ParentNode) => ({
+      sending: ui(host, UI_MARKS.chatPaneForm)?.getAttribute(CHAT_SENDING_ATTRIBUTE) ?? null,
+      input: paneInput(host)?.disabled,
+      send: (ui(host, UI_MARKS.chatPaneSend) as HTMLButtonElement | null)?.disabled,
+    });
+    const sending = mountPanel("chat", { chats, messages }, { narrow: false, selectedChatId: "c1", sendingChatIds: new Set(["c1"]) });
+    const whileSending = formState(sending.host);
+    fill(paneInput(sending.host), "やあ");
+    pressEnter(paneInput(sending.host));
+    ui(sending.host, UI_MARKS.chatPaneSend)?.click();
+    await settled();
+    const other = mountPanel("chat", { chats, messages }, { narrow: false, selectedChatId: "home", sendingChatIds: new Set(["c1"]) });
+    expect({ whileSending, sent: sending.sent, other: formState(other.host) }).toEqual({
+      whileSending: { sending: "true", input: true, send: true },
+      sent: [],
+      other: { sending: null, input: false, send: false },
     });
   });
 
