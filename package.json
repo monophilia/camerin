@@ -18,7 +18,8 @@
     "build:relay": "bun build src/main/app/relay-entry.ts --target node --outfile dist/relay/relay.js",
     "build:sidecar": "bun build --compile src/main/app/relay-entry.ts --outfile src-tauri/binaries/camerin-relay-aarch64-apple-darwin",
     "relay": "node dist/relay/relay.js",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "icons": "mkdir -p dist/icon && '/Applications/Xcode.app/Contents/Applications/Icon Composer.app/Contents/Executables/ictool' assets/icon/AppIcon.icon --export-image --output-file dist/icon/app-icon.png --platform macOS --rendition Default --width 1024 --height 1024 --scale 1 && tauri icon dist/icon/app-icon.png"
   },
   "dependencies": {
     "@hono/node-server": "2.1.13",
