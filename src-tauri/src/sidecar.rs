@@ -22,6 +22,10 @@ const HEALTH_DEADLINE: Duration = Duration::from_secs(10);
 const HEALTH_PROBE_TIMEOUT: Duration = Duration::from_millis(500);
 const HEALTH_HEAD_LIMIT: usize = 8192;
 const HEAD_END: &[u8] = b"\r\n\r\n";
+const SIDECAR_NONCE_HEADER: &str = "x-camerin-sidecar-nonce";
+const NONCE_BYTES: usize = 16;
+const RANDOM_SOURCE: &str = "/dev/urandom";
+const ENV_SIDECAR_NONCE: &str = "CAMERIN_SIDECAR_NONCE";
 const ENV_DATA_DIR: &str = "CAMERIN_DATA_DIR";
 const ENV_ASSET_ROOT: &str = "CAMERIN_ASSET_ROOT";
 const ENV_HOST: &str = "CAMERIN_HOST";
@@ -41,6 +45,7 @@ pub const RELAY_ENV_KEYS: [&str; 8] = [
 struct Inner {
     started: bool,
     child: Option<CommandChild>,
+    nonce: String,
 }
 
 #[derive(Default)]
@@ -130,21 +135,36 @@ fn forget_child(app: &AppHandle) {
     }
 }
 
-fn spawn_once(app: &AppHandle, env: &[(String, String)]) -> Result<(), ConnectionFailure> {
+fn new_nonce() -> Result<String, ConnectionFailure> {
+    let mut bytes = [0_u8; NONCE_BYTES];
+    std::fs::File::open(RANDOM_SOURCE)
+        .and_then(|mut source| source.read_exact(&mut bytes))
+        .map_err(|_| ConnectionFailure::LocalRelayFailed)?;
+    Ok(bytes
+        .iter()
+        .flat_map(|byte| [byte >> 4, byte & 0x0f])
+        .filter_map(|digit| char::from_digit(u32::from(digit), 16))
+        .collect())
+}
+
+fn spawn_once(app: &AppHandle, env: &[(String, String)]) -> Result<String, ConnectionFailure> {
     let state = sidecar_state(app)?;
     let mut inner = state.lock();
     if inner.started {
-        return Ok(());
+        return Ok(inner.nonce.clone());
     }
     let failed = |_| ConnectionFailure::LocalRelayFailed;
+    let nonce = new_nonce()?;
     let command = app
         .shell()
         .sidecar(SIDECAR_NAME)
         .map_err(failed)?
-        .envs(env.iter().cloned());
+        .envs(env.iter().cloned())
+        .env(ENV_SIDECAR_NONCE, &nonce);
     let (mut events, child) = command.spawn().map_err(failed)?;
     inner.started = true;
     inner.child = Some(child);
+    inner.nonce.clone_from(&nonce);
     let watcher = app.clone();
     tauri::async_runtime::spawn(async move {
         while let Some(event) = events.recv().await {
@@ -154,7 +174,7 @@ fn spawn_once(app: &AppHandle, env: &[(String, String)]) -> Result<(), Connectio
         }
         forget_child(&watcher);
     });
-    Ok(())
+    Ok(nonce)
 }
 
 fn is_running(app: &AppHandle) -> bool {
@@ -191,7 +211,17 @@ fn status_is_ok(head: &str) -> bool {
         .is_some_and(|line| line.split_whitespace().nth(1) == Some("200"))
 }
 
-fn health_ok(port: u16, deadline: Instant) -> bool {
+fn nonce_matches(head: &str, nonce: &str) -> bool {
+    head.lines()
+        .skip(1)
+        .take_while(|line| !line.is_empty())
+        .filter_map(|line| line.split_once(':'))
+        .any(|(name, value)| {
+            name.trim().eq_ignore_ascii_case(SIDECAR_NONCE_HEADER) && value.trim() == nonce
+        })
+}
+
+fn health_ok(port: u16, nonce: &str, deadline: Instant) -> bool {
     let until = Instant::now()
         .checked_add(HEALTH_PROBE_TIMEOUT)
         .map_or(deadline, |end| end.min(deadline));
@@ -206,31 +236,34 @@ fn health_ok(port: u16, deadline: Instant) -> bool {
     );
     time_left(until).is_some_and(|left| stream.set_write_timeout(Some(left)).is_ok())
         && stream.write_all(request.as_bytes()).is_ok()
-        && read_head(&mut stream, until).is_some_and(|head| status_is_ok(&head))
+        && read_head(&mut stream, until)
+            .is_some_and(|head| status_is_ok(&head) && nonce_matches(&head, nonce))
 }
 
 fn wait_until_healthy(
     port: u16,
+    nonce: &str,
     alive: impl Fn() -> bool,
     deadline: Instant,
 ) -> Result<(), ConnectionFailure> {
     loop {
-        if health_ok(port, deadline) {
-            return Ok(());
-        }
+        let healthy = health_ok(port, nonce, deadline);
         if !alive() {
             return Err(ConnectionFailure::LocalRelayFailed);
+        }
+        if healthy {
+            return Ok(());
         }
         let left = time_left(deadline).ok_or(ConnectionFailure::LocalRelayFailed)?;
         std::thread::sleep(HEALTH_POLL.min(left));
     }
 }
 
-fn wait_healthy(app: &AppHandle, port: u16) -> Result<(), ConnectionFailure> {
+fn wait_healthy(app: &AppHandle, port: u16, nonce: &str) -> Result<(), ConnectionFailure> {
     let deadline = Instant::now()
         .checked_add(HEALTH_DEADLINE)
         .ok_or(ConnectionFailure::LocalRelayFailed)?;
-    wait_until_healthy(port, || is_running(app), deadline)
+    wait_until_healthy(port, nonce, || is_running(app), deadline)
 }
 
 pub fn ensure_started(app: &AppHandle) -> Result<RelayEndpoint, ConnectionFailure> {
@@ -239,8 +272,8 @@ pub fn ensure_started(app: &AppHandle) -> Result<RelayEndpoint, ConnectionFailur
         .and_then(|value| value.parse().ok())
         .unwrap_or(DEFAULT_PORT);
     let data_dir = env_value(&env, ENV_DATA_DIR).ok_or(ConnectionFailure::LocalRelayFailed)?;
-    spawn_once(app, &env)?;
-    wait_healthy(app, port)?;
+    let nonce = spawn_once(app, &env)?;
+    wait_healthy(app, port, &nonce)?;
     let token = std::fs::read_to_string(Path::new(data_dir).join(CLIENT_TOKEN_FILE))
         .map_err(|_| ConnectionFailure::LocalRelayFailed)?;
     Ok(RelayEndpoint {
@@ -292,30 +325,102 @@ mod tests {
     use std::io::BufRead;
     use std::net::TcpListener;
 
-    fn answer_like_relay_host_guard(listener: &TcpListener, port: u16) -> std::io::Result<()> {
-        let (stream, _) = listener.accept()?;
+    const NONCE: &str = "00112233445566778899aabbccddeeff";
+    const OTHER_NONCE: &str = "ffeeddccbbaa99887766554433221100";
+
+    fn answer_like_relay(
+        stream: &TcpStream,
+        port: u16,
+        nonce: Option<&str>,
+    ) -> std::io::Result<()> {
         let allowed = format!("host: {DEFAULT_HOST}:{port}");
-        let host_allowed = std::io::BufReader::new(&stream)
+        let request: Vec<String> = std::io::BufReader::new(stream)
             .lines()
             .map_while(Result::ok)
             .take_while(|line| !line.is_empty())
+            .collect();
+        let host_allowed = request
+            .iter()
             .any(|line| line.eq_ignore_ascii_case(&allowed));
-        let status = match host_allowed {
-            true => "200 OK",
-            false => "403 Forbidden",
+        let status = match (host_allowed, nonce) {
+            (false, _) => "403 Forbidden\r\n".to_owned(),
+            (true, None) => "200 OK\r\n".to_owned(),
+            (true, Some(nonce)) => format!("200 OK\r\n{SIDECAR_NONCE_HEADER}: {nonce}\r\n"),
         };
-        (&stream).write_all(
-            format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-                .as_bytes(),
+        let mut writer = stream;
+        writer.write_all(
+            format!("HTTP/1.1 {status}Content-Length: 0\r\nConnection: close\r\n\r\n").as_bytes(),
         )
+    }
+
+    fn serve_like_relay(nonce: Option<&'static str>) -> std::io::Result<u16> {
+        let listener = TcpListener::bind((DEFAULT_HOST, 0))?;
+        let port = listener.local_addr()?.port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().map_while(Result::ok) {
+                if answer_like_relay(&stream, port, nonce).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(port)
+    }
+
+    #[test]
+    fn relay_without_the_spawn_nonce_is_not_the_sidecar() -> std::io::Result<()> {
+        for answered in [None, Some(OTHER_NONCE)] {
+            let port = serve_like_relay(answered)?;
+            let result = wait_until_healthy(port, NONCE, || true, Instant::now() + TEST_DEADLINE);
+            assert_eq!(
+                result,
+                Err(ConnectionFailure::LocalRelayFailed),
+                "{answered:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn health_with_the_spawn_nonce_fails_once_the_child_has_exited() -> std::io::Result<()> {
+        let port = serve_like_relay(Some(NONCE))?;
+        let result = wait_until_healthy(port, NONCE, || false, Instant::now() + TEST_DEADLINE);
+        assert_eq!(result, Err(ConnectionFailure::LocalRelayFailed));
+        Ok(())
+    }
+
+    #[test]
+    fn health_with_the_spawn_nonce_from_a_live_child_is_the_sidecar() -> std::io::Result<()> {
+        let port = serve_like_relay(Some(NONCE))?;
+        let result = wait_until_healthy(port, NONCE, || true, Instant::now() + TEST_DEADLINE);
+        assert_eq!(result, Ok(()));
+        Ok(())
+    }
+
+    #[test]
+    fn spawn_nonce_is_new_hex_each_time() {
+        let first = new_nonce();
+        let second = new_nonce();
+        let is_hex = |nonce: &Result<String, ConnectionFailure>| {
+            nonce.as_ref().is_ok_and(|text| {
+                text.len() == NONCE_BYTES * 2
+                    && text
+                        .chars()
+                        .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+            })
+        };
+        assert!(is_hex(&first) && is_hex(&second), "{first:?} {second:?}");
+        assert_ne!(first, second);
     }
 
     #[test]
     fn health_check_passes_relay_host_guard() -> std::io::Result<()> {
         let listener = TcpListener::bind((DEFAULT_HOST, 0))?;
         let port = listener.local_addr()?.port();
-        let server = std::thread::spawn(move || answer_like_relay_host_guard(&listener, port));
-        let healthy = health_ok(port, Instant::now() + TEST_DEADLINE);
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept()?;
+            answer_like_relay(&stream, port, Some(NONCE))
+        });
+        let healthy = health_ok(port, NONCE, Instant::now() + TEST_DEADLINE);
         server
             .join()
             .map_err(|_| std::io::Error::other("relay stand-in thread"))??;
@@ -331,7 +436,7 @@ mod tests {
         let silent = TcpListener::bind((DEFAULT_HOST, 0))?;
         let port = silent.local_addr()?.port();
         let started = Instant::now();
-        let result = wait_until_healthy(port, || true, started + TEST_DEADLINE);
+        let result = wait_until_healthy(port, NONCE, || true, started + TEST_DEADLINE);
         let elapsed = started.elapsed();
         drop(silent);
         assert_eq!(result, Err(ConnectionFailure::LocalRelayFailed));

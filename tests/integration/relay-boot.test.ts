@@ -35,6 +35,8 @@ const LOOPBACK = "127.0.0.1";
 const SHUTDOWN_LIMIT_MS = 5000;
 const MODE_CHECKS = 50;
 const PROCESS_TEST_TIMEOUT_MS = 30000;
+const SIDECAR_NONCE = "00112233445566778899aabbccddeeff";
+const SIDECAR_NONCE_HEADER = "x-camerin-sidecar-nonce";
 
 const MCP_ENABLED_STORE: StoreData = {
   ...EMPTY_STORE,
@@ -135,6 +137,12 @@ const startRelay = async (overrides: Readonly<Record<string, string | undefined>
   };
 };
 
+const fetchHealth = (port: number): Promise<{ status: number; body: unknown; nonce: string | null } | null> =>
+  fetch(`http://${LOOPBACK}:${port}${RELAY.healthPath}`).then(
+    async (res) => ({ status: res.status, body: await res.json(), nonce: res.headers.get(SIDECAR_NONCE_HEADER) }),
+    () => null,
+  );
+
 const readToken = (dataDir: string, file: string): Promise<string> =>
   readFile(join(dataDir, file), "utf8").then(
     (text) => text.trim(),
@@ -217,10 +225,7 @@ describe("relay boot", () => {
       const relay = await startRelay();
 
       const ready = await relay.ready;
-      const health = await fetch(`http://${LOOPBACK}:${relay.port}${RELAY.healthPath}`).then(
-        async (res) => ({ status: res.status, body: await res.json() }),
-        () => null,
-      );
+      const health = await fetchHealth(relay.port);
       const tokenMode = await stat(join(relay.dataDir, RELAY.clientTokenFile)).then(
         (info) => info.mode & 0o777,
         () => null,
@@ -231,11 +236,24 @@ describe("relay boot", () => {
 
       expect({ ready, health, tokenMode, events, exitCode: exit?.code ?? null }).toEqual({
         ready: true,
-        health: { status: 200, body: { ok: true } },
+        health: { status: 200, body: { ok: true }, nonce: null },
         tokenMode: 0o600,
         events: ["hello", "store-changed"],
         exitCode: 0,
       });
+    },
+    PROCESS_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "ti-relay-sidecar-health: RELAY_ENV.sidecarNonce が在ると、/health の 200 の応答のヘッダ x-camerin-sidecar-nonce にその値が入り、本文は { ok: true } のまま",
+    async () => {
+      const relay = await startRelay({ [RELAY_ENV.sidecarNonce]: SIDECAR_NONCE });
+
+      const ready = await relay.ready;
+      const health = await fetchHealth(relay.port);
+
+      expect({ ready, health }).toEqual({ ready: true, health: { status: 200, body: { ok: true }, nonce: SIDECAR_NONCE } });
     },
     PROCESS_TEST_TIMEOUT_MS,
   );

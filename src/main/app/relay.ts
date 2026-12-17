@@ -6,6 +6,7 @@ import { serve } from "@hono/node-server";
 import type { ServerType } from "@hono/node-server";
 import { createNodeWebSocket } from "@hono/node-ws";
 import { Hono } from "hono";
+import type { MiddlewareHandler } from "hono";
 import { IRODORI, MCP, MODEL_CATALOG, NEWS_FEED, ORCA_CLI, ORCA_LINK, RELAY, TTS, WEATHER } from "../../contract/types";
 import type {
   AppStatus,
@@ -68,6 +69,7 @@ const LOG_DIR = "logs";
 const LOG_MAX_BYTES = 1048576;
 const VOICE_CACHE_DIR = "voice-cache";
 const CLOSE_GOING_AWAY = 1001;
+const SIDECAR_NONCE_HEADER = "x-camerin-sidecar-nonce";
 
 const refOf = <T>(value: T): Ref<T> => ({ current: value });
 
@@ -119,7 +121,14 @@ const closeServer = (server: ServerType): Promise<void> =>
     if ("closeIdleConnections" in server) server.closeIdleConnections();
   });
 
-export const startRelay = async (config: RelayConfig): Promise<{ stop(): Promise<void> }> => {
+const stampSidecarNonce =
+  (nonce: string): MiddlewareHandler =>
+  async (c, next) => {
+    await next();
+    if (c.res.ok) c.header(SIDECAR_NONCE_HEADER, nonce);
+  };
+
+export const startRelay = async (config: RelayConfig, sidecarNonce: string | null): Promise<{ stop(): Promise<void> }> => {
   await mkdir(config.dataDir, { recursive: true });
   const logger = createLogger(join(config.dataDir, LOG_DIR), LOG_MAX_BYTES);
   const hub = createClientHub();
@@ -288,6 +297,7 @@ export const startRelay = async (config: RelayConfig): Promise<{ stop(): Promise
     return c.body(null, 500);
   });
   const { injectWebSocket, upgradeWebSocket, wss } = createNodeWebSocket({ app: root });
+  if (sidecarNonce !== null) root.use(RELAY.healthPath, stampSidecarNonce(sidecarNonce));
   root.route(
     "/",
     createRelayApp({
