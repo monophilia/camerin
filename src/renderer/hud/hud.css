@@ -1356,6 +1356,32 @@ button:focus-visible {
   overflow-wrap: anywhere;
 }
 
+.notice-select {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  text-align: left;
+}
+
+.news-detail,
+.notice-detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 12px;
+  margin: 16px 0 12px;
+}
+
+.news-detail-title,
+.notice-detail-title,
+.news-summary,
+.news-reaction-text {
+  flex-basis: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .panel-body .chat-select {
   display: flex;
   flex-wrap: wrap;
@@ -1620,6 +1646,11 @@ button:focus-visible {
   [data-split] .panel-body {
     min-height: 0;
     padding: 0;
+  }
+
+  [data-ui="bubble"]:has(~ [data-split]) {
+    z-index: 31;
+    pointer-events: none;
   }
 
   .split {
