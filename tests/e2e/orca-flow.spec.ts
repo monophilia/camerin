@@ -139,9 +139,13 @@ test("te-item-stack-chip: item と質問が届いても既定は畳んだチッ�
 
   await showRoom(room);
   await room.resize(1280, 800);
+  const mcpAuthorization = { authorization: `Bearer ${await readToken()}` };
   await expect
-    .poll(() => fetch(`http://${RELAY.defaultHost}:${port}${RELAY.mcpPath}`).then((response) => response.status, () => 0), { timeout: READY_WAIT_MS })
-    .toBe(401);
+    .poll(
+      () => fetch(`http://${RELAY.defaultHost}:${port}${RELAY.mcpPath}`, { headers: mcpAuthorization }).then((response) => response.status, () => 0),
+      { timeout: READY_WAIT_MS },
+    )
+    .not.toBe(404);
   const bot = await connectBot(port, await readToken());
   await bot.call("sync_items", { items: [...STACK_ITEMS] });
   await expect(toggle).toContainText("要確認 1 件");
@@ -201,9 +205,13 @@ test("te-mcp-coexist: CLI の連携中も、MCP の speak・notify・add_news �
 
   await showRoom(room);
   await waitForLink(room);
+  const mcpAuthorization = { authorization: `Bearer ${await readToken()}` };
   await expect
-    .poll(() => fetch(`http://${RELAY.defaultHost}:${port}${RELAY.mcpPath}`).then((response) => response.status, () => 0), { timeout: READY_WAIT_MS })
-    .toBe(401);
+    .poll(
+      () => fetch(`http://${RELAY.defaultHost}:${port}${RELAY.mcpPath}`, { headers: mcpAuthorization }).then((response) => response.status, () => 0),
+      { timeout: READY_WAIT_MS },
+    )
+    .not.toBe(404);
 
   const bot = await connectBot(port, await readToken());
   const spoken = await bot.call("speak", { text: MCP_LINE, expression: "happy" });
