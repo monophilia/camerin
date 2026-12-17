@@ -8,6 +8,7 @@ import type {
   RelayEndpoint,
   TrayCommand,
 } from "../../contract/types";
+import { isHttpsUrl } from "../../shared/https-url";
 
 export type CamerinTestHook = {
   readonly emitPresence: (sample: PresenceSample) => void;
@@ -97,7 +98,7 @@ export const createWebPlatform = (win: Window): PlatformPort => {
     setTrayTitle: async (title) => void calls.setTrayTitle.push(title),
     notify: async (notice) => void calls.notify.push(notice),
     openExternal: async (url) => {
-      const https = URL.canParse(url) && new URL(url).protocol === "https:";
+      const https = isHttpsUrl(url);
       const recorded = https ? calls.openExternal.push(url) : 0;
       return recorded > 0 ? { ok: true, value: true } : { ok: false, code: "open-failed" };
     },

@@ -21,6 +21,7 @@ import type {
   TrayCommand,
 } from "../../contract/types";
 import { type Guard, isBoolean, isFiniteNumber, isText, literal, nullable, oneOf, shape } from "../../shared/guards/primitives";
+import { isHttpsUrl } from "../../shared/https-url";
 
 type Called<T> = Result<T, string>;
 
@@ -152,7 +153,7 @@ export const createTauriPlatform = async (): Promise<PlatformPort> => {
       return granted ? sendNotification(notice.body === null ? { title: notice.title } : { title: notice.title, body: notice.body }) : undefined;
     },
     openExternal: async (url) => {
-      const https = URL.canParse(url) && new URL(url).protocol === "https:";
+      const https = isHttpsUrl(url);
       return https
         ? openUrl(url).then(
             () => ({ ok: true, value: true }),
