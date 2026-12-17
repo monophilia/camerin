@@ -44,3 +44,15 @@ describe("tp-web", () => {
     expect(win.__camerinTest?.calls.showWindow).toEqual([{ focus: true }]);
   });
 });
+
+describe("tp-web-open-external", () => {
+  it("https だけを calls に残し、それ以外は残さず open-failed", async () => {
+    const win = open("");
+    const platform = createWebPlatform(win);
+    expect(await platform.openExternal("https://example.com")).toEqual({ ok: true, value: true });
+    for (const url of ["http://example.com", "javascript:alert(1)", "file:///etc", "not a url"]) {
+      expect(await platform.openExternal(url)).toEqual({ ok: false, code: "open-failed" });
+    }
+    expect(win.__camerinTest?.calls.openExternal).toEqual(["https://example.com"]);
+  });
+});
