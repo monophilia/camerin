@@ -1,6 +1,6 @@
 {
   "name": "camerin",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Tauri v2 + 2D WebGL2 のリグ + AivisSpeech Engine による軽量なお部屋ホーム画面・常駐キャラクターアプリ",
   "type": "module",
