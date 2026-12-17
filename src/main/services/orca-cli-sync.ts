@@ -32,6 +32,7 @@ export interface OrcaCliSyncPorts {
   readonly scheduler: Scheduler;
   linkChanged(): void;
   mode(): PresenceMode;
+  watchedChats(): readonly string[];
   settings(): Settings["orca"];
 }
 
@@ -186,7 +187,7 @@ export const createOrcaCliSync = (ports: OrcaCliSyncPorts): OrcaCliSync => {
 
   const chatIdsToRead = (home: string | null): readonly string[] => {
     if (ports.mode() === "hidden") return [];
-    const wanted = [home, watchedRef.current].filter((id): id is string => id !== null);
+    const wanted = [home, watchedRef.current, ...ports.watchedChats()].filter((id): id is string => id !== null);
     return [...new Set(wanted)];
   };
 

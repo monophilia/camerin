@@ -268,6 +268,7 @@ export const startRelay = async (config: RelayConfig, sidecarNonce: string | nul
     scheduler,
     linkChanged: syncLink,
     mode: () => hub.presenceMode(),
+    watchedChats: () => hub.watchedChats(),
     settings: () => store.snapshot().settings.orca,
   });
   const orcaSend = createOrcaSend({ cli: orcaCli, store, link, sync });

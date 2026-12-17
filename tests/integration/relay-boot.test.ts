@@ -7,6 +7,8 @@ import { join, resolve } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { DEFAULT_SETTINGS, EMPTY_STORE, MCP, RELAY, RELAY_ENV, RELAY_ROUTES } from "../../src/contract/types";
 import type { PresenceMode, RelayServerEvent, StoreData, StoreMutation } from "../../src/contract/types";
+import type { FakeTranscript } from "../fixtures/orca-cli/fake-orca";
+import { createFakeOrca, seedState } from "../helpers/fake-orca";
 
 type Exit = { readonly code: number | null; readonly signal: NodeJS.Signals | null };
 
@@ -313,6 +315,120 @@ describe("relay attention", () => {
       expect(hidden).toContain("attention");
       expect(manual).toContain("store-changed");
       expect(manual).not.toContain("attention");
+    },
+    PROCESS_TEST_TIMEOUT_MS,
+  );
+});
+
+const HOME_CHAT = "00000000-0000-4000-8000-000000000006";
+const CHAT_X = "00000000-0000-4000-8000-000000000005";
+const CHAT_Y = "00000000-0000-4000-8000-000000000007";
+const SYNC_WAIT_MS = 10000;
+const SOCKET_SETTLE_MS = 100;
+
+const VOICE_OFF_STORE: StoreData = {
+  ...EMPTY_STORE,
+  settings: { ...DEFAULT_SETTINGS, voice: { ...DEFAULT_SETTINGS.voice, enabled: false } },
+};
+
+type StoreFeed = { until(match: (store: StoreData) => boolean): Promise<StoreData | null> };
+
+const feedStores = (socket: WebSocket): StoreFeed => {
+  const stores: StoreData[] = [];
+  const wake: { current: () => void } = { current: () => undefined };
+  const cursor = { current: 0 };
+  socket.addEventListener("message", (message) => {
+    const event: RelayServerEvent = JSON.parse(String(message.data));
+    if (event.type === "hello" || event.type === "store-changed") stores.push(event.store);
+    wake.current();
+  });
+  const until = (match: (store: StoreData) => boolean): Promise<StoreData | null> =>
+    new Promise((done) => {
+      const finish = (store: StoreData | null): void => {
+        clearTimeout(timer);
+        wake.current = () => undefined;
+        done(store);
+      };
+      const timer = setTimeout(() => finish(null), SYNC_WAIT_MS);
+      const scan = (): void => {
+        const index = stores.findIndex((store, at) => at >= cursor.current && match(store));
+        if (index < 0) return;
+        cursor.current = index + 1;
+        finish(stores[index] ?? null);
+      };
+      wake.current = scan;
+      scan();
+    });
+  return { until };
+};
+
+const transcriptOf = (...replies: readonly string[]): FakeTranscript => ({
+  state: "done",
+  entries: [{ kind: "message", role: "user", text: "ask" }, ...replies.map((text) => ({ kind: "message", role: "assistant", text }))],
+});
+
+const textsIn = (store: StoreData | null, chatId: string): readonly string[] | null =>
+  store === null ? null : store.orca.messages.filter((message) => message.chatId === chatId).map((message) => message.text);
+
+const presenceText = (mode: PresenceMode): string => JSON.stringify({ type: "presence", mode });
+
+const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+
+const watchText = (chatId: string | null): string => JSON.stringify({ type: "watch", chatId });
+
+const resync = (events: Events): void => {
+  events.socket.send(presenceText("hidden"));
+  events.socket.send(presenceText("manual"));
+};
+
+describe("relay watch", () => {
+  it(
+    "ti-relay-watch: 2 本の WebSocket がそれぞれ X と Y を見ると（Y の端末は在席を送らず hidden）、1 回の同期で X と Y の両方の新しい発言が保存データに入る。Y の端末を閉じると Y を読まなくなり、X の端末が null を送ると X も読まなくなる",
+    async () => {
+      const seed = await seedState();
+      const initial = {
+        ...seed,
+        transcripts: { [HOME_CHAT]: transcriptOf("home-1"), [CHAT_X]: transcriptOf("x-1"), [CHAT_Y]: transcriptOf("y-1") },
+      };
+      const orca = await createFakeOrca({ state: initial });
+      const relay = await startRelay({ [RELAY_ENV.orcaCli]: orca.binPath }, VOICE_OFF_STORE);
+      await relay.ready;
+      const token = await readToken(relay.dataDir, RELAY.clientTokenFile);
+      const first = await openEvents(relay.port, token);
+      const firstStores = feedStores(first.socket);
+      const second = await openEvents(relay.port, token);
+      await Promise.all([first.next(), second.next()]);
+
+      first.socket.send(watchText(CHAT_X));
+      second.socket.send(watchText(CHAT_Y));
+      await pause(SOCKET_SETTLE_MS);
+      first.socket.send(presenceText("manual"));
+      const watchingBoth = await firstStores.until((store) => (textsIn(store, HOME_CHAT) ?? []).length > 0);
+
+      expect({ x: textsIn(watchingBoth, CHAT_X), y: textsIn(watchingBoth, CHAT_Y) }).toEqual({ x: ["ask", "x-1"], y: ["ask", "y-1"] });
+
+      second.socket.close();
+      await second.closed;
+      await pause(SOCKET_SETTLE_MS);
+      await orca.writeState({
+        ...initial,
+        transcripts: { ...initial.transcripts, [CHAT_X]: transcriptOf("x-1", "x-2"), [CHAT_Y]: transcriptOf("y-1", "y-2") },
+      });
+      resync(first);
+      const afterClose = await firstStores.until((store) => (textsIn(store, CHAT_X) ?? []).includes("x-2"));
+
+      expect({ x: textsIn(afterClose, CHAT_X), y: textsIn(afterClose, CHAT_Y) }).toEqual({ x: ["ask", "x-1", "x-2"], y: ["ask", "y-1"] });
+
+      first.socket.send(watchText(null));
+      await pause(SOCKET_SETTLE_MS);
+      await orca.writeState({
+        ...initial,
+        transcripts: { [HOME_CHAT]: transcriptOf("home-1", "home-2"), [CHAT_X]: transcriptOf("x-1", "x-2", "x-3"), [CHAT_Y]: transcriptOf("y-1", "y-2") },
+      });
+      resync(first);
+      const afterNull = await firstStores.until((store) => (textsIn(store, HOME_CHAT) ?? []).includes("home-2"));
+
+      expect({ home: textsIn(afterNull, HOME_CHAT), x: textsIn(afterNull, CHAT_X) }).toEqual({ home: ["ask", "home-1", "home-2"], x: ["ask", "x-1", "x-2"] });
     },
     PROCESS_TEST_TIMEOUT_MS,
   );
