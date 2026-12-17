@@ -1665,8 +1665,26 @@ button:focus-visible {
     overflow-y: auto;
   }
 
+  [data-split][data-panel="chat"] .split-detail {
+    display: flex;
+    flex-direction: column;
+  }
+
+  [data-split] .chat-view {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+
   [data-split] .chat-messages {
+    flex: 1;
+    min-height: 0;
     max-height: none;
+  }
+
+  [data-split] .chat-pane-form {
+    flex-shrink: 0;
   }
 }
 

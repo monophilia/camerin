@@ -337,15 +337,21 @@ describe("hud css", () => {
     });
   });
 
-  it("th-split-css: 768px 以上で [data-split] の枠は右 20px・下 86px で幅 min(960px, 100vw - 40px)・高さ min(640px, 100dvh - 86px - max(84px, 吹き出しの下端の最大値 22vh + 吹き出しの間))、.split は 320px と 1fr の 2 列でペインは縦に流れ、枠の中の会話の履歴は高さを切らない。767px 以下では詳細を出していない時 .split-detail を隠し、会話の履歴は 200px で切る", () => {
+  it("th-split-css: 768px 以上で [data-split] の枠は右 20px・下 86px で幅 min(960px, 100vw - 40px)・高さ min(640px, 100dvh - 86px - max(84px, 吹き出しの下端の最大値 22vh + 吹き出しの間))、.split は 320px と 1fr の 2 列でペインは縦に流れる。チャットの右ペインは縦の flex で、会話の履歴が残りの高さを使って流れ、送信のフォームは下で縮まない。767px 以下では詳細を出していない時 .split-detail を隠し、会話の履歴は 200px で切る", () => {
     const { maxWidthPx, maxHeightPx, listWidthPx, bottomPx, rightPx, topClearancePx } = HUD_LAYOUT.splitPanel;
     const wide = (selector: string, property: string): string | null => declaration(selector, property, WIDE_QUERY);
+    const wideOf = (selector: string, properties: readonly string[]): readonly (string | null)[] => properties.map((property) => wide(selector, property));
     expect({
       frame: ["right", "bottom", "width", "height"].map((property) => wide("[data-split]", property)),
       columns: [wide(".split", "display"), wide(".split", "grid-template-columns")],
       scroll: wide(".split-list, .split-detail", "overflow-y"),
-      chatMessages: [
-        wide("[data-split] .chat-messages", "max-height"),
+      chatPane: {
+        pane: wideOf('[data-split][data-panel="chat"] .split-detail', ["display", "flex-direction"]),
+        view: wideOf("[data-split] .chat-view", ["display", "flex", "flex-direction", "min-height"]),
+        messages: wideOf("[data-split] .chat-messages", ["flex", "min-height", "max-height"]),
+        form: wide("[data-split] .chat-pane-form", "flex-shrink"),
+      },
+      narrowChatMessages: [
         declaration(".chat-messages", "max-height"),
         rules.filter((rule) => rule.media === NARROW_QUERY && rule.selector.includes(".chat-messages")).length,
       ],
@@ -360,7 +366,13 @@ describe("hud css", () => {
       ],
       columns: ["grid", `${listWidthPx}px 1fr`],
       scroll: "auto",
-      chatMessages: ["none", "200px", 0],
+      chatPane: {
+        pane: ["flex", "column"],
+        view: ["flex", "1", "column", "0"],
+        messages: ["1", "0", "none"],
+        form: "0",
+      },
+      narrowChatMessages: ["200px", 0],
       hiddenDetail: "none",
       barRules: 0,
     });

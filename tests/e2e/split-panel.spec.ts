@@ -220,15 +220,21 @@ const clearanceAt = async (page: Page, size: Size, target: SpeechTarget): Promis
   ];
 };
 
-type ChatScroll = { readonly messagesScroll: boolean; readonly paneScroll: boolean };
+type ChatScroll = { readonly messagesScroll: boolean; readonly paneScroll: boolean; readonly formHit: boolean };
 
 const chatScrollOf = (panel: Locator): Promise<ChatScroll | null> =>
-  panel.evaluate((frame) => {
+  panel.evaluate((frame, inputSelector) => {
     const messages = frame.querySelector(".chat-messages");
     const pane = frame.querySelector(".split-detail");
-    if (messages === null || pane === null) return null;
-    return { messagesScroll: messages.scrollHeight > messages.clientHeight + 1, paneScroll: pane.scrollHeight > pane.clientHeight + 1 };
-  });
+    const input = frame.querySelector(inputSelector);
+    if (messages === null || pane === null || input === null) return null;
+    const { left, top, width, height } = input.getBoundingClientRect();
+    return {
+      messagesScroll: messages.scrollHeight > messages.clientHeight + 1,
+      paneScroll: pane.scrollHeight > pane.clientHeight + 1,
+      formHit: document.elementFromPoint(left + width / 2, top + height / 2) === input,
+    };
+  }, ui(UI_MARKS.chatPaneInput));
 
 const paneCounts = async (panel: Locator): Promise<{ readonly list: number; readonly detail: number; readonly back: number }> => ({
   list: await panel.locator(ui(UI_MARKS.splitList)).count(),
@@ -236,7 +242,7 @@ const paneCounts = async (panel: Locator): Promise<{ readonly list: number; read
   back: await panel.locator(ui(UI_MARKS.splitBack)).count(),
 });
 
-test("te-split: 幅 1280 で、チャット欄が無く、チャットのパネルの右ペインのフォームで送ると偽の CLI に送信が記録され入力が空になる。右ペインより長い会話の履歴は、履歴の欄ではなく右ペインがスクロールする。ニュースと通知の行を押すと右ペインに詳細。幅 600 ではチャット欄が在り、ニュースの行で詳細と戻るボタン。幅 1280・900 ではパネルが右下のボタンと重ならず、幅 600 では右下のボタンがシートの後ろに在り、シートがチャット欄と重ならない", async ({
+test("te-split: 幅 1280 で、チャット欄が無く、チャットのパネルの右ペインのフォームで送ると偽の CLI に送信が記録され入力が空になる。右ペインより長い会話の履歴は、右ペインではなく履歴の欄がスクロールし、送信の入力欄はスクロールせずに見える。ニュースと通知の行を押すと右ペインに詳細。幅 600 ではチャット欄が在り、ニュースの行で詳細と戻るボタン。幅 1280・900 ではパネルが右下のボタンと重ならず、幅 600 では右下のボタンがシートの後ろに在り、シートがチャット欄と重ならない", async ({
   launchRoom,
 }) => {
   test.setTimeout(FLOW_TIMEOUT_MS);
@@ -311,7 +317,7 @@ test("te-split: 幅 1280 で、チャット欄が無く、チャットのパネ�
   expect({ wideChatBars, chatPanes, chatScroll, sentChats, inputAfterSend, wideNews, wideNotices, narrowChatBars, listOnly, narrowDetail, afterBack, overlapping, problems }).toEqual({
     wideChatBars: 0,
     chatPanes: { list: 1, detail: 1, back: 0 },
-    chatScroll: { messagesScroll: false, paneScroll: true },
+    chatScroll: { messagesScroll: true, paneScroll: false, formHit: true },
     sentChats: [{ chatId: ORCA_FIXTURE.homeChat, text: CHAT_TEXT }],
     inputAfterSend: "",
     wideNews: { panes: { list: 1, detail: 1, back: 0 }, detailTitle: OLDER_NEWS?.title, pressed: [OLDER_NEWS?.title] },
