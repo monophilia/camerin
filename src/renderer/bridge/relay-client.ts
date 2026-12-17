@@ -307,8 +307,8 @@ export const createRelayClient = async (deps: { platform: PlatformPort; timers: 
     setState("open");
     const presence = presenceRef.current;
     const watch = watchRef.current;
-    void (presence === null ? undefined : socketRef.current?.send(presenceText(presence)));
-    return watch === null ? undefined : socketRef.current?.send(watchText(watch.chatId));
+    void (watch === null ? undefined : socketRef.current?.send(watchText(watch.chatId)));
+    return presence === null ? undefined : socketRef.current?.send(presenceText(presence));
   };
 
   const receive = (generation: number, text: string): void => {

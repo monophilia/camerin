@@ -616,6 +616,16 @@ describe("tb-events", () => {
     });
   });
 
+  it("hello を受けると、最後の watch を最後の在席より先に送り直す（在席が hidden から戻って始まる同期が、その端末の watch を含む）", async () => {
+    const { fake, api } = await start(ENDPOINT);
+    api.sendPresence("manual");
+    api.sendWatch("c1");
+
+    fake.sockets[0]?.receive(HELLO);
+
+    expect(fake.sockets[0]?.sent).toEqual([JSON.stringify({ type: "watch", chatId: "c1" }), JSON.stringify({ type: "presence", mode: "manual" })]);
+  });
+
 });
 
 describe("tb-reconnect-endpoint", () => {
