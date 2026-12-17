@@ -9,6 +9,7 @@ export default defineConfig({
   timeout: 60_000,
   reporter: 'list',
   use: {
+    browserName: 'chromium',
     launchOptions: { chromiumSandbox: true },
   },
 });

@@ -1,8 +1,8 @@
 import { readdir } from "node:fs/promises";
-import { ORCA_ONLY_UI, TODO_SEND, UI_MARKS, UI_MESSAGES } from "../../src/contract/types";
+import { ORCA_ONLY_UI, TODO_SEND, UI_MARKS, UI_MESSAGES, WINDOW } from "../../src/contract/types";
 import type { Json } from "../../src/contract/types";
 import { ORCA_FIXTURE } from "./helpers/fake-orca";
-import { LINK_WAIT_MS, closePanel, expandItemStack, openPanel, openSettingsTab, openTodoPanel, showRoom, waitForLink } from "./helpers/flow";
+import { CHAT_BAR_WIDTH_PX, LINK_WAIT_MS, closePanel, expandItemStack, openPanel, openSettingsTab, openTodoPanel, showRoom, waitForLink } from "./helpers/flow";
 import { expect, test, ui } from "./helpers/room";
 
 const TODO_TITLE = "牛乳を買う";
@@ -42,7 +42,7 @@ test("te-cli-link: 偽の CLI が在ると、MCP を呼ばなくても接続に�
   const { page, problems } = room;
   await showRoom(room);
 
-  await expect(page.locator(ui(UI_MARKS.chatBar))).toBeVisible({ timeout: LINK_WAIT_MS });
+  await waitForLink(room);
   await expect(page.locator(`${ui("item-stack")} .card-title`)).toHaveCount(2);
   const stack = await page.locator(`${ui("item-stack")} .card-title`).allTextContents();
 
@@ -76,6 +76,7 @@ test("te-chat-send: チャット欄に入れて Enter を押すと、偽の CLI 
   const room = await launchRoom({ orca: { question: false } });
   const { page, problems } = room;
   await showRoom(room);
+  await room.resize(CHAT_BAR_WIDTH_PX, WINDOW.heightPx);
   await waitForLink(room);
 
   const input = page.locator(ui(UI_MARKS.chatInput));
@@ -106,8 +107,10 @@ test("te-todo-flow: Todo を登録し、完了にし、ホームチャットへ�
   const room = await launchRoom({ orca: { question: false } });
   const { page } = room;
   await showRoom(room);
+  await room.resize(CHAT_BAR_WIDTH_PX, WINDOW.heightPx);
   await waitForLink(room);
   await expect(page.locator(ui(UI_MARKS.chatInput))).toBeEnabled({ timeout: LINK_WAIT_MS });
+  await room.resize(WINDOW.widthPx, WINDOW.heightPx);
 
   const panel = await openTodoPanel(room);
   const title = panel.locator('input[name="title"]');

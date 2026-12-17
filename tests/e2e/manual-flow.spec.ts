@@ -24,16 +24,16 @@ test("te-manual-flow: 手動で開くと描画先が ready になり、時計と
   launchRoom,
 }) => {
   const room = await launchRoom();
-  const { page, openManually, windowVisible, readStore, problems } = room;
+  const { page, openManually, windowCalls, readStore, problems } = room;
   const bubble = page.locator(ui(UI_MARKS.bubble));
   const panel = page.locator(ui(UI_MARKS.panel));
   const canvas = page.locator(ui(UI_MARKS.canvas));
   const widget = page.locator(ui(UI_MARKS.weatherWidget));
   const popover = page.locator(ui(UI_MARKS.weatherPopover));
 
-  expect(await windowVisible()).toBe(false);
+  expect(await windowCalls()).toEqual({ showWindow: [], hideWindow: [] });
   await openManually();
-  await expect.poll(windowVisible).toBe(true);
+  await expect.poll(windowCalls).toEqual({ showWindow: [{ focus: true }], hideWindow: [] });
 
   await expect(canvas).toHaveAttribute(STAGE_STATE.attribute, STAGE_STATE.ready, { timeout: STAGE_WAIT_MS });
   const stage = await canvas.getAttribute(STAGE_STATE.attribute);
