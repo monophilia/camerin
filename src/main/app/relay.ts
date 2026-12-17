@@ -321,7 +321,6 @@ export const startRelay = async (config: RelayConfig, sidecarNonce: string | nul
           return mcpInfo();
         },
         orcaSend,
-        orcaWatch: (chatId) => sync.watchChat(chatId),
         postal: createPostalLookup({ fetch }),
         ttsInstall: {
           status: ttsInstall.status,

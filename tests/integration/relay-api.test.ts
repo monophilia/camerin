@@ -70,7 +70,6 @@ const makeDeps = (calls: Call[], overrides: Partial<RelayApiDeps> = {}): RelayAp
       answer: async (request) => record("orcaAnswer", request, { ok: true, value: true }),
       sendTodo: async (request) => record("orcaSendTodo", request, { ok: true, value: true }),
     },
-    orcaWatch: (chatId) => record("orcaWatchChat", chatId, undefined),
     postal: { lookup: async (postal) => record("placeLookupPostal", postal, { ok: true, value: [] }) },
     ttsInstall: {
       status: async () => record("ttsInstallStatus", undefined, TTS_STATUS),
@@ -143,7 +142,6 @@ const ROUTE_CASES: readonly {
     expected: [["orcaAnswer", { questionId: "q1", selected: [0], freeText: null }]],
   },
   { name: "orcaSendTodo", body: { todoId: "t1" }, expected: [["orcaSendTodo", { todoId: "t1" }]] },
-  { name: "orcaWatchChat", body: { chatId: "c1" }, expected: [["orcaWatchChat", "c1"]] },
   { name: "placeLookupPostal", query: "postal=1000001", expected: [["placeLookupPostal", "1000001"]] },
   { name: "ttsInstallStatus", expected: [["ttsInstallStatus", undefined]] },
   { name: "ttsInstallStart", body: {}, expected: [["ttsInstallStart", undefined]] },
@@ -191,7 +189,6 @@ describe("relay api: invalid payload", () => {
     { name: "speechRequest", body: { kind: "unknown-kind" } },
     { name: "orcaAnswer", body: { questionId: "q1", selected: "0", freeText: null } },
     { name: "orcaSendChat", body: { chatId: "c1" } },
-    { name: "orcaWatchChat", body: { chatId: 1 } },
     { name: "placeLookupPostal" },
   ];
 

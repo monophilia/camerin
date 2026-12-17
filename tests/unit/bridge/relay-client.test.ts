@@ -99,7 +99,6 @@ const relayApp = (overrides: Partial<RelayApiDeps> = {}) =>
       sendTodo: async () => ({ ok: true, value: true }),
       answer: async () => ({ ok: true, value: true }),
     },
-    orcaWatch: () => undefined,
     postal: { lookup: async () => ({ ok: true, value: PLACES }) },
     ttsInstall: {
       status: async () => TTS_STATUS,
@@ -201,7 +200,6 @@ describe("tb-rpc", () => {
       expected: true,
     },
     { name: "orcaSendTodo", call: (api) => api.orcaSendTodo({ todoId: "t1" }), method: "POST", url: "/api/v1/orca/send-todo", body: { todoId: "t1" }, expected: true },
-    { name: "orcaWatchChat", call: (api) => api.orcaWatchChat({ chatId: "c1" }), method: "POST", url: "/api/v1/orca/watch-chat", body: { chatId: "c1" }, expected: true },
     {
       name: "placeLookupPostal",
       call: (api) => api.placeLookupPostal({ postal: "1000001" }),
@@ -618,42 +616,6 @@ describe("tb-events", () => {
     });
   });
 
-  it("開き直して hello を受けると、最後に頼んだ watch-chat を送り直す。頼んでいなければ送らない", async () => {
-    const watches = (fake: FakePlatform) => fake.requests.filter((request) => request.url.endsWith("/api/v1/orca/watch-chat")).map((request) => request.body);
-    const untouched = await start(ENDPOINT);
-    untouched.fake.sockets[0]?.receive(HELLO);
-    untouched.fake.sockets[0]?.drop();
-    await settle();
-    await untouched.clock.advance(RELAY_CLIENT.reconnectInitialMs);
-    untouched.fake.sockets[1]?.receive(HELLO);
-    await settle();
-
-    const { fake, clock, api } = await start(ENDPOINT);
-    fake.sockets[0]?.receive(HELLO);
-    await api.orcaWatchChat({ chatId: "c1" });
-    await api.orcaWatchChat({ chatId: "c2" });
-    fake.sockets[0]?.drop();
-    await settle();
-    await clock.advance(RELAY_CLIENT.reconnectInitialMs);
-    const beforeHello = watches(fake).length;
-    fake.sockets[1]?.receive(HELLO);
-    await settle();
-    const afterReconnect = watches(fake);
-    await api.orcaWatchChat({ chatId: null });
-    fake.sockets[1]?.drop();
-    await settle();
-    await clock.advance(RELAY_CLIENT.reconnectInitialMs);
-    fake.sockets[2]?.receive(HELLO);
-    await settle();
-
-    const [c1, c2, none] = [{ chatId: "c1" }, { chatId: "c2" }, { chatId: null }].map((body) => JSON.stringify(body));
-    expect({ untouched: watches(untouched.fake), beforeHello, afterReconnect, all: watches(fake) }).toEqual({
-      untouched: [],
-      beforeHello: 2,
-      afterReconnect: [c1, c2, c2],
-      all: [c1, c2, c2, none, none],
-    });
-  });
 });
 
 describe("tb-reconnect-endpoint", () => {

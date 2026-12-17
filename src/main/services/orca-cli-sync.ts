@@ -40,7 +40,6 @@ export interface OrcaCliSync {
   start(): void;
   stop(): void;
   syncOnce(): Promise<boolean>;
-  watchChat(chatId: string | null): void;
   presenceChanged(): void;
   settingsChanged(): void;
   notifySent(chatId: string): void;
@@ -93,7 +92,6 @@ const transcriptMirror = (store: StoreData, found: Transcript): OrcaMirror => ({
 export const createOrcaCliSync = (ports: OrcaCliSyncPorts): OrcaCliSync => {
   const { cli, store, announce } = ports;
   const stoppedRef = { current: false };
-  const watchedRef: { current: string | null } = { current: null };
   const lastModeRef: { current: PresenceMode } = { current: ports.mode() };
   const botRef: { current: string | null } = { current: null };
   const settingsGenRef = { current: 0 };
@@ -187,7 +185,7 @@ export const createOrcaCliSync = (ports: OrcaCliSyncPorts): OrcaCliSync => {
 
   const chatIdsToRead = (home: string | null): readonly string[] => {
     if (ports.mode() === "hidden") return [];
-    const wanted = [home, watchedRef.current, ...ports.watchedChats()].filter((id): id is string => id !== null);
+    const wanted = [home, ...ports.watchedChats()].filter((id): id is string => id !== null);
     return [...new Set(wanted)];
   };
 
@@ -306,9 +304,6 @@ export const createOrcaCliSync = (ports: OrcaCliSyncPorts): OrcaCliSync => {
       for (const chatId of [...pollsRef.current.keys()]) stopPoll(chatId);
     },
     syncOnce: requestSync,
-    watchChat: (chatId) => {
-      watchedRef.current = chatId;
-    },
     presenceChanged: () => {
       const before = lastModeRef.current;
       lastModeRef.current = ports.mode();

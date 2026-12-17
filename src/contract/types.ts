@@ -1447,7 +1447,6 @@ export const RELAY_ROUTES = {
   orcaSendChat: { method: "POST", path: "/api/v1/orca/send-chat" },
   orcaAnswer: { method: "POST", path: "/api/v1/orca/answer" },
   orcaSendTodo: { method: "POST", path: "/api/v1/orca/send-todo" },
-  orcaWatchChat: { method: "POST", path: "/api/v1/orca/watch-chat" },
   placeLookupPostal: { method: "GET", path: "/api/v1/place/postal" },
   ttsInstallStatus: { method: "GET", path: "/api/v1/tts/install" },
   ttsInstallStart: { method: "POST", path: "/api/v1/tts/install/start" },
@@ -1488,7 +1487,6 @@ export interface RoomApi {
   orcaSendChat(request: OrcaSendChatRequest): Promise<Result<true, OrcaSendFailure | StoreFailure | RelayFailure>>;
   orcaAnswer(request: OrcaAnswerRequest): Promise<Result<true, OrcaSendFailure | StoreFailure | RelayFailure>>;
   orcaSendTodo(request: OrcaSendTodoRequest): Promise<Result<true, OrcaSendFailure | StoreFailure | RelayFailure>>;
-  orcaWatchChat(request: OrcaWatchChatRequest): Promise<Result<true, RelayFailure>>;
   placeLookupPostal(request: PostalLookupRequest): Promise<Result<readonly PlaceCandidate[], PostalFailure | RelayFailure>>;
   ttsInstallStatus(): Promise<Result<TtsInstallStatus, RelayFailure>>;
   ttsInstallStart(): Promise<Result<true, TtsInstallFailure | RelayFailure>>;

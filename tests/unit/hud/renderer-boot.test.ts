@@ -41,7 +41,6 @@ import type {
   OrcaSendChatRequest,
   OrcaSendFailure,
   OrcaSendTodoRequest,
-  OrcaWatchChatRequest,
   PanelId,
   PlaceCandidate,
   PlatformCapabilities,
@@ -553,12 +552,10 @@ const createApi = (
     chats: [] as OrcaSendChatRequest[],
     answers: [] as OrcaAnswerRequest[],
     todos: [] as OrcaSendTodoRequest[],
-    watched: [] as OrcaWatchChatRequest[],
     watching: [] as (string | null)[],
     chatReply: replyRef(SENT),
     answerReply: replyRef(SENT),
     todoReply: replyRef(SENT),
-    watchReply: { current: { ok: true, value: true } as Result<true, RelayFailure> },
   };
   const postal: {
     readonly lookups: PostalLookupRequest[];
@@ -666,10 +663,6 @@ const createApi = (
       orca.todos.push(request);
       await gates.get("orca-send-todo");
       return orca.todoReply.current;
-    },
-    orcaWatchChat: async (request) => {
-      orca.watched.push(request);
-      return orca.watchReply.current;
     },
     placeLookupPostal: async (request) => {
       postal.lookups.push(request);

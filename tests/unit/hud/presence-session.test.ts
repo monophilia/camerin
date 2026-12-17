@@ -113,7 +113,6 @@ const createHarness = (capabilities: PlatformCapabilities) => {
     orcaSendChat: async () => UNREACHABLE,
     orcaAnswer: async () => UNREACHABLE,
     orcaSendTodo: async () => UNREACHABLE,
-    orcaWatchChat: async () => UNREACHABLE,
     placeLookupPostal: async () => UNREACHABLE,
     ttsInstallStatus: async () => UNREACHABLE,
     ttsInstallStart: async () => UNREACHABLE,

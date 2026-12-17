@@ -72,7 +72,6 @@ const storeOnlyApi = (store: RelayApiDeps["store"]): RelayApiDeps => ({
   mcpInfo: unused,
   mcpRegenerate: unused,
   orcaSend: { sendChat: unused, answer: unused, sendTodo: unused },
-  orcaWatch: unused,
   postal: { lookup: unused },
   ttsInstall: { status: unused, start: unused, cancel: unused, remove: unused },
   models: { list: unused },
