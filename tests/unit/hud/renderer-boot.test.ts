@@ -1688,6 +1688,34 @@ describe("renderer の組み立て: チャット欄の幅", () => {
     await flush();
     expect({ calls: api.orca.chats, bar: countOf(UI_MARKS.chatBar) }).toEqual({ calls: [{ chatId: "home", text: "こんにちは" }], bar: 0 });
   });
+
+  it("tw-chat-bar-narrow: 2 ペインで送っている間に幅が 768px 未満になると、同じチャットが送り先のチャット欄は送信中の印つきで押せず、送り終わると押せる形に戻り、書いた本文は残る", async () => {
+    const viewport = stubViewport(1024);
+    const pending = gate();
+    const { api } = await boot({ store: HOME_AND_C2, link: "connected" });
+    api.gates.set("orca-send-chat", pending.promise);
+    const barState = () => ({
+      sending: mark(UI_MARKS.chatBar)?.hasAttribute(CHAT_SENDING_ATTRIBUTE),
+      input: mark<HTMLInputElement>(UI_MARKS.chatInput)?.disabled,
+      send: mark<HTMLButtonElement>(UI_MARKS.chatSend)?.disabled,
+      text: mark<HTMLInputElement>(UI_MARKS.chatInput)?.value,
+    });
+    click("launcher:chat");
+    await flush();
+    fill(mark<HTMLInputElement>(UI_MARKS.chatPaneInput), "一つ目");
+    mark(UI_MARKS.chatPaneSend)?.click();
+    viewport.resize(767);
+    const whileSending = barState();
+    fill(mark<HTMLInputElement>(UI_MARKS.chatInput), "二つ目");
+    mark(UI_MARKS.chatSend)?.click();
+    pending.open();
+    await flush();
+    expect({ whileSending, calls: api.orca.chats, after: barState() }).toEqual({
+      whileSending: { sending: true, input: true, send: true, text: "" },
+      calls: [{ chatId: "home", text: "一つ目" }],
+      after: { sending: false, input: false, send: false, text: "二つ目" },
+    });
+  });
 });
 
 describe("renderer の組み立て: 2 ペインのチャットの送信", () => {

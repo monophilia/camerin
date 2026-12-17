@@ -333,9 +333,11 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
 
   const sendChat = async (chatId: string, text: string): Promise<boolean> => {
     sendingChats.current = new Set([...sendingChats.current, chatId]);
+    refreshChatBar();
     const sent = await deliveredOnce(`chat:${chatId}`, () => api.orcaSendChat({ chatId, text }), UI_MESSAGES.chatSendFailed);
     sendingChats.current = new Set([...sendingChats.current].filter((id) => id !== chatId));
     staleDrafts.current = sent ? new Set([...staleDrafts.current, UI_MARKS.chatPaneInput]) : staleDrafts.current;
+    refreshChatBar();
     redrawChat();
     return sent;
   };
@@ -696,7 +698,12 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const barResize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => applyInsets());
 
   const refreshChatBar = (): void => {
-    chatBar.update({ connected: link.current === "connected" && isNarrow(), chats: store.current.orca.chats, selectedChatId: selectedChat.current });
+    chatBar.update({
+      connected: link.current === "connected" && isNarrow(),
+      chats: store.current.orca.chats,
+      selectedChatId: selectedChat.current,
+      sendingChatIds: sendingChats.current,
+    });
     const bar = deps.hudRoot.querySelector(`[${UI_ATTRIBUTE}="${UI_MARKS.chatBar}"]`);
     if (bar !== null && !chatBarObserved.current) {
       barResize?.observe(bar);
