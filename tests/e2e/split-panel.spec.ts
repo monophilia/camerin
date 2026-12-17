@@ -21,6 +21,8 @@ const CHAT_TEXT = "こんにちは";
 const FLOW_TIMEOUT_MS = 180000;
 const BUBBLE_BOTTOM_RATIO = 0.22;
 const WHEEL_DELTA_PX = 120;
+const WHEEL_WAIT_MS = 2000;
+const WHEEL_POLL_MS = 50;
 
 const [OLDER_NEWS, NEWER_NEWS] = SPLIT_NEWS;
 const [OLDER_NOTICE, NEWER_NOTICE] = SPLIT_NOTICES;
@@ -191,12 +193,20 @@ const clearanceProbe = (page: Page, target: SpeechTarget): Promise<ClearanceProb
 const bubbleScrollTop = (page: Page): Promise<number> =>
   page.evaluate((selector) => document.querySelector(selector)?.scrollTop ?? -1, ui(UI_MARKS.bubble));
 
+const waitForScrollStart = async (page: Page, before: number, deadline = Date.now() + WHEEL_WAIT_MS): Promise<boolean> => {
+  if ((await bubbleScrollTop(page)) > before) return true;
+  if (Date.now() >= deadline) return false;
+  await page.waitForTimeout(WHEEL_POLL_MS);
+  return waitForScrollStart(page, before, deadline);
+};
+
 const wheelOverBubble = async (page: Page, bubble: Rect): Promise<Clearance["wheel"]> => {
   await page.evaluate((selector) => document.querySelector(selector)?.scrollTo({ top: 0 }), ui(UI_MARKS.bubble));
   const before = await settled(page, () => bubbleScrollTop(page));
   await page.mouse.move(bubble.left + bubble.width / 2, bubble.top + bubble.height / 2);
   await page.mouse.wheel(0, WHEEL_DELTA_PX);
-  const after = await settled(page, () => bubbleScrollTop(page));
+  const moved = await waitForScrollStart(page, before);
+  const after = moved ? await settled(page, () => bubbleScrollTop(page)) : await bubbleScrollTop(page);
   return { before, scrolled: after > before };
 };
 

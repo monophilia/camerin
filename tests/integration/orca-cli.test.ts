@@ -291,7 +291,7 @@ describe("createOrcaCli", () => {
 
   it("ti-cli-limits: タイムアウトを過ぎた CLI は orca-cli-timeout、出力の上限を超えた CLI は orca-cli-too-large", async () => {
     const silent = await startCli({ mode: "hang" }, SMALL_LIMITS);
-    const loud = await startCli({ mode: "huge" }, SMALL_LIMITS);
+    const loud = await startCli({ mode: "huge" }, { commandTimeoutMs: 5000, maxStdoutBytes: SMALL_LIMITS.maxStdoutBytes });
 
     const codes = [codeOf(await silent.listBots()), codeOf(await loud.listBots())];
 
