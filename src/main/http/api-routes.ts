@@ -22,7 +22,6 @@ import {
   isOrcaAnswerRequest,
   isOrcaSendChatRequest,
   isOrcaSendTodoRequest,
-  isOrcaWatchChatRequest,
   isPostalLookupRequest,
   isSpeechTrigger,
   isStoreMutation,
@@ -39,7 +38,6 @@ export type RelayApiDeps = {
   readonly mcpInfo: () => Promise<McpInfo>;
   readonly mcpRegenerate: () => Promise<McpInfo>;
   readonly orcaSend: OrcaSend;
-  readonly orcaWatch: (chatId: string | null) => void;
   readonly postal: PostalLookupPort;
   readonly ttsInstall: Pick<TtsInstall, "status" | "start" | "cancel" | "remove">;
   readonly models: { list(): Promise<ModelCatalog> };
@@ -101,12 +99,6 @@ export const createApiRoutes = (deps: RelayApiDeps) =>
     .post(RELAY_ROUTES.orcaSendTodo.path, async (c) => {
       const body = await readJson(c);
       return isOrcaSendTodoRequest(body) ? c.json(await deps.orcaSend.sendTodo(body)) : invalid(c);
-    })
-    .post(RELAY_ROUTES.orcaWatchChat.path, async (c) => {
-      const body = await readJson(c);
-      if (!isOrcaWatchChatRequest(body)) return invalid(c);
-      deps.orcaWatch(body.chatId);
-      return c.json(TRUE_RESULT);
     })
     .get(RELAY_ROUTES.placeLookupPostal.path, async (c) => {
       const query = { postal: c.req.query("postal") };

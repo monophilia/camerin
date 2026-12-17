@@ -10,14 +10,20 @@ export type ClientHub = {
   setPresence(clientId: string, mode: PresenceMode): void;
   presenceMode(): PresenceMode;
   onPresenceChange(listener: (mode: PresenceMode) => void): void;
+  setWatch(clientId: string, chatId: string | null): void;
+  watchedChats(): readonly string[];
 };
 
-type Entry = { readonly client: HubClient; readonly mode: PresenceMode };
+type Entry = { readonly client: HubClient; readonly mode: PresenceMode; readonly watch: string | null };
 
 const aggregate = (entries: Iterable<Entry>): PresenceMode => {
   const modes = new Set(Array.from(entries, (entry) => entry.mode));
   return modes.has("manual") ? "manual" : modes.has("auto") ? "auto" : "hidden";
 };
+
+const unionOfWatches = (entries: Iterable<Entry>): readonly string[] => [
+  ...new Set(Array.from(entries, (entry) => entry.watch).filter((chatId): chatId is string => chatId !== null)),
+];
 
 export const createClientHub = (): ClientHub => {
   const entries = new Map<string, Entry>();
@@ -35,7 +41,7 @@ export const createClientHub = (): ClientHub => {
   return {
     canAccept: () => entries.size < RELAY.maxClients,
     add: (client) => {
-      entries.set(client.id, { client, mode: "hidden" });
+      entries.set(client.id, { client, mode: "hidden", watch: null });
       notifyIfChanged();
       return () => {
         entries.delete(client.id);
@@ -55,12 +61,18 @@ export const createClientHub = (): ClientHub => {
     setPresence: (clientId, mode) => {
       const entry = entries.get(clientId);
       if (entry === undefined) return;
-      entries.set(clientId, { client: entry.client, mode });
+      entries.set(clientId, { ...entry, mode });
       notifyIfChanged();
     },
     presenceMode,
     onPresenceChange: (listener) => {
       listeners.push(listener);
     },
+    setWatch: (clientId, chatId) => {
+      const entry = entries.get(clientId);
+      if (entry === undefined) return;
+      entries.set(clientId, { ...entry, watch: chatId });
+    },
+    watchedChats: () => unionOfWatches(entries.values()),
   };
 };

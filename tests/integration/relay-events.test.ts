@@ -3,7 +3,7 @@ import { serve } from "@hono/node-server";
 import { createNodeWebSocket } from "@hono/node-ws";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it } from "vitest";
-import { EMPTY_STORE, RELAY } from "../../src/contract/types";
+import { EMPTY_STORE, FIELD_CHAR_LIMITS, RELAY } from "../../src/contract/types";
 import type { RelayServerEvent } from "../../src/contract/types";
 import { secretEquals, tokenMatches } from "../../src/main/adapters/mcp-token";
 import { createAuthGuards } from "../../src/main/http/auth";
@@ -158,6 +158,32 @@ describe("relay events: presence", () => {
     await opened.closed;
     await settle();
     expect(hub.presenceMode()).toBe("hidden");
+  });
+});
+
+describe("relay events: watch", () => {
+  it("tr-ws-watch: watch でその接続の見ているチャットが変わり、chatId の形が合わない watch は捨てて閉じない。閉じるとその watch が外れる", async () => {
+    const { hub, port } = await startRelay();
+    const opened = await openSocket(port);
+    await opened.nextMessage();
+
+    opened.socket.send(JSON.stringify({ type: "watch", chatId: "c1" }));
+    opened.socket.send(JSON.stringify({ type: "watch", chatId: 1 }));
+    opened.socket.send(JSON.stringify({ type: "watch" }));
+    opened.socket.send(JSON.stringify({ type: "watch", chatId: "c".repeat(FIELD_CHAR_LIMITS.chatId + 1) }));
+    await settle();
+
+    expect(hub.watchedChats()).toEqual(["c1"]);
+    expect(opened.socket.readyState).toBe(WebSocket.OPEN);
+
+    opened.socket.send(JSON.stringify({ type: "watch", chatId: "c".repeat(FIELD_CHAR_LIMITS.chatId) }));
+    await settle();
+    expect(hub.watchedChats()).toEqual(["c".repeat(FIELD_CHAR_LIMITS.chatId)]);
+
+    opened.socket.close();
+    await opened.closed;
+    await settle();
+    expect(hub.watchedChats()).toEqual([]);
   });
 });
 

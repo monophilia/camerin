@@ -99,7 +99,6 @@ const relayApp = (overrides: Partial<RelayApiDeps> = {}) =>
       sendTodo: async () => ({ ok: true, value: true }),
       answer: async () => ({ ok: true, value: true }),
     },
-    orcaWatch: () => undefined,
     postal: { lookup: async () => ({ ok: true, value: PLACES }) },
     ttsInstall: {
       status: async () => TTS_STATUS,
@@ -201,7 +200,6 @@ describe("tb-rpc", () => {
       expected: true,
     },
     { name: "orcaSendTodo", call: (api) => api.orcaSendTodo({ todoId: "t1" }), method: "POST", url: "/api/v1/orca/send-todo", body: { todoId: "t1" }, expected: true },
-    { name: "orcaWatchChat", call: (api) => api.orcaWatchChat({ chatId: "c1" }), method: "POST", url: "/api/v1/orca/watch-chat", body: { chatId: "c1" }, expected: true },
     {
       name: "placeLookupPostal",
       call: (api) => api.placeLookupPostal({ postal: "1000001" }),
@@ -574,8 +572,8 @@ describe("tb-events", () => {
     expect(fake.sockets[1]?.sent).toEqual([presence("hidden")]);
   });
 
-  it("開き直して hello を受けると、最後に頼んだ watch-chat を送り直す。頼んでいなければ送らない", async () => {
-    const watches = (fake: FakePlatform) => fake.requests.filter((request) => request.url.endsWith("/api/v1/orca/watch-chat")).map((request) => request.body);
+  it("sendWatch は open の間だけ { type: watch, chatId } を WebSocket で送り、hello を受けるたびに最後の watch を送り直す。送っていなければ送らない。HTTP は使わない", async () => {
+    const watch = (chatId: string | null) => JSON.stringify({ type: "watch", chatId });
     const untouched = await start(ENDPOINT);
     untouched.fake.sockets[0]?.receive(HELLO);
     untouched.fake.sockets[0]?.drop();
@@ -585,31 +583,49 @@ describe("tb-events", () => {
     await settle();
 
     const { fake, clock, api } = await start(ENDPOINT);
+    api.sendWatch("c0");
+    const beforeOpen = [...(fake.sockets[0]?.sent ?? [])];
     fake.sockets[0]?.receive(HELLO);
-    await api.orcaWatchChat({ chatId: "c1" });
-    await api.orcaWatchChat({ chatId: "c2" });
+    api.sendWatch("c1");
+    api.sendWatch("c2");
     fake.sockets[0]?.drop();
     await settle();
+    api.sendWatch("c3");
     await clock.advance(RELAY_CLIENT.reconnectInitialMs);
-    const beforeHello = watches(fake).length;
+    const beforeHello = [...(fake.sockets[1]?.sent ?? [])];
     fake.sockets[1]?.receive(HELLO);
-    await settle();
-    const afterReconnect = watches(fake);
-    await api.orcaWatchChat({ chatId: null });
+    api.sendWatch(null);
     fake.sockets[1]?.drop();
     await settle();
     await clock.advance(RELAY_CLIENT.reconnectInitialMs);
     fake.sockets[2]?.receive(HELLO);
     await settle();
 
-    const [c1, c2, none] = [{ chatId: "c1" }, { chatId: "c2" }, { chatId: null }].map((body) => JSON.stringify(body));
-    expect({ untouched: watches(untouched.fake), beforeHello, afterReconnect, all: watches(fake) }).toEqual({
-      untouched: [],
-      beforeHello: 2,
-      afterReconnect: [c1, c2, c2],
-      all: [c1, c2, c2, none, none],
+    expect({
+      untouched: untouched.fake.sockets.map((socket) => socket.sent),
+      beforeOpen,
+      beforeHello,
+      sent: fake.sockets.map((socket) => socket.sent),
+      http: fake.requests.filter((request) => request.url.includes("/orca/")).length,
+    }).toEqual({
+      untouched: [[], []],
+      beforeOpen: [],
+      beforeHello: [],
+      sent: [[watch("c0"), watch("c1"), watch("c2")], [watch("c3"), watch(null)], [watch(null)]],
+      http: 0,
     });
   });
+
+  it("hello を受けると、最後の watch を最後の在席より先に送り直す（在席が hidden から戻って始まる同期が、その端末の watch を含む）", async () => {
+    const { fake, api } = await start(ENDPOINT);
+    api.sendPresence("manual");
+    api.sendWatch("c1");
+
+    fake.sockets[0]?.receive(HELLO);
+
+    expect(fake.sockets[0]?.sent).toEqual([JSON.stringify({ type: "watch", chatId: "c1" }), JSON.stringify({ type: "presence", mode: "manual" })]);
+  });
+
 });
 
 describe("tb-reconnect-endpoint", () => {

@@ -54,6 +54,67 @@ describe("client hub: presence", () => {
   });
 });
 
+describe("client hub: watch", () => {
+  it("tu-hub-watch: 接続ごとの最後の watch の和集合を返し、同じ id は 1 回、null は除き、在席が hidden の接続の watch も含める", () => {
+    const hub = createClientHub();
+    hub.add(client("a"));
+    hub.add(client("b"));
+    hub.add(client("c"));
+    hub.add(client("d"));
+    expect(hub.watchedChats()).toEqual([]);
+
+    hub.setPresence("a", "manual");
+    hub.setWatch("a", "x");
+    hub.setWatch("b", "y");
+    hub.setWatch("c", "x");
+    hub.setWatch("d", null);
+
+    expect(hub.presenceMode()).toBe("manual");
+    expect([...hub.watchedChats()].sort()).toEqual(["x", "y"]);
+
+    hub.setWatch("b", "z");
+    hub.setPresence("b", "auto");
+    hub.setPresence("b", "hidden");
+    expect([...hub.watchedChats()].sort()).toEqual(["x", "z"]);
+  });
+
+  it("tu-hub-watch: 接続が閉じるとその watch が外れ、null を送った接続の watch も外れる", () => {
+    const hub = createClientHub();
+    const removeA = hub.add(client("a"));
+    hub.add(client("b"));
+    hub.setWatch("a", "x");
+    hub.setWatch("b", "y");
+
+    removeA();
+    expect(hub.watchedChats()).toEqual(["y"]);
+
+    hub.setWatch("b", null);
+    expect(hub.watchedChats()).toEqual([]);
+  });
+
+  it("tu-hub-watch: 外れた接続の watch は無視する", () => {
+    const hub = createClientHub();
+    const remove = hub.add(client("a"));
+    remove();
+
+    hub.setWatch("a", "x");
+
+    expect(hub.watchedChats()).toEqual([]);
+  });
+
+  it("tu-hub-watch: watch は在席を変えない", () => {
+    const hub = createClientHub();
+    const changes: PresenceMode[] = [];
+    hub.onPresenceChange((mode) => changes.push(mode));
+    hub.add(client("a"));
+    hub.setPresence("a", "auto");
+
+    hub.setWatch("a", "x");
+
+    expect({ mode: hub.presenceMode(), changes }).toEqual({ mode: "auto", changes: ["auto"] });
+  });
+});
+
 describe("client hub: cap and broadcast", () => {
   it("tu-hub-cap: 上限未満なら受け付け、上限で拒み、1 本外すと受け付ける", () => {
     const hub = createClientHub();

@@ -41,7 +41,6 @@ import type {
   OrcaSendChatRequest,
   OrcaSendFailure,
   OrcaSendTodoRequest,
-  OrcaWatchChatRequest,
   PanelId,
   PlaceCandidate,
   PlatformCapabilities,
@@ -553,11 +552,10 @@ const createApi = (
     chats: [] as OrcaSendChatRequest[],
     answers: [] as OrcaAnswerRequest[],
     todos: [] as OrcaSendTodoRequest[],
-    watched: [] as OrcaWatchChatRequest[],
+    watching: [] as (string | null)[],
     chatReply: replyRef(SENT),
     answerReply: replyRef(SENT),
     todoReply: replyRef(SENT),
-    watchReply: { current: { ok: true, value: true } as Result<true, RelayFailure> },
   };
   const postal: {
     readonly lookups: PostalLookupRequest[];
@@ -666,10 +664,6 @@ const createApi = (
       await gates.get("orca-send-todo");
       return orca.todoReply.current;
     },
-    orcaWatchChat: async (request) => {
-      orca.watched.push(request);
-      return orca.watchReply.current;
-    },
     placeLookupPostal: async (request) => {
       postal.lookups.push(request);
       await gates.get("place-lookup-postal");
@@ -701,6 +695,9 @@ const createApi = (
     },
     sendPresence: (mode) => {
       sentPresence.push(mode);
+    },
+    sendWatch: (chatId) => {
+      orca.watching.push(chatId);
     },
     onConnectionChanged: (listener) => {
       listeners.connection.push(listener);
@@ -1849,7 +1846,7 @@ describe("renderer の組み立て: チャット欄", () => {
     });
   });
 
-  it("th-boot-watch: チャットのパネルでチャットを選ぶと orcaWatchChat へその id を伝え、パネルを閉じると null を伝える。チャット欄の送り先は選んだチャットになる", async () => {
+  it("th-boot-watch: チャットのパネルでチャットを選ぶと sendWatch へその id を渡し、パネルを閉じると null を渡す。チャット欄の送り先は選んだチャットになる", async () => {
     const { api } = await boot({ store: HOME_AND_C2, link: "connected" });
     click("launcher:chat");
     await flush();
@@ -1857,10 +1854,10 @@ describe("renderer の組み立て: チャット欄", () => {
     click(UI_MARKS.panelClose);
     await flush();
     const target = mark(UI_MARKS.chatTarget)?.getAttribute("data-chat-id");
-    expect({ watched: api.orca.watched, target }).toEqual({ watched: [{ chatId: "c2" }, { chatId: null }], target: "c2" });
+    expect({ watched: api.orca.watching, target }).toEqual({ watched: ["c2", null], target: "c2" });
   });
 
-  it("th-boot-watch: 選んだチャットのままチャットのパネルを開き直すと、そのチャットを見ている旨を伝え直し、別のパネルへ切り替えると null を伝える", async () => {
+  it("th-boot-watch: 選んだチャットのままチャットのパネルを開き直すと、そのチャットを sendWatch へ渡し直し、別のパネルへ切り替えると null を渡す", async () => {
     const { api } = await boot({ store: HOME_AND_C2, link: "connected" });
     click("launcher:chat");
     await flush();
@@ -1870,34 +1867,30 @@ describe("renderer の組み立て: チャット欄", () => {
     await flush();
     click("launcher:tasks");
     await flush();
-    expect(api.orca.watched).toEqual([{ chatId: "c2" }, { chatId: null }, { chatId: "c2" }, { chatId: null }]);
+    expect(api.orca.watching).toEqual(["c2", null, "c2", null]);
   });
 
-  it("th-boot-watch: orcaWatchChat が失敗を返した後に同じチャットを選び直すと、もう一度 orcaWatchChat を送る。成功の後は送り直さない", async () => {
+  it("th-boot-watch: 同じチャットを選び直しても、sendWatch へ同じ値を重ねて渡さない", async () => {
     const { api } = await boot({ store: HOME_AND_C2, link: "connected" });
     const select = (): void => document.querySelector<HTMLElement>('[name="chat-select"][data-chat-id="c2"]')?.click();
     click("launcher:chat");
     await flush();
-    api.orca.watchReply.current = { ok: false, code: "relay-unreachable" };
-    select();
-    await flush();
-    api.orca.watchReply.current = { ok: true, value: true };
     select();
     await flush();
     select();
     await flush();
-    expect(api.orca.watched).toEqual([{ chatId: "c2" }, { chatId: "c2" }]);
+    expect(api.orca.watching).toEqual(["c2"]);
   });
 
-  it("th-boot-watch: 未接続になると、選んだチャットを外して null を伝え、チャット欄の送り先はホームチャットに戻る", async () => {
+  it("th-boot-watch: 未接続になると、選んだチャットを外して sendWatch へ null を渡し、チャット欄の送り先はホームチャットに戻る", async () => {
     const { api } = await boot({ store: HOME_AND_C2, link: "connected" });
     click("launcher:chat");
     await flush();
     document.querySelector<HTMLElement>('[name="chat-select"][data-chat-id="c2"]')?.click();
     api.emit.link("disconnected");
     api.emit.link("connected");
-    expect({ watched: api.orca.watched, target: mark(UI_MARKS.chatTarget)?.getAttribute("data-chat-id") }).toEqual({
-      watched: [{ chatId: "c2" }, { chatId: null }],
+    expect({ watched: api.orca.watching, target: mark(UI_MARKS.chatTarget)?.getAttribute("data-chat-id") }).toEqual({
+      watched: ["c2", null],
       target: "home",
     });
   });
