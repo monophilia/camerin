@@ -9,6 +9,7 @@ import type { Named, Rect } from "./helpers/layout-probe";
 import { captureLayouts, shotDirectory, shotNames } from "./helpers/layout-shots";
 import { STUB_FORECAST, expect, test, ui } from "./helpers/room";
 import type { LaunchOptions } from "./helpers/room";
+import { SPLIT_STORE } from "./helpers/split-fixture";
 
 type Size = { readonly width: number; readonly height: number };
 
@@ -318,27 +319,27 @@ test("te-schedule-title: 幅 1280 で、予定「朝のスタンドアップ」�
   expect(titleLines).toBeLessThanOrEqual(2);
 });
 
-type Scene = { readonly name: string; readonly connected: boolean; readonly options: LaunchOptions };
+type Scene = { readonly name: string; readonly connected: boolean; readonly split: boolean; readonly options: LaunchOptions };
 
 const SCENES: readonly Scene[] = [
-  { name: "layout-local", connected: false, options: {} },
-  { name: "layout-orca", connected: true, options: { orca: { question: true } } },
+  { name: "layout-local", connected: false, split: false, options: {} },
+  { name: "layout-orca", connected: true, split: true, options: { orca: { question: true }, store: SPLIT_STORE } },
 ];
 
-test("te-shots: CHARACTER_ROOM_E2E_SHOTS が在る時、幅 1280・900・600 で、基本・メニュー・天気・予定・Todo・チャット・設定の画面をそのフォルダへ撮る（無い時は撮らない）", async ({
+test("te-shots: CHARACTER_ROOM_E2E_SHOTS が在る時、幅 1280・900・600 で、基本・メニュー・天気・予定・Todo・チャット・設定の画面と、接続中の 2 ペインのニュース・通知（幅 600 はその詳細）をそのフォルダへ撮る（無い時は撮らない）", async ({
   launchRoom,
 }) => {
   test.setTimeout(SHOTS_TIMEOUT_MS);
   const directory = shotDirectory();
   const scenes = directory === null ? SCENES.slice(0, 1) : SCENES;
-  const expectedShots = directory === null ? [] : scenes.flatMap((scene) => shotNames(scene.name, scene.connected));
+  const expectedShots = directory === null ? [] : scenes.flatMap((scene) => shotNames(scene.name, scene.connected, scene.split));
 
   const written: string[] = [];
   for (const scene of scenes) {
     const room = await launchRoom(scene.options);
     await showRoom(room);
     if (scene.connected) await waitForLink(room);
-    written.push(...(await captureLayouts(room, scene.name, scene.connected)));
+    written.push(...(await captureLayouts(room, scene.name, scene.connected, scene.split)));
     await room.close();
   }
 

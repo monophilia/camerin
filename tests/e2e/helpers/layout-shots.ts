@@ -1,6 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { UI_MARKS } from "../../../src/contract/types";
+import { HUD_LAYOUT, UI_MARKS } from "../../../src/contract/types";
+import type { PanelId } from "../../../src/contract/types";
 import { closePanel, openPanel, openTodoPanel } from "./flow";
 import { expect, ui } from "./room";
 import type { Room } from "./room";
@@ -17,15 +18,30 @@ const FULLY_TRANSPARENT = "0";
 const LOCAL_VIEWS = ["base", "menu", "weather", "panel", "todo", "settings", "settings-voice"] as const;
 const CONNECTED_VIEWS = ["base", "menu", "weather", "panel", "todo", "chat", "settings", "settings-voice"] as const;
 
+type SplitShot = { readonly panel: PanelId; readonly row: string; readonly detail: string };
+
+const SPLIT_SHOTS: readonly SplitShot[] = [
+  { panel: "news", row: ".news-item", detail: UI_MARKS.newsDetail },
+  { panel: "notices", row: ui(UI_MARKS.noticeSelect), detail: UI_MARKS.noticeDetail },
+];
+
+const isWide = (width: number): boolean => width >= HUD_LAYOUT.narrowBelowPx;
+
+const splitViewOf = (width: number, { panel }: SplitShot): string => (isWide(width) ? panel : `${panel}-detail`);
+
 export const shotDirectory = (): string | null => {
   const directory = process.env[SHOTS_ENV];
   return directory === undefined || directory === "" ? null : directory;
 };
 
-export const shotNames = (name: string, connected: boolean): readonly string[] =>
-  SHOT_WIDTHS_PX.flatMap((width) => (connected ? CONNECTED_VIEWS : LOCAL_VIEWS).map((view) => `${name}-${width}-${view}.png`));
+export const shotNames = (name: string, connected: boolean, split = false): readonly string[] =>
+  SHOT_WIDTHS_PX.flatMap((width) =>
+    [...(connected ? CONNECTED_VIEWS : LOCAL_VIEWS), ...(split ? SPLIT_SHOTS.map((target) => splitViewOf(width, target)) : [])].map(
+      (view) => `${name}-${width}-${view}.png`,
+    ),
+  );
 
-export const captureLayouts = async (room: Room, name: string, connected = false): Promise<readonly string[]> => {
+export const captureLayouts = async (room: Room, name: string, connected = false, split = false): Promise<readonly string[]> => {
   const directory = shotDirectory();
   if (directory === null) return [];
   await mkdir(directory, { recursive: true });
@@ -39,6 +55,16 @@ export const captureLayouts = async (room: Room, name: string, connected = false
     const path = join(directory, `${name}-${width}-${view}.png`);
     await page.screenshot({ path });
     written.push(path);
+  };
+
+  const splitShot = async (width: number, target: SplitShot): Promise<void> => {
+    const panel = await openPanel(room, target.panel);
+    const back = panel.locator(ui(UI_MARKS.splitBack));
+    if (!isWide(width)) await panel.locator(target.row).first().click();
+    await expect(panel.locator(ui(target.detail))).toBeVisible();
+    await shot(width, splitViewOf(width, target));
+    if (!isWide(width)) await back.click();
+    await closePanel(room);
   };
 
   for (const width of SHOT_WIDTHS_PX) {
@@ -77,6 +103,10 @@ export const captureLayouts = async (room: Room, name: string, connected = false
     await page.locator(ui(`${UI_MARKS.settingsTabPrefix}voice`)).click();
     await shot(width, "settings-voice");
     await closePanel(room);
+
+    if (split) {
+      for (const target of SPLIT_SHOTS) await splitShot(width, target);
+    }
   }
   await room.resize(RESTORE_WIDTH_PX, HEIGHT_PX);
   return written;
