@@ -4,19 +4,35 @@ import type { Page } from "@playwright/test";
 import { FIXED_LINES, HUD_LAYOUT, UI_MARKS } from "../../../src/contract/types";
 import type { PanelId } from "../../../src/contract/types";
 import { closePanel, openPanel, openTodoPanel } from "./flow";
+import { lineCountOf } from "./layout-probe";
 import { expect, ui } from "./room";
-import type { Room } from "./room";
+import type { Bot, Room } from "./room";
 
 export const SHOTS_ENV = "CHARACTER_ROOM_E2E_SHOTS";
 
 export const SHOT_WIDTHS_PX = [1280, 900, 600] as const;
 
-export const WIDE_SPLIT_WIDTHS_PX = [1440, 1728] as const;
+export const SPEECH_SPLIT_WIDTHS_PX = [1280, 1440, 1728] as const;
 
-const MIN_SPEECH_LINES = 2;
+export const MIN_SPEECH_LINES = 5;
+
 const SPEECH_WAIT_MS = 60000;
+const SPEECH_VIEW_SUFFIX = "speech";
 
 export type Speech = { readonly text: string; readonly say: (text: string) => Promise<void> };
+
+export const speechOf = (bot: Bot, text: string): Speech => ({
+  text,
+  say: async (line) => void (await bot.call("speak", { text: line, expression: "happy" })),
+});
+
+export const speakOverOpenLine = async (page: Page, openLine: string, speech: Speech): Promise<number> => {
+  const bubble = page.locator(ui(UI_MARKS.bubble));
+  await expect(bubble).toHaveText(openLine, { timeout: SPEECH_WAIT_MS });
+  await speech.say(speech.text);
+  await expect(bubble).toHaveText(speech.text, { timeout: SPEECH_WAIT_MS });
+  return lineCountOf(page, ui(UI_MARKS.bubble));
+};
 
 const HEIGHT_PX = 800;
 const RESTORE_WIDTH_PX = SHOT_WIDTHS_PX[0];
@@ -37,6 +53,8 @@ const isWide = (width: number): boolean => width >= HUD_LAYOUT.narrowBelowPx;
 
 const splitViewOf = (width: number, { panel }: SplitShot): string => (isWide(width) ? panel : `${panel}-detail`);
 
+const speechViewOf = ({ panel }: SplitShot): string => `${panel}-${SPEECH_VIEW_SUFFIX}`;
+
 export const shotDirectory = (): string | null => {
   const directory = process.env[SHOTS_ENV];
   return directory === undefined || directory === "" ? null : directory;
@@ -48,17 +66,8 @@ export const shotNames = (name: string, connected: boolean, split = false): read
       (view) => `${name}-${width}-${view}.png`,
     ),
   ),
-  ...(split ? WIDE_SPLIT_WIDTHS_PX.flatMap((width) => SPLIT_SHOTS.map((target) => `${name}-${width}-${splitViewOf(width, target)}.png`)) : []),
+  ...(split ? SPLIT_SHOTS.flatMap((target) => SPEECH_SPLIT_WIDTHS_PX.map((width) => `${name}-${width}-${speechViewOf(target)}.png`)) : []),
 ];
-
-const bubbleLineCount = (page: Page): Promise<number> =>
-  page.evaluate((selector) => {
-    const bubble = document.querySelector(selector);
-    if (bubble === null) return 0;
-    const range = document.createRange();
-    range.selectNodeContents(bubble);
-    return new Set(Array.from(range.getClientRects(), (rect) => Math.round(rect.top))).size;
-  }, ui(UI_MARKS.bubble));
 
 export const captureLayouts = async (
   room: Room,
@@ -82,19 +91,26 @@ export const captureLayouts = async (
     written.push(path);
   };
 
-  const splitShot = async (width: number, target: SplitShot, speech: Speech | null = null): Promise<void> => {
+  const splitShot = async (width: number, target: SplitShot): Promise<void> => {
     const panel = await openPanel(room, target.panel);
     const back = panel.locator(ui(UI_MARKS.splitBack));
     if (!isWide(width)) await panel.locator(target.row).first().click();
     await expect(panel.locator(ui(target.detail))).toBeVisible();
-    if (speech !== null) {
-      await expect(page.locator(ui(UI_MARKS.bubble))).toHaveText(target.openLine, { timeout: SPEECH_WAIT_MS });
-      await speech.say(speech.text);
-      await expect(page.locator(ui(UI_MARKS.bubble))).toHaveText(speech.text, { timeout: SPEECH_WAIT_MS });
-      expect(await bubbleLineCount(page)).toBeGreaterThanOrEqual(MIN_SPEECH_LINES);
-    }
     await shot(width, splitViewOf(width, target));
     if (!isWide(width)) await back.click();
+    await closePanel(room);
+  };
+
+  const speechShots = async (target: SplitShot, speech: Speech): Promise<void> => {
+    await room.resize(SPEECH_SPLIT_WIDTHS_PX[0], HEIGHT_PX);
+    const panel = await openPanel(room, target.panel);
+    await expect(panel.locator(ui(target.detail))).toBeVisible();
+    expect(await speakOverOpenLine(page, target.openLine, speech)).toBeGreaterThanOrEqual(MIN_SPEECH_LINES);
+    for (const width of SPEECH_SPLIT_WIDTHS_PX) {
+      await room.resize(width, HEIGHT_PX);
+      await expect(page.locator(ui(UI_MARKS.bubble))).toHaveText(speech.text);
+      await shot(width, speechViewOf(target));
+    }
     await closePanel(room);
   };
 
@@ -140,10 +156,7 @@ export const captureLayouts = async (
     }
   }
   if (split && speech !== null) {
-    for (const width of WIDE_SPLIT_WIDTHS_PX) {
-      await room.resize(width, HEIGHT_PX);
-      for (const target of SPLIT_SHOTS) await splitShot(width, target, speech);
-    }
+    for (const target of SPLIT_SHOTS) await speechShots(target, speech);
   }
   await room.resize(RESTORE_WIDTH_PX, HEIGHT_PX);
   return written;

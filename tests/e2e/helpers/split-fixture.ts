@@ -47,4 +47,5 @@ export const SPLIT_NOTICES: readonly OrcaNotice[] = [
 
 export const SPLIT_STORE: Pick<StoreData, "news" | "orca"> = { news: SPLIT_NEWS, orca: { ...EMPTY_ORCA, notices: SPLIT_NOTICES } };
 
-export const SPLIT_SPEECH = "今日の最新ニュースと Orca からのお知らせを、順番に読み上げながらお伝えしますね。気になる項目があれば選んでください。";
+export const SPLIT_OVERFLOW_SPEECH =
+  "今日の最新ニュースと Orca からのお知らせを、順番に読み上げながらお伝えしますね。まずは駅前に新しいパン屋さんが開店したという話題です。朝 7 時から営業していて、焼きたての食パンが並ぶそうですよ。それから、週末は冷え込みが強まる見込みなので、お出かけの時は上着を一枚多めに持っていくと安心です。Orca からは、ロゴの案をまとめたという報告と、配色の確認のお願いが届いています。気になる項目があれば、一覧から選んで詳しく見てみてくださいね。";

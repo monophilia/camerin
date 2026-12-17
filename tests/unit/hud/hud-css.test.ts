@@ -23,7 +23,7 @@ const MENU = `[${UI_ATTRIBUTE}="${UI_MARKS.launcherMenu}"]`;
 const PANEL = `[${UI_ATTRIBUTE}="${UI_MARKS.panel}"]`;
 const PANEL_BACKDROP = `[${UI_ATTRIBUTE}="${UI_MARKS.panelBackdrop}"]`;
 const LAUNCHER_BACKDROP = `[${UI_ATTRIBUTE}="${UI_MARKS.launcherBackdrop}"]`;
-const BUBBLE_OVER_SPLIT = `${BUBBLE}:has(~ [data-split])`;
+const BUBBLE_BOTTOM_MAX = "22vh";
 const WIDE_QUERY = `(min-width: ${HUD_LAYOUT.narrowBelowPx}px)`;
 const LIST_ROWS = ".news-item, .chat-select, .notice-select, .task-row, .schedule-row, .todo-row";
 const FAB_DESKTOP_BOTTOM_PX = 18;
@@ -155,30 +155,24 @@ describe("hud css", () => {
 
   it("th-css-bubble-above-head: 吹き出しの高さは、画面の高さの 22% から行の下端までに収まる（頭の上端は 22.7% より下）", () => {
     expect([declaration(BUBBLE, "max-height"), declaration(BUBBLE, "overflow-y")]).toEqual([
-      "calc(22vh - var(--top-edge) - var(--top-h) - var(--bubble-gap))",
+      `calc(${BUBBLE_BOTTOM_MAX} - var(--top-edge) - var(--top-h) - var(--bubble-gap))`,
       "auto",
     ]);
   });
 
-  it("th-css-bubble-front: 768px 以上で 2 ペインのパネルを開いている時、吹き出しはパネルより手前、天気の詳細とメニューの幕より後ろで、ポインターを受けない。ほかの時の吹き出しはパネルより後ろでポインターを受け、767px 以下の規則は吹き出しの重なりの順を変えない", () => {
-    const z = (selector: string, media: string | null = null): number => Number.parseInt(declaration(selector, "z-index", media) ?? "", 10);
-    const front = z(BUBBLE_OVER_SPLIT, WIDE_QUERY);
-    const narrowBubbleOrder = rules.filter((rule) => rule.media === NARROW_QUERY && rule.selector.includes(BUBBLE) && "z-index" in rule.declarations);
+  it("th-css-bubble-order: 吹き出しの重なりの順とポインターは吹き出しの基本の規則だけが決め、2 ペインのパネルを開いた時も幅によらず、吹き出しはパネル・天気の詳細・メニューの幕より後ろでポインターを受ける", () => {
+    const z = (selector: string): number => Number.parseInt(declaration(selector, "z-index") ?? "", 10);
+    const overriding = rules
+      .filter((rule) => rule.selector.includes(BUBBLE) && !(rule.selector === BUBBLE && rule.media === null))
+      .filter((rule) => "z-index" in rule.declarations || "pointer-events" in rule.declarations)
+      .map((rule) => `${rule.media ?? ""} ${rule.selector}`);
     expect({
-      abovePanel: front > z(PANEL),
-      belowPopover: front < z(POPOVER),
-      belowLauncherBackdrop: front < z(LAUNCHER_BACKDROP),
-      pointer: declaration(BUBBLE_OVER_SPLIT, "pointer-events", WIDE_QUERY),
-      otherwise: { behindPanel: z(BUBBLE) < z(PANEL), pointer: declaration(BUBBLE, "pointer-events") },
-      narrowBubbleOrder: narrowBubbleOrder.length,
-    }).toEqual({
-      abovePanel: true,
-      belowPopover: true,
-      belowLauncherBackdrop: true,
-      pointer: "none",
-      otherwise: { behindPanel: true, pointer: null },
-      narrowBubbleOrder: 0,
-    });
+      overriding,
+      behindPanel: z(BUBBLE) < z(PANEL),
+      behindPopover: z(BUBBLE) < z(POPOVER),
+      behindLauncherBackdrop: z(BUBBLE) < z(LAUNCHER_BACKDROP),
+      pointer: declaration(BUBBLE, "pointer-events"),
+    }).toEqual({ overriding: [], behindPanel: true, behindPopover: true, behindLauncherBackdrop: true, pointer: null });
   });
 
   it("th-css-settings-tabs: 設定のタブの行は折り返さず横にだけ流れてスクロールバーを出さず、閉じるボタンは縮まない。カードの枠の規則は無く、パネルの中の hidden は出さない", () => {
@@ -342,7 +336,7 @@ describe("hud css", () => {
     });
   });
 
-  it("th-split-css: 768px 以上で [data-split] の枠は右 20px・下 86px で幅 min(960px, 100vw - 40px)・高さ min(640px, 100dvh - 170px)、.split は 320px と 1fr の 2 列でペインは縦に流れる。767px 以下では詳細を出していない時 .split-detail を隠す", () => {
+  it("th-split-css: 768px 以上で [data-split] の枠は右 20px・下 86px で幅 min(960px, 100vw - 40px)・高さ min(640px, 100dvh - 86px - max(84px, 吹き出しの下端の最大値 22vh + 吹き出しの間))、.split は 320px と 1fr の 2 列でペインは縦に流れる。767px 以下では詳細を出していない時 .split-detail を隠す", () => {
     const { maxWidthPx, maxHeightPx, listWidthPx, bottomPx, rightPx, topClearancePx } = HUD_LAYOUT.splitPanel;
     const wide = (selector: string, property: string): string | null => declaration(selector, property, WIDE_QUERY);
     expect({
@@ -356,7 +350,7 @@ describe("hud css", () => {
         `${rightPx}px`,
         `${bottomPx}px`,
         `min(${maxWidthPx}px, calc(100vw - ${2 * rightPx}px))`,
-        `min(${maxHeightPx}px, calc(100dvh - ${bottomPx}px - ${topClearancePx}px))`,
+        `min(${maxHeightPx}px, calc(100dvh - ${bottomPx}px - max(${topClearancePx}px, ${BUBBLE_BOTTOM_MAX} + var(--bubble-gap))))`,
       ],
       columns: ["grid", `${listWidthPx}px 1fr`],
       scroll: "auto",

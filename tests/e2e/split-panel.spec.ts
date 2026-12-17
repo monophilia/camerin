@@ -1,21 +1,26 @@
 import type { Locator, Page } from "@playwright/test";
-import { HUD_LAYOUT, LAUNCHER_ITEMS, UI_MARKS } from "../../src/contract/types";
+import { FIXED_LINES, HUD_LAYOUT, LAUNCHER_ITEMS, UI_MARKS } from "../../src/contract/types";
 import type { PanelId } from "../../src/contract/types";
 import { ORCA_FIXTURE } from "./helpers/fake-orca";
 import { LINK_WAIT_MS, closePanel, openPanel, showRoom, waitForLink } from "./helpers/flow";
 import { overlapsWith, rectOf, settled } from "./helpers/layout-probe";
-import { expect, test, ui } from "./helpers/room";
+import type { Rect } from "./helpers/layout-probe";
+import { MIN_SPEECH_LINES, speakOverOpenLine, speechOf } from "./helpers/layout-shots";
+import { SEED_SETTINGS, expect, test, ui } from "./helpers/room";
 import type { Room } from "./helpers/room";
-import { SPLIT_NEWS, SPLIT_NOTICES, SPLIT_STORE } from "./helpers/split-fixture";
+import { SPLIT_NEWS, SPLIT_NOTICES, SPLIT_OVERFLOW_SPEECH, SPLIT_STORE } from "./helpers/split-fixture";
 
 type Size = { readonly width: number; readonly height: number };
 
 const WIDE: Size = { width: 1280, height: 800 };
 const MIDDLE: Size = { width: 900, height: 800 };
 const NARROW: Size = { width: 600, height: 800 };
+const SPEECH_SIZES: readonly Size[] = [WIDE, { width: 1440, height: 800 }, { width: 1728, height: 800 }, MIDDLE];
 const SPLIT_IDS: readonly PanelId[] = ["chat", "news", "notices"];
 const CHAT_TEXT = "こんにちは";
 const FLOW_TIMEOUT_MS = 180000;
+const BUBBLE_BOTTOM_RATIO = 0.22;
+const WHEEL_DELTA_PX = 120;
 
 const [OLDER_NEWS, NEWER_NEWS] = SPLIT_NEWS;
 const [OLDER_NOTICE, NEWER_NOTICE] = SPLIT_NOTICES;
@@ -65,41 +70,29 @@ const placementViolationsAt = async (room: Room, size: Size): Promise<readonly s
 
 type Front = "bubble" | "panel" | "backdrop" | "other";
 
-type BubbleHits = {
+type SheetFront = {
   readonly overlapsPanel: boolean;
   readonly front: Front;
-  readonly panelReceives: boolean;
   readonly closeReceives: boolean;
 };
 
-const bubbleHits = (page: Page): Promise<BubbleHits | null> =>
+const sheetFront = (page: Page): Promise<SheetFront | null> =>
   page.evaluate(
     ({ bubbleSelector, panelSelector, closeSelector, backdropSelector }) => {
-      const bubble = document.querySelector<HTMLElement>(bubbleSelector);
+      const bubble = document.querySelector(bubbleSelector);
       const panel = document.querySelector(panelSelector);
       const close = document.querySelector(closeSelector);
       if (bubble === null || panel === null || close === null) return null;
       const b = bubble.getBoundingClientRect();
       const p = panel.getBoundingClientRect();
       const c = close.getBoundingClientRect();
-      const left = Math.max(b.left, p.left);
-      const right = Math.min(b.right, p.right);
-      const top = Math.max(b.top, p.top);
-      const bottom = Math.min(b.bottom, p.bottom);
-      const overlapsPanel = right > left && bottom > top;
-      const x = overlapsPanel ? (left + right) / 2 : b.left + b.width / 2;
-      const y = overlapsPanel ? (top + bottom) / 2 : b.top + b.height / 2;
+      const overlapsPanel = Math.min(b.right, p.right) > Math.max(b.left, p.left) && Math.min(b.bottom, p.bottom) > Math.max(b.top, p.top);
       const isIn = (element: Element | null, selector: string): boolean => (element?.closest(selector) ?? null) !== null;
-      const receiver = document.elementFromPoint(x, y);
-      const inlinePointer = bubble.style.pointerEvents;
-      bubble.style.pointerEvents = "auto";
-      const painted = document.elementFromPoint(x, y);
-      bubble.style.pointerEvents = inlinePointer;
+      const painted = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
       const front: Front = isIn(painted, bubbleSelector) ? "bubble" : isIn(painted, panelSelector) ? "panel" : isIn(painted, backdropSelector) ? "backdrop" : "other";
       return {
         overlapsPanel,
         front,
-        panelReceives: isIn(receiver, panelSelector),
         closeReceives: isIn(document.elementFromPoint(c.left + c.width / 2, c.top + c.height / 2), closeSelector),
       };
     },
@@ -111,13 +104,120 @@ const bubbleHits = (page: Page): Promise<BubbleHits | null> =>
     },
   );
 
-const bubbleHitsOn = async (room: Room, size: Size, id: PanelId): Promise<readonly [string, BubbleHits | null]> => {
+const sheetFrontOn = async (room: Room, id: PanelId): Promise<SheetFront | null> => {
   const { page } = room;
   await openPanel(room, id);
   await expect(page.locator(ui(UI_MARKS.bubble))).toBeVisible();
-  const hits = await settled(page, () => bubbleHits(page));
+  const front = await settled(page, () => sheetFront(page));
   await closePanel(room);
-  return [`幅 ${size.width} ${LAUNCHER_ITEMS[id].title}`, hits];
+  return front;
+};
+
+type SpeechTarget = { readonly id: PanelId; readonly row: string; readonly title: string; readonly openLine: string };
+
+const SPEECH_TARGETS: readonly SpeechTarget[] = [
+  { id: "news", row: ".news-item", title: ".news-detail-title", openLine: FIXED_LINES["open-news"].text },
+  { id: "notices", row: ui(UI_MARKS.noticeSelect), title: ".notice-detail-title", openLine: FIXED_LINES["open-notices"].text },
+];
+
+type ClearanceProbe = {
+  readonly bubble: Rect;
+  readonly frame: Rect;
+  readonly rowHit: boolean;
+  readonly titleHit: boolean;
+  readonly overflowing: boolean;
+};
+
+type Clearance = {
+  readonly bubbleBottom: number;
+  readonly frameTop: number;
+  readonly frameHeight: number;
+  readonly bubbleAboveFrame: boolean;
+  readonly rowHit: boolean;
+  readonly titleHit: boolean;
+  readonly overflowing: boolean;
+  readonly wheel: { readonly before: number; readonly scrolled: boolean };
+};
+
+const tenth = (value: number): number => Math.round(value * 10) / 10;
+
+const splitHeightAt = (height: number): number => {
+  const { maxHeightPx, bottomPx, topClearancePx } = HUD_LAYOUT.splitPanel;
+  const clearance = Math.max(topClearancePx, height * BUBBLE_BOTTOM_RATIO + HUD_LAYOUT.topBar.bubbleGapPx);
+  return Math.min(maxHeightPx, height - bottomPx - clearance);
+};
+
+const expectedClearance = ({ height }: Size): Clearance => {
+  const frameHeight = splitHeightAt(height);
+  return {
+    bubbleBottom: tenth(height * BUBBLE_BOTTOM_RATIO),
+    frameTop: tenth(height - HUD_LAYOUT.splitPanel.bottomPx - frameHeight),
+    frameHeight: tenth(frameHeight),
+    bubbleAboveFrame: true,
+    rowHit: true,
+    titleHit: true,
+    overflowing: true,
+    wheel: { before: 0, scrolled: true },
+  };
+};
+
+const clearanceProbe = (page: Page, target: SpeechTarget): Promise<ClearanceProbe | null> =>
+  page.evaluate(
+    ({ bubbleSelector, panelSelector, row, title }) => {
+      const bubble = document.querySelector(bubbleSelector);
+      const panel = document.querySelector(panelSelector);
+      const firstRow = panel?.querySelector(row) ?? null;
+      const heading = panel?.querySelector(title) ?? null;
+      if (bubble === null || panel === null || firstRow === null || heading === null) return null;
+      const rectOfElement = (element: Element): Rect => {
+        const { left, right, top, bottom, width, height } = element.getBoundingClientRect();
+        return { left, right, top, bottom, width, height };
+      };
+      const receives = (element: Element, selector: string): boolean => {
+        const { left, top, width, height } = element.getBoundingClientRect();
+        return document.elementFromPoint(left + width / 2, top + height / 2)?.closest(selector) === element;
+      };
+      return {
+        bubble: rectOfElement(bubble),
+        frame: rectOfElement(panel),
+        rowHit: receives(firstRow, row),
+        titleHit: receives(heading, title),
+        overflowing: bubble.scrollHeight > bubble.clientHeight,
+      };
+    },
+    { bubbleSelector: ui(UI_MARKS.bubble), panelSelector: ui(UI_MARKS.panel), row: target.row, title: target.title },
+  );
+
+const bubbleScrollTop = (page: Page): Promise<number> =>
+  page.evaluate((selector) => document.querySelector(selector)?.scrollTop ?? -1, ui(UI_MARKS.bubble));
+
+const wheelOverBubble = async (page: Page, bubble: Rect): Promise<Clearance["wheel"]> => {
+  await page.evaluate((selector) => document.querySelector(selector)?.scrollTo({ top: 0 }), ui(UI_MARKS.bubble));
+  const before = await settled(page, () => bubbleScrollTop(page));
+  await page.mouse.move(bubble.left + bubble.width / 2, bubble.top + bubble.height / 2);
+  await page.mouse.wheel(0, WHEEL_DELTA_PX);
+  const after = await settled(page, () => bubbleScrollTop(page));
+  return { before, scrolled: after > before };
+};
+
+const clearanceAt = async (page: Page, size: Size, target: SpeechTarget): Promise<readonly [string, Clearance | null]> => {
+  await expect(page.locator(ui(UI_MARKS.bubble))).toHaveText(SPLIT_OVERFLOW_SPEECH);
+  const probe = await settled(page, () => clearanceProbe(page, target));
+  const where = `幅 ${size.width} ${LAUNCHER_ITEMS[target.id].title}`;
+  if (probe === null) return [where, null];
+  return [
+    where,
+    {
+      bubbleBottom: tenth(probe.bubble.bottom),
+      frameTop: tenth(probe.frame.top),
+      frameHeight: tenth(probe.frame.height),
+      bubbleAboveFrame: probe.bubble.bottom < probe.frame.top,
+      rowHit: probe.rowHit,
+      titleHit: probe.titleHit,
+      overflowing: probe.overflowing,
+      wheel: await wheelOverBubble(page, probe.bubble),
+    },
+  ];
 };
 
 const paneCounts = async (panel: Locator): Promise<{ readonly list: number; readonly detail: number; readonly back: number }> => ({
@@ -212,30 +312,38 @@ test("te-split: 幅 1280 で、チャット欄が無く、チャットのパネ�
   });
 });
 
-test("te-split-bubble: 幅 1280・900 で 2 ペインのパネルを開くと、吹き出しはパネルと重なる部分でパネルより手前に描かれ、その部分の押下はパネルが受け、閉じるボタンは押せる。幅 600 のシートでは吹き出しは幕の後ろ", async ({
+test("te-split-bubble: 幅 1280・1440・1728・900、高さ 800 で、5 行以上のセリフを出して 2 ペインのニュースと通知を開くと、吹き出しの下端は枠の上端より上、枠の高さは min(640, 高さ − 86 − max(84, 高さの 22% + 8))、一覧の先頭の行と詳細の題の中心はそれぞれの要素が受け、吹き出しの上のホイールで吹き出しが流れる。幅 600 のシートでは吹き出しは幕の後ろ", async ({
   launchRoom,
+  connectBot,
 }) => {
   test.setTimeout(FLOW_TIMEOUT_MS);
-  const room = await launchRoom({ orca: { question: false }, store: SPLIT_STORE });
-  const { problems } = room;
+  const room = await launchRoom({ orca: { question: false }, store: { ...SPLIT_STORE, settings: { ...SEED_SETTINGS, mcp: { enabled: true } } } });
+  const { page, problems } = room;
   await showRoom(room);
   await waitForLink(room);
+  const speech = speechOf(await connectBot(room.relayPort, await room.readToken()), SPLIT_OVERFLOW_SPEECH);
 
-  const found: (readonly [string, BubbleHits | null])[] = [];
-  for (const size of [WIDE, MIDDLE]) {
-    await room.resize(size.width, size.height);
-    for (const id of SPLIT_IDS) found.push(await bubbleHitsOn(room, size, id));
+  const lines: (readonly [string, boolean])[] = [];
+  const found: (readonly [string, Clearance | null])[] = [];
+  for (const target of SPEECH_TARGETS) {
+    await room.resize(WIDE.width, WIDE.height);
+    await openPanel(room, target.id);
+    lines.push([LAUNCHER_ITEMS[target.id].title, (await speakOverOpenLine(page, target.openLine, speech)) >= MIN_SPEECH_LINES]);
+    for (const size of SPEECH_SIZES) {
+      await room.resize(size.width, size.height);
+      found.push(await clearanceAt(page, size, target));
+    }
+    await closePanel(room);
   }
   await room.resize(NARROW.width, NARROW.height);
-  found.push(await bubbleHitsOn(room, NARROW, "news"));
+  const sheet = await sheetFrontOn(room, "news");
 
-  const front: BubbleHits = { overlapsPanel: true, front: "bubble", panelReceives: true, closeReceives: true };
-  const sheet: BubbleHits = { overlapsPanel: false, front: "backdrop", panelReceives: false, closeReceives: true };
-  expect({ found: Object.fromEntries(found), problems }).toEqual({
-    found: Object.fromEntries([
-      ...[WIDE, MIDDLE].flatMap((size) => SPLIT_IDS.map((id) => [`幅 ${size.width} ${LAUNCHER_ITEMS[id].title}`, front] as const)),
-      [`幅 ${NARROW.width} ${LAUNCHER_ITEMS.news.title}`, sheet] as const,
-    ]),
+  expect({ lines: Object.fromEntries(lines), found: Object.fromEntries(found), sheet, problems }).toEqual({
+    lines: Object.fromEntries(SPEECH_TARGETS.map((target) => [LAUNCHER_ITEMS[target.id].title, true])),
+    found: Object.fromEntries(
+      SPEECH_TARGETS.flatMap((target) => SPEECH_SIZES.map((size) => [`幅 ${size.width} ${LAUNCHER_ITEMS[target.id].title}`, expectedClearance(size)] as const)),
+    ),
+    sheet: { overlapsPanel: false, front: "backdrop", closeReceives: true },
     problems: [],
   });
 });
