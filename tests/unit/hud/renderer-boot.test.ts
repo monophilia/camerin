@@ -577,6 +577,7 @@ const createApi = (
     reply: { ok: true, value: WEATHER_VIEW },
   };
   const gates = new Map<string, Promise<void>>();
+  const readyLink = { current: initial.link };
   const latest = { current: initial.store };
   const mutateReply: { current: (mutation: StoreMutation) => Result<StoreData, StoreFailure | RelayFailure> } = {
     current: () => ({ ok: true, value: latest.current }),
@@ -646,8 +647,9 @@ const createApi = (
     },
     clientReady: async () => {
       calls.clientReady += 1;
+      const link = readyLink.current;
       await gates.get("client-ready");
-      return gating.clientReadyFails === true ? { ok: false, code: "relay-unreachable" } : { ok: true, value: { link: initial.link } };
+      return gating.clientReadyFails === true ? { ok: false, code: "relay-unreachable" } : { ok: true, value: { link } };
     },
     orcaSendChat: async (request) => {
       orca.chats.push(request);
@@ -744,7 +746,7 @@ const createApi = (
       for (const listener of tts.listeners) listener(status);
     },
   };
-  return { api, requests, mutations, weather, calls, gates, mutateReply, speechReply, mcp, emit, orca, postal, tts, assets, sentPresence };
+  return { api, requests, mutations, weather, calls, gates, readyLink, mutateReply, speechReply, mcp, emit, orca, postal, tts, assets, sentPresence };
 };
 
 type StageResult = Result<StageHandles, StageBootFailure>;
@@ -3209,6 +3211,71 @@ describe("renderer の組み立て: 接続のタブ", () => {
     expect({ before, after: api.calls.newsRaw }).toEqual({ before: 1, after: 2 });
   });
 
+  describe("保存の後の最初の open の clientReady", () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    const countRuntimeStarts = (): { readonly count: () => number } => {
+      const create = characterRuntime.createCharacterRuntime;
+      const starts = { value: 0 };
+      vi.spyOn(characterRuntime, "createCharacterRuntime").mockImplementation((handles, runtimeDeps) => {
+        const runtime = create(handles, runtimeDeps);
+        return {
+          ...runtime,
+          start: () => {
+            starts.value += 1;
+            runtime.start();
+          },
+        };
+      });
+      return { count: () => starts.value };
+    };
+
+    const orcaShown = (): readonly string[] => marks().filter((shown) => orcaMarks.includes(shown));
+
+    it("tw-connection-reread: 保存の後の最初の open で clientReady を 1 回送り、返った link で Orca の UI を出し分ける。2 回目以降の open では送らず、キャラクターの動きの開始は起動の 1 回だけ", async () => {
+      const starts = countRuntimeStarts();
+      const { api } = await boot({ store: ORCA_STORE, link: "disconnected", savedConnection: { ok: true, value: REMOTE_CONNECTION } });
+      const booted = { clientReady: api.calls.clientReady, starts: starts.count(), chat: marks().includes("launcher:chat") };
+      await openConnectionTab();
+      api.readyLink.current = "connected";
+      await submitConnection(NEXT_REMOTE);
+      api.emit.store(ORCA_STORE);
+      api.emit.connection("open");
+      await sleep(20);
+      const reread = { clientReady: api.calls.clientReady, chat: marks().includes("launcher:chat") };
+      api.emit.connection("reconnecting");
+      api.emit.connection("open");
+      await sleep(20);
+      expect({ booted, reread }).toEqual({ booted: { clientReady: 1, starts: 1, chat: false }, reread: { clientReady: 2, chat: true } });
+      expect({ clientReady: api.calls.clientReady, starts: starts.count() }).toEqual({ clientReady: 2, starts: 1 });
+    });
+
+    it("tw-connection-reread: 保存の後の open の clientReady の返りを待つ間にもう一度保存すると、古い返りの link を当てず、新しいサーバーの link のまま", async () => {
+      const ready = gate();
+      const { api } = await boot({ store: ORCA_STORE, link: "disconnected", savedConnection: { ok: true, value: REMOTE_CONNECTION } });
+      await openConnectionTab();
+      api.readyLink.current = "connected";
+      api.gates.set("client-ready", ready.promise);
+      await submitConnection(NEXT_REMOTE);
+      api.emit.store(ORCA_STORE);
+      api.emit.connection("open");
+      await sleep(20);
+      const pending = api.calls.clientReady;
+      api.gates.delete("client-ready");
+      api.readyLink.current = "disconnected";
+      await submitConnection(REMOTE_CONNECTION);
+      api.emit.store(ORCA_STORE);
+      api.emit.link("disconnected");
+      api.emit.connection("open");
+      await sleep(20);
+      ready.open();
+      await sleep(20);
+      expect({ pending, clientReady: api.calls.clientReady, orca: orcaShown() }).toEqual({ pending: 2, clientReady: 3, orca: [] });
+    });
+  });
+
   describe("保存をまたいだ HTTP の結果", () => {
     const SAVED_REMOTE = { savedConnection: { ok: true, value: REMOTE_CONNECTION } } as const;
     const OLD_MCP: McpInfo = { state: "listening", url: "http://192.168.0.120:47821/mcp", token: "token-old" };
@@ -3280,11 +3347,14 @@ describe("renderer の組み立て: 接続のタブ", () => {
       expect(mcpUrl()).toBe(NEXT_MCP.url);
     });
 
-    it("clientReady の途中で接続の設定を保存すると、前のサーバーが返した接続の状態ではなく、新しいサーバーの hello の接続の状態で Orca の UI を出し分ける", async () => {
+    it("clientReady の途中で接続の設定を保存すると、前のサーバーが返した接続の状態ではなく、新しいサーバーの接続の状態で Orca の UI を出し分ける", async () => {
       const ready = gate();
       const harness = launch({ ...SAVED_REMOTE, store: ORCA_STORE, link: "connected" });
       harness.api.gates.set("client-ready", ready.promise);
       await sleep(20);
+      const pending = harness.api.calls.clientReady;
+      harness.api.gates.delete("client-ready");
+      harness.api.readyLink.current = "disconnected";
       click("launcher:settings");
       await sleep(20);
       click(settingsTab("connection"));
@@ -3295,7 +3365,11 @@ describe("renderer の組み立て: 接続のタブ", () => {
       ready.open();
       await harness.booted;
       await sleep(20);
-      expect({ clientReady: harness.api.calls.clientReady, orca: marks().filter((shown) => orcaMarks.includes(shown)) }).toEqual({ clientReady: 1, orca: [] });
+      expect({ pending, clientReady: harness.api.calls.clientReady, orca: marks().filter((shown) => orcaMarks.includes(shown)) }).toEqual({
+        pending: 1,
+        clientReady: 2,
+        orca: [],
+      });
     });
 
     it("郵便番号の検索の途中で接続の設定を保存すると、前のサーバーで引いた地点を新しいサーバーへ保存しない", async () => {

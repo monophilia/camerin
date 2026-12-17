@@ -791,6 +791,13 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     }
   };
 
+  const sendClientReady = async (): Promise<OrcaLinkState | null> => {
+    const epoch = connectionEpoch.current;
+    const ready = await api.clientReady().catch(() => null);
+    if (!sameConnection(epoch)) return null;
+    return ready !== null && ready.ok ? ready.value.link : pushedLink.current;
+  };
+
   const goLive = async (): Promise<void> => {
     if (liveStarted.current) return;
     liveStarted.current = true;
@@ -802,9 +809,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
       deps.canvas.setAttribute(STAGE_STATE.attribute, STAGE_STATE.failed);
       shell.setBubble(UI_MESSAGES.sceneFailed, false);
     }
-    const epoch = connectionEpoch.current;
-    const ready = await api.clientReady().catch(() => null);
-    applyLink(ready !== null && ready.ok && sameConnection(epoch) ? ready.value.link : pushedLink.current);
+    applyLink((await sendClientReady()) ?? pushedLink.current);
     applyPresence(presence.current());
     runtime.start();
     live.current = true;
@@ -817,6 +822,8 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     rereadOnOpen.current = false;
     void rereadOpenPanel();
     await session.refresh(store.current.settings.display.model);
+    const ready = await sendClientReady();
+    if (ready !== null) applyLink(ready);
   };
 
   const applyOpen = (): Promise<void> => {
