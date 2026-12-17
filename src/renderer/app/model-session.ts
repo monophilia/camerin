@@ -156,13 +156,22 @@ export const createModelSession = (deps: SessionDeps): ModelSession => {
     return finishBoot(await run(requested, force), requested);
   };
 
+  const applyRetry = async (requested: ModelRef, force: boolean): Promise<Outcome> => {
+    const result = await run(requested, force);
+    if (result === "failed") invoke(() => deps.notify(UI_MESSAGES.sceneFailed));
+    if (result !== "ok") return result;
+    phase.current = "running";
+    emit();
+    return result;
+  };
+
   const remember = (requested: ModelRef, force: boolean): "deferred" => {
     remembered.current = { requested, force: force || remembered.current?.force === true };
     return "deferred";
   };
 
   const apply = (requested: ModelRef, force: boolean): Promise<ApplyResult> => {
-    if (phase.current === "boot-failed") return Promise.resolve("failed");
+    if (phase.current === "boot-failed") return applyRetry(requested, force);
     if (bootRequested.current === null) return applyBoot(requested, force);
     if (phase.current === "booting") return Promise.resolve(remember(requested, force));
     return applyRunning(requested, force);
