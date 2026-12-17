@@ -7,6 +7,7 @@ export type ChatBarView = {
   readonly connected: boolean;
   readonly chats: readonly OrcaChat[];
   readonly selectedChatId: string | null;
+  readonly sendingChatIds: ReadonlySet<string>;
 };
 
 export type ChatBarActions = {
@@ -39,7 +40,8 @@ const destinationOf = (view: ChatBarView): OrcaChat | null =>
 
 export const createChatBar = (root: HTMLElement, actions: ChatBarActions): { update(view: ChatBarView): void; height(): number } => {
   const doc = root.ownerDocument;
-  const view: { current: ChatBarView } = { current: { connected: false, chats: [], selectedChatId: null } };
+  const view: { current: ChatBarView } = { current: { connected: false, chats: [], selectedChatId: null, sendingChatIds: new Set() } };
+  const ownSending = { current: false };
 
   const target = make(doc, "button", { type: "button", [UI_ATTRIBUTE]: UI_MARKS.chatTarget });
   const input = make(doc, "input", {
@@ -56,21 +58,27 @@ export const createChatBar = (root: HTMLElement, actions: ChatBarActions): { upd
 
   const sync = (): void => {
     const destination = destinationOf(view.current);
-    const blocked = destination === null || bar.hasAttribute(CHAT_SENDING_ATTRIBUTE);
+    const sending = ownSending.current || (destination !== null && view.current.sendingChatIds.has(destination.id));
+    const blocked = destination === null || sending;
     const title = destination?.title ?? LAUNCHER_ITEMS.chat.label;
     if (target.textContent !== title) target.replaceChildren(doc.createTextNode(title));
     target.setAttribute("aria-label", destination === null ? LABELS.destination : `${LABELS.destination}: ${title}`);
     target.setAttribute("data-chat-id", destination?.id ?? "");
     input.setAttribute("placeholder", destination === null ? UI_MESSAGES.chatNoDestination : UI_MESSAGES.chatPlaceholder);
+    bar.toggleAttribute(CHAT_SENDING_ATTRIBUTE, sending);
     input.toggleAttribute("disabled", blocked);
     send.toggleAttribute("disabled", blocked);
   };
 
   bindChatSend({ form: bar, input, button: send }, (text) => {
     const destination = destinationOf(view.current);
+    ownSending.current = true;
     return destination === null ? Promise.resolve(false) : actions.onSend(destination.id, text);
   });
-  bar.addEventListener(CHAT_SETTLED_EVENT, sync);
+  bar.addEventListener(CHAT_SETTLED_EVENT, () => {
+    ownSending.current = false;
+    sync();
+  });
   target.addEventListener("click", () => actions.onOpenChat());
 
   return {
