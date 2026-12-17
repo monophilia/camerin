@@ -63,6 +63,63 @@ const placementViolationsAt = async (room: Room, size: Size): Promise<readonly s
   return found;
 };
 
+type Front = "bubble" | "panel" | "backdrop" | "other";
+
+type BubbleHits = {
+  readonly overlapsPanel: boolean;
+  readonly front: Front;
+  readonly panelReceives: boolean;
+  readonly closeReceives: boolean;
+};
+
+const bubbleHits = (page: Page): Promise<BubbleHits | null> =>
+  page.evaluate(
+    ({ bubbleSelector, panelSelector, closeSelector, backdropSelector }) => {
+      const bubble = document.querySelector<HTMLElement>(bubbleSelector);
+      const panel = document.querySelector(panelSelector);
+      const close = document.querySelector(closeSelector);
+      if (bubble === null || panel === null || close === null) return null;
+      const b = bubble.getBoundingClientRect();
+      const p = panel.getBoundingClientRect();
+      const c = close.getBoundingClientRect();
+      const left = Math.max(b.left, p.left);
+      const right = Math.min(b.right, p.right);
+      const top = Math.max(b.top, p.top);
+      const bottom = Math.min(b.bottom, p.bottom);
+      const overlapsPanel = right > left && bottom > top;
+      const x = overlapsPanel ? (left + right) / 2 : b.left + b.width / 2;
+      const y = overlapsPanel ? (top + bottom) / 2 : b.top + b.height / 2;
+      const isIn = (element: Element | null, selector: string): boolean => (element?.closest(selector) ?? null) !== null;
+      const receiver = document.elementFromPoint(x, y);
+      const inlinePointer = bubble.style.pointerEvents;
+      bubble.style.pointerEvents = "auto";
+      const painted = document.elementFromPoint(x, y);
+      bubble.style.pointerEvents = inlinePointer;
+      const front: Front = isIn(painted, bubbleSelector) ? "bubble" : isIn(painted, panelSelector) ? "panel" : isIn(painted, backdropSelector) ? "backdrop" : "other";
+      return {
+        overlapsPanel,
+        front,
+        panelReceives: isIn(receiver, panelSelector),
+        closeReceives: isIn(document.elementFromPoint(c.left + c.width / 2, c.top + c.height / 2), closeSelector),
+      };
+    },
+    {
+      bubbleSelector: ui(UI_MARKS.bubble),
+      panelSelector: ui(UI_MARKS.panel),
+      closeSelector: ui(UI_MARKS.panelClose),
+      backdropSelector: ui(UI_MARKS.panelBackdrop),
+    },
+  );
+
+const bubbleHitsOn = async (room: Room, size: Size, id: PanelId): Promise<readonly [string, BubbleHits | null]> => {
+  const { page } = room;
+  await openPanel(room, id);
+  await expect(page.locator(ui(UI_MARKS.bubble))).toBeVisible();
+  const hits = await settled(page, () => bubbleHits(page));
+  await closePanel(room);
+  return [`幅 ${size.width} ${LAUNCHER_ITEMS[id].title}`, hits];
+};
+
 const paneCounts = async (panel: Locator): Promise<{ readonly list: number; readonly detail: number; readonly back: number }> => ({
   list: await panel.locator(ui(UI_MARKS.splitList)).count(),
   detail: await panel.locator(ui(UI_MARKS.splitDetail)).count(),
@@ -151,6 +208,34 @@ test("te-split: 幅 1280 で、チャット欄が無く、チャットのパネ�
     narrowDetail: { panes: { list: 0, detail: 1, back: 1 }, detailTitle: NEWER_NEWS?.title },
     afterBack: { list: 1, detail: 0, back: 0 },
     overlapping: [],
+    problems: [],
+  });
+});
+
+test("te-split-bubble: 幅 1280・900 で 2 ペインのパネルを開くと、吹き出しはパネルと重なる部分でパネルより手前に描かれ、その部分の押下はパネルが受け、閉じるボタンは押せる。幅 600 のシートでは吹き出しは幕の後ろ", async ({
+  launchRoom,
+}) => {
+  test.setTimeout(FLOW_TIMEOUT_MS);
+  const room = await launchRoom({ orca: { question: false }, store: SPLIT_STORE });
+  const { problems } = room;
+  await showRoom(room);
+  await waitForLink(room);
+
+  const found: (readonly [string, BubbleHits | null])[] = [];
+  for (const size of [WIDE, MIDDLE]) {
+    await room.resize(size.width, size.height);
+    for (const id of SPLIT_IDS) found.push(await bubbleHitsOn(room, size, id));
+  }
+  await room.resize(NARROW.width, NARROW.height);
+  found.push(await bubbleHitsOn(room, NARROW, "news"));
+
+  const front: BubbleHits = { overlapsPanel: true, front: "bubble", panelReceives: true, closeReceives: true };
+  const sheet: BubbleHits = { overlapsPanel: false, front: "backdrop", panelReceives: false, closeReceives: true };
+  expect({ found: Object.fromEntries(found), problems }).toEqual({
+    found: Object.fromEntries([
+      ...[WIDE, MIDDLE].flatMap((size) => SPLIT_IDS.map((id) => [`幅 ${size.width} ${LAUNCHER_ITEMS[id].title}`, front] as const)),
+      [`幅 ${NARROW.width} ${LAUNCHER_ITEMS.news.title}`, sheet] as const,
+    ]),
     problems: [],
   });
 });

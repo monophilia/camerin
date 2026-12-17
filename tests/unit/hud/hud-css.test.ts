@@ -22,6 +22,8 @@ const ITEM_STACK = `[${UI_ATTRIBUTE}="item-stack"]`;
 const MENU = `[${UI_ATTRIBUTE}="${UI_MARKS.launcherMenu}"]`;
 const PANEL = `[${UI_ATTRIBUTE}="${UI_MARKS.panel}"]`;
 const PANEL_BACKDROP = `[${UI_ATTRIBUTE}="${UI_MARKS.panelBackdrop}"]`;
+const LAUNCHER_BACKDROP = `[${UI_ATTRIBUTE}="${UI_MARKS.launcherBackdrop}"]`;
+const BUBBLE_OVER_SPLIT = `${BUBBLE}:has(~ [data-split])`;
 const WIDE_QUERY = `(min-width: ${HUD_LAYOUT.narrowBelowPx}px)`;
 const LIST_ROWS = ".news-item, .chat-select, .notice-select, .task-row, .schedule-row, .todo-row";
 const FAB_DESKTOP_BOTTOM_PX = 18;
@@ -156,6 +158,27 @@ describe("hud css", () => {
       "calc(22vh - var(--top-edge) - var(--top-h) - var(--bubble-gap))",
       "auto",
     ]);
+  });
+
+  it("th-css-bubble-front: 768px 以上で 2 ペインのパネルを開いている時、吹き出しはパネルより手前、天気の詳細とメニューの幕より後ろで、ポインターを受けない。ほかの時の吹き出しはパネルより後ろでポインターを受け、767px 以下の規則は吹き出しの重なりの順を変えない", () => {
+    const z = (selector: string, media: string | null = null): number => Number.parseInt(declaration(selector, "z-index", media) ?? "", 10);
+    const front = z(BUBBLE_OVER_SPLIT, WIDE_QUERY);
+    const narrowBubbleOrder = rules.filter((rule) => rule.media === NARROW_QUERY && rule.selector.includes(BUBBLE) && "z-index" in rule.declarations);
+    expect({
+      abovePanel: front > z(PANEL),
+      belowPopover: front < z(POPOVER),
+      belowLauncherBackdrop: front < z(LAUNCHER_BACKDROP),
+      pointer: declaration(BUBBLE_OVER_SPLIT, "pointer-events", WIDE_QUERY),
+      otherwise: { behindPanel: z(BUBBLE) < z(PANEL), pointer: declaration(BUBBLE, "pointer-events") },
+      narrowBubbleOrder: narrowBubbleOrder.length,
+    }).toEqual({
+      abovePanel: true,
+      belowPopover: true,
+      belowLauncherBackdrop: true,
+      pointer: "none",
+      otherwise: { behindPanel: true, pointer: null },
+      narrowBubbleOrder: 0,
+    });
   });
 
   it("th-css-settings-tabs: 設定のタブの行は折り返さず横にだけ流れてスクロールバーを出さず、閉じるボタンは縮まない。カードの枠の規則は無く、パネルの中の hidden は出さない", () => {
@@ -350,6 +373,19 @@ describe("hud css", () => {
       belowFab: z(PANEL) < z(HANDLE),
       clearOfFab: bottom >= FAB_DESKTOP_BOTTOM_PX + HUD_LAYOUT.fab.desktopSizePx,
     }).toEqual({ aboveStack: true, belowFab: true, clearOfFab: true });
+  });
+
+  it("th-css-detail-gap: ニュースと通知の詳細は、題・要約・反応の文・本文をそれぞれ 1 行に置き、タグ・種類・日時・item の番号を間を空けて並べる。通知の行の種類と題も間を空けて並べる", () => {
+    const detail = ".news-detail, .notice-detail";
+    const fullRows = ".news-detail-title, .notice-detail-title, .news-summary, .news-reaction-text";
+    const row = ".notice-select";
+    const columnGap = (selector: string): number => Number.parseFloat((declaration(selector, "gap") ?? "").split(" ").at(-1) ?? "");
+    expect({
+      detail: [declaration(detail, "display"), declaration(detail, "flex-wrap"), columnGap(detail) > 0],
+      fullRows: declaration(fullRows, "flex-basis"),
+      noticeBody: declaration(".notice-body", "flex-basis"),
+      row: [declaration(row, "display"), columnGap(row) > 0],
+    }).toEqual({ detail: ["flex", "wrap", true], fullRows: "100%", noticeBody: "100%", row: ["flex", true] });
   });
 
   it("th-list-glass: --list-* の 4 つが LIST_GLASS の値で、[data-list] の背景は透過・blur 16px、行と選んだ行はその色、文字は --list-ink。settings のパネルは --glass-strong のまま", () => {
