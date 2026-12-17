@@ -1358,7 +1358,7 @@ export type AppStatus = { readonly mode: PresenceMode; readonly link: OrcaLinkSt
 export const ORCA_FAILURES = ["orca-app-missing"] as const;
 export type OrcaFailure = (typeof ORCA_FAILURES)[number];
 
-export const TRAY = { shortLabel: "部屋", unreadRule: "接続中は、未読の通知の件数と未回答の質問の件数の和を「部屋 3」の形で出す。0 件の時と未接続の時は件数を出さない" } as const;
+export const TRAY = { unreadRule: "接続中は、未読の通知の件数と未回答の質問の件数の和を「3」の形でアイコンの横に出す。0 件の時と未接続の時は文字を出さない" } as const;
 
 export type OrcaSendChatRequest = { readonly chatId: string; readonly text: string };
 export type OrcaAnswerRequest = { readonly questionId: string; readonly selected: readonly number[]; readonly freeText: string | null };

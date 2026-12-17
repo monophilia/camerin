@@ -51,11 +51,11 @@ describe("attention", () => {
     ]).toEqual([true, true, false, false, false]);
   });
 
-  it("トレイの題は、0 件なら「部屋」、3 件なら「部屋 3」", () => {
-    expect([trayTitle(0), trayTitle(3)]).toEqual(["部屋", "部屋 3"]);
+  it("トレイの題は、0 件なら空文字、3 件なら「3」", () => {
+    expect([trayTitle(0), trayTitle(3)]).toEqual(["", "3"]);
   });
 
-  it("ts-attention: 未読 2 と未回答 1 で接続中なら「部屋 3」、未接続の間は件数を出さない", () => {
-    expect([trayTitleFor(STORE, "connected"), trayTitleFor(STORE, "disconnected")]).toEqual(["部屋 3", "部屋"]);
+  it("ts-attention: 未読 2 と未回答 1 で接続中なら「3」、未接続の間は空文字", () => {
+    expect([trayTitleFor(STORE, "connected"), trayTitleFor(STORE, "disconnected")]).toEqual(["3", ""]);
   });
 });

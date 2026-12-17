@@ -1,4 +1,4 @@
-import { SYSTEM_NOTIFICATION_KINDS, TRAY } from "../contract/types";
+import { SYSTEM_NOTIFICATION_KINDS } from "../contract/types";
 import type { NoticeKind, OrcaLinkState, PresenceMode, StoreData } from "../contract/types";
 
 export const unreadCount = (store: StoreData): number =>
@@ -8,7 +8,7 @@ export const unreadCount = (store: StoreData): number =>
 export const shouldSystemNotify = (kind: NoticeKind, mode: PresenceMode): boolean =>
   mode === "hidden" && SYSTEM_NOTIFICATION_KINDS.includes(kind);
 
-export const trayTitle = (unread: number): string => (unread > 0 ? `${TRAY.shortLabel} ${unread}` : TRAY.shortLabel);
+export const trayTitle = (unread: number): string => (unread > 0 ? String(unread) : "");
 
 export const trayTitleFor = (store: StoreData, link: OrcaLinkState): string =>
   trayTitle(link === "connected" ? unreadCount(store) : 0);

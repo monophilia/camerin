@@ -4,7 +4,6 @@ use tauri::{App, AppHandle, Emitter, Manager, WindowEvent, Wry};
 
 const MAIN_WINDOW: &str = "main";
 const TRAY_ID: &str = "main";
-const TRAY_SHORT_LABEL: &str = "部屋";
 const MENU_TRAY_OPEN: &str = "tray-open";
 const MENU_TRAY_CLOSE: &str = "tray-close";
 const MENU_TRAY_QUIT: &str = "tray-quit";
@@ -45,12 +44,14 @@ struct TraySpec {
     title: &'static str,
     tooltip: Option<&'static str>,
     has_icon: bool,
+    icon_as_template: bool,
 }
 
 const TRAY_SPEC: TraySpec = TraySpec {
-    title: TRAY_SHORT_LABEL,
-    tooltip: Some("character-room"),
-    has_icon: false,
+    title: "",
+    tooltip: Some("Camerin"),
+    has_icon: true,
+    icon_as_template: false,
 };
 
 const TRAY_ENTRIES: &[Entry] = &[
@@ -172,7 +173,13 @@ pub fn setup_desktop_shell(app: &mut App) -> tauri::Result<()> {
         None => tray,
     };
     let tray = match handle.default_window_icon() {
-        Some(icon) if TRAY_SPEC.has_icon => tray.icon(icon.clone()),
+        Some(icon) if TRAY_SPEC.has_icon => {
+            if TRAY_SPEC.icon_as_template {
+                tray.icon_templated(icon.clone())
+            } else {
+                tray.icon(icon.clone())
+            }
+        }
         _ => tray,
     };
     tray.build(handle)?;
@@ -291,13 +298,14 @@ mod tests {
     }
 
     #[test]
-    fn tray_has_title_and_tooltip_without_icon() {
+    fn tray_uses_app_icon_without_template_and_empty_initial_title() {
         assert_eq!(
             TRAY_SPEC,
             TraySpec {
-                title: "部屋",
-                tooltip: Some("character-room"),
-                has_icon: false,
+                title: "",
+                tooltip: Some("Camerin"),
+                has_icon: true,
+                icon_as_template: false,
             }
         );
     }
