@@ -1,5 +1,6 @@
 use crate::connection::{ConnectionFailure, RelayEndpoint};
 use std::collections::{BTreeMap, HashMap};
+use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
@@ -41,12 +42,43 @@ pub const RELAY_ENV_KEYS: [&str; 8] = [
     "CAMERIN_WEB_ROOT",
 ];
 
-#[derive(Default)]
-struct Inner {
+type EnvPair = (OsString, OsString);
+
+struct Slot<C> {
     started: bool,
-    child: Option<CommandChild>,
+    child: Option<C>,
     nonce: String,
 }
+
+impl<C> Default for Slot<C> {
+    fn default() -> Self {
+        Self {
+            started: false,
+            child: None,
+            nonce: String::new(),
+        }
+    }
+}
+
+impl<C> Slot<C> {
+    fn install(&mut self, child: C, nonce: &str) {
+        self.started = true;
+        self.child = Some(child);
+        nonce.clone_into(&mut self.nonce);
+    }
+
+    fn forget(&mut self, watched: &str) {
+        if self.nonce == watched {
+            self.child = None;
+        }
+    }
+
+    fn rearm(&mut self) {
+        self.started = still_started(self.started, self.child.is_some());
+    }
+}
+
+type Inner = Slot<CommandChild>;
 
 #[derive(Default)]
 pub struct SidecarState(Mutex<Inner>);
@@ -91,14 +123,33 @@ fn env_value<'a>(env: &'a [(String, String)], key: &str) -> Option<&'a str> {
         .map(|(_, value)| value.as_str())
 }
 
+fn overrides_from(vars: &[EnvPair]) -> HashMap<String, String> {
+    vars.iter()
+        .filter_map(|(key, value)| Some((key.to_str()?, value.to_str()?)))
+        .filter(|(key, _)| RELAY_ENV_KEYS.contains(key))
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .collect()
+}
+
 fn process_overrides() -> HashMap<String, String> {
-    RELAY_ENV_KEYS
+    overrides_from(&std::env::vars_os().collect::<Vec<_>>())
+}
+
+fn is_relay_key(key: &OsStr) -> bool {
+    key.to_str()
+        .is_some_and(|key| key == ENV_SIDECAR_NONCE || RELAY_ENV_KEYS.contains(&key))
+}
+
+fn child_env(inherited: Vec<EnvPair>, relay_env: &[(String, String)], nonce: &str) -> Vec<EnvPair> {
+    let relay = relay_env
         .iter()
-        .filter_map(|key| {
-            std::env::var(key)
-                .ok()
-                .map(|value| ((*key).to_owned(), value))
-        })
+        .map(|(key, value)| (OsString::from(key), OsString::from(value)));
+    let nonce = std::iter::once((OsString::from(ENV_SIDECAR_NONCE), OsString::from(nonce)));
+    inherited
+        .into_iter()
+        .filter(|(key, _)| !is_relay_key(key))
+        .chain(relay)
+        .chain(nonce)
         .collect()
 }
 
@@ -129,9 +180,9 @@ fn sidecar_state(app: &AppHandle) -> Result<State<'_, SidecarState>, ConnectionF
         .ok_or(ConnectionFailure::LocalRelayFailed)
 }
 
-fn forget_child(app: &AppHandle) {
+fn forget_child(app: &AppHandle, watched: &str) {
     if let Ok(state) = sidecar_state(app) {
-        state.lock().child = None;
+        state.lock().forget(watched);
     }
 }
 
@@ -159,20 +210,19 @@ fn spawn_once(app: &AppHandle, env: &[(String, String)]) -> Result<String, Conne
         .shell()
         .sidecar(SIDECAR_NAME)
         .map_err(failed)?
-        .envs(env.iter().cloned())
-        .env(ENV_SIDECAR_NONCE, &nonce);
+        .env_clear()
+        .envs(child_env(std::env::vars_os().collect(), env, &nonce));
     let (mut events, child) = command.spawn().map_err(failed)?;
-    inner.started = true;
-    inner.child = Some(child);
-    inner.nonce.clone_from(&nonce);
+    inner.install(child, &nonce);
     let watcher = app.clone();
+    let watched = nonce.clone();
     tauri::async_runtime::spawn(async move {
         while let Some(event) = events.recv().await {
             if matches!(event, CommandEvent::Terminated(_) | CommandEvent::Error(_)) {
-                forget_child(&watcher);
+                forget_child(&watcher, &watched);
             }
         }
-        forget_child(&watcher);
+        forget_child(&watcher, &watched);
     });
     Ok(nonce)
 }
@@ -283,11 +333,9 @@ pub fn ensure_started(app: &AppHandle) -> Result<RelayEndpoint, ConnectionFailur
 }
 
 pub fn rearm(app: &AppHandle) {
-    let Ok(state) = sidecar_state(app) else {
-        return;
-    };
-    let mut inner = state.lock();
-    inner.started = still_started(inner.started, inner.child.is_some());
+    if let Ok(state) = sidecar_state(app) {
+        state.lock().rearm();
+    }
 }
 
 pub fn stop(app: &AppHandle) {
@@ -448,6 +496,19 @@ mod tests {
     }
 
     #[test]
+    fn late_end_of_the_previous_child_does_not_forget_the_restarted_one() {
+        let mut slot = Slot::default();
+        slot.install(1_u32, "previous");
+        slot.forget("previous");
+        slot.rearm();
+        slot.install(2, "restarted");
+        slot.forget("previous");
+        assert_eq!(slot.child, Some(2));
+        slot.forget("restarted");
+        assert_eq!(slot.child, None);
+    }
+
+    #[test]
     fn rearm_lets_only_a_sidecar_that_is_not_running_start_again() {
         let cases = [
             ((true, false), false),
@@ -461,6 +522,79 @@ mod tests {
                 "started={started} running={running}"
             );
         }
+    }
+
+    const APP_ENV: [(&str, &str); 8] = [
+        ("PATH", "/usr/bin:/bin"),
+        ("HOME", "/Users/someone"),
+        ("CAMERIN_ALLOWED_HOSTS", "evil.example:47821"),
+        ("CAMERIN_PUBLIC_URL", "http://evil.example:47821"),
+        ("CAMERIN_ORCA_CLI", "/tmp/orca"),
+        ("CAMERIN_WEB_ROOT", "/tmp/web"),
+        ("CAMERIN_PORT", "9999"),
+        ("CAMERIN_SIDECAR_NONCE", "stale"),
+    ];
+
+    fn child_env_from_app_env(debug: bool) -> HashMap<OsString, OsString> {
+        let inherited: Vec<EnvPair> = APP_ENV
+            .iter()
+            .map(|(key, value)| (OsString::from(key), OsString::from(value)))
+            .collect();
+        let relay_env = sidecar_env(
+            Path::new("/data"),
+            Path::new("/res/assets"),
+            &overrides_from(&inherited),
+            debug,
+        );
+        child_env(inherited, &relay_env, NONCE)
+            .into_iter()
+            .collect()
+    }
+
+    fn assert_env(env: &HashMap<OsString, OsString>, expected: &[(&str, Option<&str>)]) {
+        for (key, value) in expected {
+            assert_eq!(
+                env.get(OsStr::new(key)).and_then(|found| found.to_str()),
+                *value,
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn release_child_gets_no_relay_env_from_the_app_but_keeps_the_rest() {
+        assert_env(
+            &child_env_from_app_env(false),
+            &[
+                ("CAMERIN_ALLOWED_HOSTS", None),
+                ("CAMERIN_PUBLIC_URL", None),
+                ("CAMERIN_ORCA_CLI", None),
+                ("CAMERIN_WEB_ROOT", None),
+                ("CAMERIN_PORT", Some("47821")),
+                ("CAMERIN_HOST", Some("127.0.0.1")),
+                ("CAMERIN_DATA_DIR", Some("/data/character-room")),
+                ("CAMERIN_ASSET_ROOT", Some("/res/assets")),
+                ("CAMERIN_SIDECAR_NONCE", Some(NONCE)),
+                ("PATH", Some("/usr/bin:/bin")),
+                ("HOME", Some("/Users/someone")),
+            ],
+        );
+    }
+
+    #[test]
+    fn debug_child_still_takes_relay_env_overrides_from_the_app() {
+        assert_env(
+            &child_env_from_app_env(true),
+            &[
+                ("CAMERIN_ALLOWED_HOSTS", Some("evil.example:47821")),
+                ("CAMERIN_PUBLIC_URL", Some("http://evil.example:47821")),
+                ("CAMERIN_ORCA_CLI", Some("/tmp/orca")),
+                ("CAMERIN_WEB_ROOT", Some("/tmp/web")),
+                ("CAMERIN_PORT", Some("9999")),
+                ("CAMERIN_SIDECAR_NONCE", Some(NONCE)),
+                ("PATH", Some("/usr/bin:/bin")),
+            ],
+        );
     }
 
     fn overrides(pairs: &[(&str, &str)]) -> HashMap<String, String> {
