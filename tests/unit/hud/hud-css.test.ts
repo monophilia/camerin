@@ -382,6 +382,32 @@ describe("hud css", () => {
     }).toEqual({ detail: ["flex", "wrap", true], fullRows: "100%", noticeBody: "100%", row: ["flex", true] });
   });
 
+  it("th-list-glass: [data-list] の中で副次の文字に効く --ink-muted も、黒の上に重ねたパネルの背景とのコントラスト比が minContrastOverBlack 以上", () => {
+    const { panelRgb, panelAlpha, minContrastOverBlack } = LIST_GLASS;
+    const channel = (value: number): number => {
+      const unit = value / 255;
+      return unit <= 0.03928 ? unit / 12.92 : ((unit + 0.055) / 1.055) ** 2.4;
+    };
+    const luminance = (rgb: readonly number[]): number => 0.2126 * channel(rgb[0] ?? 0) + 0.7152 * channel(rgb[1] ?? 0) + 0.0722 * channel(rgb[2] ?? 0);
+    const listValue = (name: string): string | null => declaration("[data-list]", name) ?? declaration(":root", name);
+    const resolved = (value: string | null, depth = 0): string | null => {
+      const reference = value?.match(/^var\((--[\w-]+)\)$/)?.[1];
+      return reference === undefined || depth > 4 ? value : resolved(listValue(reference), depth + 1);
+    };
+    const rgbaOf = (value: string | null): readonly number[] | null => {
+      const hex = value?.match(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
+      if (hex) return [...hex.slice(1, 4).map((part) => Number.parseInt(part, 16)), 1];
+      const parts = value?.match(/^rgba?\(([^)]+)\)$/)?.[1]?.split(",").map((part) => Number.parseFloat(part));
+      return parts === undefined ? null : [parts[0] ?? 0, parts[1] ?? 0, parts[2] ?? 0, parts[3] ?? 1];
+    };
+    const background = panelRgb.map((value) => value * panelAlpha);
+    const muted = rgbaOf(resolved(listValue("--ink-muted")));
+    const alpha = muted?.[3] ?? 1;
+    const text = [0, 1, 2].map((index) => (muted?.[index] ?? 255) * alpha + (background[index] ?? 0) * (1 - alpha));
+    expect(muted).not.toBeNull();
+    expect((luminance(background) + 0.05) / (luminance(text) + 0.05)).toBeGreaterThanOrEqual(minContrastOverBlack);
+  });
+
   it("th-list-glass: --list-* の 4 つが LIST_GLASS の値で、[data-list] の背景は透過・blur 16px、行と選んだ行はその色、文字は --list-ink。settings のパネルは --glass-strong のまま", () => {
     const { panelRgb, panelAlpha, rowAlpha, selectedRgb, selectedAlpha, blurPx, inkRgb, previousPanelAlpha, minContrastOverBlack } = LIST_GLASS;
     const channel = (value: number): number => {

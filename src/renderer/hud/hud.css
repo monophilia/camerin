@@ -1606,6 +1606,7 @@ button:focus-visible {
 }
 
 [data-list] {
+  --ink-muted: var(--list-ink);
   background: var(--list-glass-bg);
   color: var(--list-ink);
   backdrop-filter: blur(16px);
