@@ -720,15 +720,46 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     shell.setWidth(stageWidth());
   };
 
-  const showPaneTab = (): void => {
-    if (!wide() || paneCollapsed.current || shell.openedPanel() !== null) return;
-    const panel = canOpen(paneTab.current) ? paneTab.current : "news";
+  const paneIsEmpty = (): boolean => wide() && !paneCollapsed.current && shell.openedPanel() === null;
+
+  const resetPanelState = (): void => {
+    widget.closePopover();
+    ttsConsent.current = false;
+    newsDetailOpen.current = false;
+    noticeDetailOpen.current = false;
+    chatDetailOpen.current = false;
+    connectionSaveFailure.current = null;
+    resetPostal();
+    resetVoiceTest();
+  };
+
+  const drawPaneTab = (panel: PanelId): void => {
+    resetPanelState();
     draw(panel, null);
     if (panel === "news") void refreshNews();
     if (panel === "notices" && unreadNotices(store.current) > 0) mutate({ op: "notice.read-all" });
   };
 
+  const drawPaneTabAfterPrepare = async (panel: PanelId): Promise<void> => {
+    openTicket.current += 1;
+    const mine = openTicket.current;
+    await prepare(panel);
+    if (mine !== openTicket.current || !paneIsEmpty()) return;
+    drawPaneTab(panel);
+  };
+
+  const showPaneTab = (): void => {
+    if (!paneIsEmpty()) return;
+    const panel = canOpen(paneTab.current) ? paneTab.current : "news";
+    if (panel === "settings") {
+      void drawPaneTabAfterPrepare(panel);
+      return;
+    }
+    drawPaneTab(panel);
+  };
+
   const togglePane = (): void => {
+    openTicket.current += 1;
     if (paneCollapsed.current) {
       paneCollapsed.current = false;
       showPaneTab();
@@ -752,14 +783,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     await prepare(panel);
     if (mine !== openTicket.current || !canOpen(panel)) return;
     paneCollapsed.current = false;
-    widget.closePopover();
-    ttsConsent.current = false;
-    newsDetailOpen.current = false;
-    noticeDetailOpen.current = false;
-    chatDetailOpen.current = false;
-    connectionSaveFailure.current = null;
-    resetPostal();
-    resetVoiceTest();
+    resetPanelState();
     draw(panel, null);
     if (panel === "notices" && unreadNotices(store.current) > 0) mutate({ op: "notice.read-all" });
     requestSpeech({ kind: "panel-open", panel });
@@ -1013,6 +1037,8 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   narrowQuery?.addEventListener("change", () => {
     refreshChatBar();
     applyInsets();
+    const opened = shell.openedPanel();
+    if (opened !== null && isOrcaPanel(opened) && !canOpen(opened)) shell.closePanel();
     redrawOpenPanel();
     showPaneTab();
     syncPane();

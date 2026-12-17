@@ -4070,4 +4070,86 @@ describe("renderer の組み立て: ワークスペースペイン", () => {
       after: 0,
     });
   });
+
+  const NEXT_MCP: McpInfo = { state: "listening", url: "http://192.168.0.121:47821/mcp", token: "token-next" };
+  const mcpUrl = (): string | null => document.querySelector(".mcp-url")?.textContent ?? null;
+  const collapseAndExpand = async (): Promise<void> => {
+    click(UI_MARKS.paneToggle);
+    await flush();
+    click(UI_MARKS.paneToggle);
+    await sleep(20);
+  };
+
+  it("tw-pane-reopen-settings: 畳んで開き直すと、設定のパネルは mcpInfo を読み直した新しい値で描かれる", async () => {
+    stubViewport(WIDE_WIDTH);
+    const { api } = await boot();
+    click(tab("settings"));
+    await sleep(20);
+    const before = mcpUrl();
+    api.mcp.current = NEXT_MCP;
+    await collapseAndExpand();
+    expect({ before, after: mcpUrl(), opened: openedPanel() }).toEqual({ before: "http://127.0.0.1:47821/mcp", after: NEXT_MCP.url, opened: "settings" });
+  });
+
+  it("tw-pane-reopen-settings: 狭い幅で開いた設定を閉じて 768 以上に広げると、設定のパネルは mcpInfo を読み直した新しい値で描かれる", async () => {
+    const viewport = stubViewport(600);
+    const { api } = await boot();
+    click("launcher:settings");
+    await sleep(20);
+    click(UI_MARKS.panelClose);
+    await flush();
+    api.mcp.current = NEXT_MCP;
+    viewport.resize(WIDE_WIDTH);
+    await sleep(20);
+    expect({ url: mcpUrl(), opened: openedPanel() }).toEqual({ url: NEXT_MCP.url, opened: "settings" });
+  });
+
+  it("tw-pane-reopen-settings: 畳んで開き直すと、前回の郵便番号の検索の結果の表示が消える", async () => {
+    stubViewport(WIDE_WIDTH);
+    await boot();
+    click(tab("settings"));
+    await sleep(20);
+    fill(mark<HTMLInputElement>(UI_MARKS.postalInput), "12");
+    mark<HTMLInputElement>(UI_MARKS.postalInput)?.form?.requestSubmit();
+    await flush();
+    const shown = text(UI_MARKS.postalStatus);
+    await collapseAndExpand();
+    expect({ shown, after: text(UI_MARKS.postalStatus) }).toEqual({ shown: UI_MESSAGES.postalInvalid, after: "" });
+  });
+
+  it("tw-pane-shrink: Orca 未接続でチャットの案内を出したまま幅 600 に縮めると、パネルは閉じる。ニュースはシートとして残る", async () => {
+    const viewport = stubViewport(WIDE_WIDTH);
+    await boot({ link: "disconnected" });
+    click(tab("chat"));
+    await flush();
+    const offline = countOf(UI_MARKS.chatOffline);
+    viewport.resize(600);
+    await flush();
+    const chat = { panels: countOf(UI_MARKS.panel), orcaMarks: marks().filter((name) => orcaMarks.includes(name)) };
+    viewport.resize(WIDE_WIDTH);
+    await flush();
+    click(tab("news"));
+    await flush();
+    viewport.resize(600);
+    await flush();
+    expect({ offline, chat, news: { opened: openedPanel(), backdrop: countOf(UI_MARKS.panelBackdrop) } }).toEqual({
+      offline: 1,
+      chat: { panels: 0, orcaMarks: [] },
+      news: { opened: "news", backdrop: 1 },
+    });
+  });
+
+  it("tw-pane-collapse-while-opening: 設定のタブを押して mcpInfo の返りを待っている間に畳むと、返りの後もペインは畳んだままでパネルは 0", async () => {
+    stubViewport(WIDE_WIDTH);
+    const { api } = await boot();
+    const pending = gate();
+    api.gates.set("mcp-info", pending.promise);
+    click(tab("settings"));
+    await flush();
+    click(UI_MARKS.paneToggle);
+    await flush();
+    pending.open();
+    await sleep(20);
+    expect({ panels: countOf(UI_MARKS.panel), pane: paneState() }).toEqual({ panels: 0, pane: "closed" });
+  });
 });
