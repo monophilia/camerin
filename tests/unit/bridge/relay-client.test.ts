@@ -371,6 +371,64 @@ describe("tb-reconnect", () => {
     expect(fake.openCalls.current).toBe(1);
     expect(fake.requests.map((request) => request.url)).toEqual([STORE_URL]);
   });
+
+  const PENDING_LOSSES: readonly {
+    readonly name: string;
+    readonly prepare: (fake: FakePlatform, deferred: Deferred) => void;
+    readonly lose: (fake: FakePlatform, deferred: Deferred) => void;
+  }[] = [
+    {
+      name: "閉じた時",
+      prepare: () => undefined,
+      lose: (fake, deferred) => {
+        fake.sockets[0]?.receive(HELLO);
+        fake.respond.current = () => deferred.promise;
+        fake.sockets[0]?.drop();
+      },
+    },
+    {
+      name: "開けなかった時",
+      prepare: (fake, deferred) => {
+        fake.socketOpens.current = false;
+        fake.respond.current = () => deferred.promise;
+      },
+      lose: () => undefined,
+    },
+  ];
+  const SNAPSHOT_REPLIES: readonly { readonly reply: string; readonly respond: () => Response; readonly state: RelayConnectionState; readonly delays: readonly number[] }[] = [
+    { reply: "401", respond: () => new Response(null, { status: 401 }), state: "unauthorized", delays: [] },
+    { reply: "200", respond: () => Response.json({ ok: true, value: EMPTY_STORE }), state: "reconnecting", delays: [RELAY_CLIENT.reconnectInitialMs] },
+  ];
+  const LOSS_CASES = PENDING_LOSSES.flatMap((loss) => SNAPSHOT_REPLIES.map((reply) => ({ ...loss, ...reply })));
+
+  it.each(LOSS_CASES)(
+    "$name は storeSnapshot の返りを待たずに reconnecting にし、返りが $reply なら $state",
+    async ({ prepare, lose, respond, state, delays }) => {
+      const deferred = createDeferred();
+      const { fake, clock, states } = await start(ENDPOINT, (fake) => prepare(fake, deferred));
+      lose(fake, deferred);
+      await settle();
+      const whilePending = { state: states.at(-1), delays: [...clock.delays], requests: fake.requests.map((request) => request.url) };
+      deferred.resolve(respond());
+      await settle();
+
+      expect(whilePending).toEqual({ state: "reconnecting", delays: [], requests: [STORE_URL] });
+      expect({ state: states.at(-1), delays: clock.delays, opens: fake.openCalls.current }).toEqual({ state, delays, opens: 1 });
+    },
+  );
+
+  it("unauthorized の後にソケットが閉じても reconnecting にせず、開き直さない", async () => {
+    const { fake, clock, api, states } = await start(ENDPOINT);
+    fake.sockets[0]?.receive(HELLO);
+    fake.respond.current = async () => new Response(null, { status: 401 });
+    await api.mcpInfo();
+    fake.sockets[0]?.drop();
+    await settle();
+    await clock.advance(RELAY_CLIENT.reconnectMaxMs);
+
+    expect(states).toEqual(["connecting", "open", "unauthorized"]);
+    expect(fake.openCalls.current).toBe(1);
+  });
 });
 
 describe("tb-events", () => {

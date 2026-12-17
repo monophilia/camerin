@@ -331,10 +331,13 @@ export const createRelayClient = async (deps: { platform: PlatformPort; timers: 
     }
   };
 
+  const isUnauthorized = (): boolean => stateRef.current === "unauthorized";
+
   const recover = async (generation: number, endpoint: RelayEndpoint): Promise<void> => {
-    await call((rpc) => rpc.api.v1.store.$get(), STORE_RESULT);
-    if (!isCurrent(generation) || stateRef.current === "unauthorized") return;
+    if (isUnauthorized()) return;
     setState("reconnecting");
+    await call((rpc) => rpc.api.v1.store.$get(), STORE_RESULT);
+    if (!isCurrent(generation) || isUnauthorized()) return;
     const delay = delayRef.current;
     delayRef.current = Math.min(delay * RELAY_CLIENT.reconnectFactor, RELAY_CLIENT.reconnectMaxMs);
     retryRef.current = timers.set(() => {

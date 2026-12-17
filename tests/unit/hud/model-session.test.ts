@@ -333,6 +333,49 @@ describe("th-session-switch: 切り替えと再読込", () => {
   });
 });
 
+describe("th-session-refresh: 接続の設定を保存した後の一覧の読み直し", () => {
+  it("running の間は、選んだモデルが同じでも一覧を取り直し、新しい一覧で描くモデルを決め直す", async () => {
+    const withoutMini: ModelCatalog = { entries: [defaultEntry], userDir: "/data/models" };
+    const h = mount({ list: (callNo) => Promise.resolve(listed(callNo === 1 ? withoutMini : catalog)) });
+    await h.session.apply(miniRef, false);
+    const bootProblem = h.session.active()?.problem;
+
+    const result = await h.session.refresh(miniRef);
+
+    expect([bootProblem, result, h.listCalls(), h.loadedIds(), h.session.active()?.problem, h.lastBackground()]).toEqual([
+      "model-not-found",
+      "ok",
+      2,
+      ["violet-gothic", "mini-costume"],
+      null,
+      miniEntry.backgroundUrl,
+    ]);
+  });
+
+  it("読み直しでは、同じ problem と requested の組の知らせを出し直さない", async () => {
+    const h = mount();
+    await h.session.apply(brokenRef, false);
+
+    const result = await h.session.refresh(brokenRef);
+
+    expect([result, h.listCalls(), h.loadedIds(), h.notices]).toEqual(["ok", 2, ["violet-gothic", "violet-gothic"], [UI_MESSAGES.modelFallback]]);
+  });
+
+  it("起動の load の間の読み直しは deferred を返し、起動が ok で終わると、選んだモデルが同じでも一覧を取り直して読む", async () => {
+    const bootLoad = gate<boolean>();
+    const h = mount({ load: (_source, callNo) => (callNo === 1 ? bootLoad.promise : Promise.resolve(true)) });
+
+    const bootApply = h.session.apply(miniRef, false);
+    await h.reached("load:mini-costume");
+    const deferred = await h.session.refresh({ ...miniRef });
+    bootLoad.resolve(true);
+    const bootResult = await bootApply;
+    await h.reached("load#2");
+
+    expect([deferred, bootResult, h.listCalls(), h.loadedIds()]).toEqual(["deferred", "ok", 2, ["mini-costume", "mini-costume"]]);
+  });
+});
+
 describe("th-session-latest: 後の呼び出しの優先", () => {
   const loadOvertaken = async () => {
     const lateA = gate<boolean>();

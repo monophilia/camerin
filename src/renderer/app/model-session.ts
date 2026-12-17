@@ -19,6 +19,7 @@ type Notified = { readonly problem: ModelProblem; readonly requested: ModelRef }
 
 export type ModelSession = {
   apply(requested: ModelRef, force: boolean): Promise<ApplyResult>;
+  refresh(requested: ModelRef): Promise<ApplyResult>;
   phase(): Phase;
   active(): ActiveModel | null;
   catalog(): ModelCatalog | null;
@@ -47,6 +48,7 @@ export const createModelSession = (deps: SessionDeps): ModelSession => {
   const remembered: { current: Remembered | null } = { current: null };
   const ticket = { current: 0 };
   const lastStarted: { current: ModelRef | null } = { current: null };
+  const listStale = { current: false };
   const forcing = { current: 0 };
   const active: { current: ActiveModel | null } = { current: null };
   const catalog: { current: ModelCatalog | null } = { current: null };
@@ -113,6 +115,7 @@ export const createModelSession = (deps: SessionDeps): ModelSession => {
     ticket.current += 1;
     const mine = ticket.current;
     lastStarted.current = requested;
+    listStale.current = false;
     const weight = force ? 1 : 0;
     forcing.current += weight;
     emit();
@@ -127,7 +130,7 @@ export const createModelSession = (deps: SessionDeps): ModelSession => {
   };
 
   const applyRunning = async (requested: ModelRef, force: boolean): Promise<Outcome> => {
-    const unchanged = !force && lastStarted.current !== null && sameModel(lastStarted.current, requested);
+    const unchanged = !force && !listStale.current && lastStarted.current !== null && sameModel(lastStarted.current, requested);
     if (unchanged) return "ok";
     const result = await run(requested, force);
     if (result === "failed") invoke(() => deps.notify(UI_MESSAGES.sceneFailed));
@@ -144,7 +147,7 @@ export const createModelSession = (deps: SessionDeps): ModelSession => {
     }
     phase.current = "running";
     emit();
-    if (later !== null && (later.force || !sameModel(later.requested, requested))) void apply(later.requested, later.force);
+    if (later !== null && (later.force || listStale.current || !sameModel(later.requested, requested))) void apply(later.requested, later.force);
     return result;
   };
 
@@ -165,8 +168,14 @@ export const createModelSession = (deps: SessionDeps): ModelSession => {
     return applyRunning(requested, force);
   };
 
+  const refresh = (requested: ModelRef): Promise<ApplyResult> => {
+    listStale.current = true;
+    return apply(requested, false);
+  };
+
   return {
     apply,
+    refresh,
     phase: () => phase.current,
     active: () => active.current,
     catalog: () => catalog.current,

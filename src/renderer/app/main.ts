@@ -139,10 +139,14 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const connectionSaveFailure: { current: ConnectionFailure | null } = { current: null };
   const openSeen = { current: false };
   const liveStarted = { current: false };
+  const rereadOnOpen = { current: false };
+  const connectionEpoch = { current: 0 };
   const pushedStore: { current: StoreData | null } = { current: null };
   const pushedLink: { current: OrcaLinkState } = { current: "disconnected" };
   const backgroundUrl: { current: string | null } = { current: null };
   const backgroundTicket = { current: 0 };
+
+  const sameConnection = (epoch: number): boolean => epoch === connectionEpoch.current;
 
   const presence = createPresenceSession({
     platform,
@@ -272,13 +276,19 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     }
   };
 
-  const loadMcp = async (): Promise<void> => {
+  const readMcp = async (): Promise<McpInfo> => {
     try {
       const reply = await api.mcpInfo();
-      mcp.current = reply.ok ? reply.value : NO_MCP;
+      return reply.ok ? reply.value : NO_MCP;
     } catch {
-      mcp.current = NO_MCP;
+      return NO_MCP;
     }
+  };
+
+  const loadMcp = async (): Promise<void> => {
+    const epoch = connectionEpoch.current;
+    const info = await readMcp();
+    if (sameConnection(epoch)) mcp.current = info;
   };
 
   const loadTtsInstall = async (): Promise<void> => {
@@ -302,9 +312,10 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   };
 
   const refreshNews = async (): Promise<void> => {
+    const epoch = connectionEpoch.current;
     try {
       const feeds = await api.newsRaw();
-      const items = feeds.ok ? feeds.value.flatMap((feed) => parseFeed(feed)) : [];
+      const items = feeds.ok && sameConnection(epoch) ? feeds.value.flatMap((feed) => parseFeed(feed)) : [];
       if (items.length > 0) mutate({ op: "news.ingest-rss", items });
     } catch {
       return;
@@ -357,8 +368,9 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
       deliveredOnce(`todo:${request.todoId}`, () => api.orcaSendTodo(request), UI_MESSAGES.todoSendFailed),
     requestSpeech,
     regenerateToken: async () => {
+      const epoch = connectionEpoch.current;
       const renewed = await api.mcpRegenerateToken();
-      mcp.current = renewed.ok ? renewed.value : mcp.current;
+      mcp.current = renewed.ok && sameConnection(epoch) ? renewed.value : mcp.current;
       return mcp.current;
     },
     copyText: (text) => {
@@ -622,6 +634,9 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     connectionSaveFailure.current = saved.ok ? null : saved.code;
     if (saved.ok) {
       await loadConnection();
+      connectionEpoch.current += 1;
+      rereadOnOpen.current = true;
+      resetPostal();
       await deps.reconnect().catch(() => undefined);
     }
     redrawSettings();
@@ -772,6 +787,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const goLive = async (): Promise<void> => {
     if (liveStarted.current) return;
     liveStarted.current = true;
+    rereadOnOpen.current = false;
     void rereadOpenPanel();
     const started = await session.apply(store.current.settings.display.model, false);
     const runtime = character.current ?? mountRuntime(null);
@@ -779,8 +795,9 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
       deps.canvas.setAttribute(STAGE_STATE.attribute, STAGE_STATE.failed);
       shell.setBubble(UI_MESSAGES.sceneFailed, false);
     }
+    const epoch = connectionEpoch.current;
     const ready = await api.clientReady().catch(() => null);
-    applyLink(ready !== null && ready.ok ? ready.value.link : pushedLink.current);
+    applyLink(ready !== null && ready.ok && sameConnection(epoch) ? ready.value.link : pushedLink.current);
     applyPresence(presence.current());
     runtime.start();
     live.current = true;
@@ -789,10 +806,21 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     earlyPushes.current = [];
   };
 
+  const rereadAfterSave = async (): Promise<void> => {
+    rereadOnOpen.current = false;
+    void rereadOpenPanel();
+    await session.refresh(store.current.settings.display.model);
+  };
+
+  const applyOpen = (): Promise<void> => {
+    if (!liveStarted.current) return goLive();
+    return rereadOnOpen.current && connection.current === "open" ? rereadAfterSave() : Promise.resolve();
+  };
+
   const applyConnection = (): Promise<void> => {
     holdConnectionTab();
     if (!locked()) redrawSettings();
-    return openSeen.current ? goLive() : Promise.resolve();
+    return openSeen.current ? applyOpen() : Promise.resolve();
   };
 
   api.onConnectionChanged((state) => {
