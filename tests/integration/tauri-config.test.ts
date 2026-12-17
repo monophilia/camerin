@@ -74,6 +74,40 @@ const DESKTOP_ONLY_PERMISSIONS = [
   "allow-open-models-folder",
 ];
 
+const readDesktopCapability = (): unknown => JSON.parse(readTauriFile("capabilities/desktop.json"));
+
+const desktopPermissionIds = (): readonly unknown[] => {
+  const permissions = field(readDesktopCapability(), "permissions");
+  return Array.isArray(permissions) ? permissions.map(permissionIdentifier) : [];
+};
+
+describe("デスクトップの設定", () => {
+  it("desktop.json の platforms は macOS で、main ウィンドウに与える", () => {
+    expect({
+      platforms: field(readDesktopCapability(), "platforms"),
+      windows: field(readDesktopCapability(), "windows"),
+    }).toEqual({ platforms: ["macOS"], windows: ["main"] });
+  });
+
+  it("desktop.json は Tauri のイベントの購読（core:event:default）を許可する", () => {
+    expect(desktopPermissionIds()).toContain("core:event:default");
+  });
+
+  it("desktop.json は画面が使う全コマンドと中継の起動を許可する", () => {
+    expect(desktopPermissionIds()).toEqual(
+      expect.arrayContaining([
+        "allow-platform-info",
+        ...DESKTOP_ONLY_PERMISSIONS,
+        "allow-load-connection",
+        "allow-save-connection",
+        "allow-relay-endpoint",
+        "shell:allow-spawn",
+        "websocket:default",
+      ]),
+    );
+  });
+});
+
 describe("モバイルの設定", () => {
   it("mobile.json の platforms は iOS と android", () => {
     expect(field(readMobileCapability(), "platforms")).toEqual(["iOS", "android"]);
