@@ -405,6 +405,7 @@ export const startRelay = async (config: RelayConfig, sidecarNonce: string | nul
   };
   process.once("SIGTERM", shutdown);
   process.once("SIGINT", shutdown);
+  if (sidecarNonce !== null) process.stdin.once("end", shutdown).resume();
 
   logger.info("relay-listening", { host: config.host, port: config.port });
   return { stop };

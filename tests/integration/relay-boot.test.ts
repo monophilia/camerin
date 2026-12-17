@@ -16,6 +16,7 @@ type Relay = {
   readonly exited: Promise<Exit>;
   readonly ready: Promise<boolean>;
   signal(name: NodeJS.Signals): void;
+  closeStdin(): void;
   stderr(): string;
 };
 
@@ -101,7 +102,11 @@ const withinLimit = (exited: Promise<Exit>, ms: number): Promise<Exit | null> =>
 const definedOnly = (env: Readonly<Record<string, string | undefined>>): Record<string, string> =>
   Object.fromEntries(Object.entries(env).flatMap(([key, value]): [string, string][] => (value === undefined ? [] : [[key, value]])));
 
-const startRelay = async (overrides: Readonly<Record<string, string | undefined>> = {}, store: StoreData | null = null): Promise<Relay> => {
+const startRelay = async (
+  overrides: Readonly<Record<string, string | undefined>> = {},
+  store: StoreData | null = null,
+  stdin: "ignore" | "pipe" = "ignore",
+): Promise<Relay> => {
   const dataDir = await mkdtemp(join(tmpdir(), "relay-boot-"));
   await mkdir(join(dataDir, LOG_DIR));
   if (store !== null) await writeFile(join(dataDir, "store.json"), JSON.stringify(store));
@@ -115,10 +120,10 @@ const startRelay = async (overrides: Readonly<Record<string, string | undefined>
     [RELAY_ENV.orcaCli]: join(dataDir, "no-orca-cli"),
     ...overrides,
   });
-  const child = spawn("bun", [ENTRY], { cwd: REPO, env, stdio: ["ignore", "ignore", "pipe"] });
+  const child = spawn("bun", [ENTRY], { cwd: REPO, env, stdio: [stdin, "ignore", "pipe"] });
   const stderrChunks: string[] = [];
-  child.stderr.setEncoding("utf8");
-  child.stderr.on("data", (chunk: string) => stderrChunks.push(chunk));
+  child.stderr?.setEncoding("utf8");
+  child.stderr?.on("data", (chunk: string) => stderrChunks.push(chunk));
   const exited = new Promise<Exit>((done) => child.once("exit", (code, signal) => done({ code, signal })));
   onTestFinished(async () => {
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
@@ -132,6 +137,9 @@ const startRelay = async (overrides: Readonly<Record<string, string | undefined>
     ready: waitListening(dataDir, exited),
     signal: (name) => {
       child.kill(name);
+    },
+    closeStdin: () => {
+      child.stdin?.end();
     },
     stderr: () => stderrChunks.join(""),
   };
@@ -248,12 +256,26 @@ describe("relay boot", () => {
   it(
     "ti-relay-sidecar-health: RELAY_ENV.sidecarNonce が在ると、/health の 200 の応答のヘッダ x-camerin-sidecar-nonce にその値が入り、本文は { ok: true } のまま",
     async () => {
-      const relay = await startRelay({ [RELAY_ENV.sidecarNonce]: SIDECAR_NONCE });
+      const relay = await startRelay({ [RELAY_ENV.sidecarNonce]: SIDECAR_NONCE }, null, "pipe");
 
       const ready = await relay.ready;
       const health = await fetchHealth(relay.port);
 
       expect({ ready, health }).toEqual({ ready: true, health: { status: 200, body: { ok: true }, nonce: SIDECAR_NONCE } });
+    },
+    PROCESS_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "ti-relay-sidecar-stdin: RELAY_ENV.sidecarNonce が在ると、標準入力が閉じたら 5 秒以内に終了コード 0 で終わる",
+    async () => {
+      const relay = await startRelay({ [RELAY_ENV.sidecarNonce]: SIDECAR_NONCE }, null, "pipe");
+
+      const ready = await relay.ready;
+      relay.closeStdin();
+      const exit = await withinLimit(relay.exited, SHUTDOWN_LIMIT_MS);
+
+      expect({ ready, exitCode: exit?.code ?? null }).toEqual({ ready: true, exitCode: 0 });
     },
     PROCESS_TEST_TIMEOUT_MS,
   );
