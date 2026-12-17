@@ -1984,19 +1984,22 @@ describe("renderer の組み立て: チャット欄の幅", () => {
     vi.unstubAllGlobals();
   });
 
-  it("tw-chat-bar-narrow: 接続中、幅 767px ではチャット欄が在り、幅 768px 以上（1280px）では無く --bar-inset が 0px。境目をまたぐとチャットのパネルが描き直され、送信のフォームの有無が替わる", async () => {
+  it("tw-chat-bar-narrow: 接続中、幅 767px ではチャット欄が在り、768px では無く --bar-inset が 0px。境目をまたぐとチャットのパネルが描き直され、幅 1100px 以上の 2 列で送信のフォームが出る", async () => {
     const viewport = stubViewport(767);
     await boot({ store: HOME_AND_C2, link: "connected" });
     const narrowBar = countOf(UI_MARKS.chatBar);
     click("launcher:chat");
     await flush();
     const narrowForm = countOf(UI_MARKS.chatPaneForm);
+    viewport.resize(768);
+    const boundary = { bar: countOf(UI_MARKS.chatBar), form: countOf(UI_MARKS.chatPaneForm), inset: document.documentElement.style.getPropertyValue("--bar-inset") };
     viewport.resize(WIDE_WIDTH);
     const wide = { bar: countOf(UI_MARKS.chatBar), form: countOf(UI_MARKS.chatPaneForm), inset: document.documentElement.style.getPropertyValue("--bar-inset") };
     viewport.resize(767);
-    expect({ narrowBar, narrowForm, wide, backNarrow: [countOf(UI_MARKS.chatBar), countOf(UI_MARKS.chatPaneForm)] }).toEqual({
+    expect({ narrowBar, narrowForm, boundary, wide, backNarrow: [countOf(UI_MARKS.chatBar), countOf(UI_MARKS.chatPaneForm)] }).toEqual({
       narrowBar: 1,
       narrowForm: 0,
+      boundary: { bar: 0, form: 0, inset: "0px" },
       wide: { bar: 0, form: 1, inset: "0px" },
       backNarrow: [1, 0],
     });
