@@ -37,7 +37,7 @@ export const checkBundle = (dir: string): readonly string[] => {
 
 if (import.meta.main) {
   const { values } = parseArgs({ args: process.argv.slice(2), options: { dir: { type: "string" } } });
-  const problems = checkBundle(resolve(values.dir ?? join(import.meta.dirname, "..", "out", "renderer")));
+  const problems = checkBundle(resolve(values.dir ?? join(import.meta.dirname, "..", "dist", "renderer")));
   for (const problem of problems) console.error(problem);
   process.exit(problems.length === 0 ? 0 : 1);
 }
