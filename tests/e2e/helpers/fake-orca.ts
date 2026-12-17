@@ -9,7 +9,11 @@ import type { FakeCall, FakeSent, FakeState } from "../../fixtures/orca-cli/fake
 type Envelope = FakeState["botList"];
 type Entry = { readonly [key: string]: Json };
 
-export type OrcaOptions = { readonly question: boolean };
+export type OrcaOptions = { readonly question: boolean; readonly longHistory?: boolean };
+
+const LONG_HISTORY_PAIRS = 12;
+
+export const LONG_HISTORY_COUNT = 2 * LONG_HISTORY_PAIRS + 2;
 
 export type FakeOrca = {
   readonly binPath: string | null;
@@ -58,6 +62,18 @@ const withList = (envelope: Envelope, key: string, entries: readonly Entry[]): E
 
 const message = (role: "user" | "assistant", text: string): Json => ({ kind: "message", role, text });
 
+const earlierPairs = (count: number): readonly Json[] =>
+  Array.from({ length: count }, (_, index) => index + 1).flatMap((turn) => [
+    message("user", `${ORCA_FIXTURE.earlierUser}（${turn}）`),
+    message("assistant", `${ORCA_FIXTURE.earlierBot}（${turn}）`),
+  ]);
+
+const homeTranscript = (longHistory: boolean): readonly Json[] => [
+  ...earlierPairs(longHistory ? LONG_HISTORY_PAIRS : 0),
+  message("user", ORCA_FIXTURE.earlierUser),
+  message("assistant", ORCA_FIXTURE.earlierBot),
+];
+
 const chatEntries = (template: Entry, now: number): readonly Entry[] => [
   { ...template, id: ORCA_FIXTURE.otherChat, title: ORCA_FIXTURE.otherTitle, home: false, lastActivityAt: now, lastSaid: "調べました" },
   { ...template, id: ORCA_FIXTURE.homeChat, title: ORCA_FIXTURE.homeTitle, home: true, lastActivityAt: now - MINUTE_MS, lastSaid: ORCA_FIXTURE.earlierBot },
@@ -99,7 +115,7 @@ const itemEntries = (needsYou: Entry, waiting: Entry, now: number, withQuestion:
   },
 ];
 
-const buildState = async ({ question }: OrcaOptions): Promise<FakeState> => {
+const buildState = async ({ question, longHistory = false }: OrcaOptions): Promise<FakeState> => {
   const now = Date.now();
   const [botList, botChats, itemList, workList, agentList, agentRead, agentSend] = await Promise.all([
     sample("bot-list"),
@@ -122,7 +138,7 @@ const buildState = async ({ question }: OrcaOptions): Promise<FakeState> => {
     agentRead,
     agentSend,
     transcripts: {
-      [ORCA_FIXTURE.homeChat]: { state: "done", entries: [message("user", ORCA_FIXTURE.earlierUser), message("assistant", ORCA_FIXTURE.earlierBot)] },
+      [ORCA_FIXTURE.homeChat]: { state: "done", entries: homeTranscript(longHistory) },
       [ORCA_FIXTURE.itemChat]: { state: "done", entries: [] },
       [ORCA_FIXTURE.otherChat]: { state: "done", entries: [] },
     },

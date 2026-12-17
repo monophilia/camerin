@@ -1661,6 +1661,10 @@ button:focus-visible {
     padding: 12px 14px;
     overflow-y: auto;
   }
+
+  [data-split] .chat-messages {
+    max-height: none;
+  }
 }
 
 @media (max-width: 767px) {
