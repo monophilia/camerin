@@ -89,6 +89,11 @@ describe("デスクトップの設定", () => {
     }).toEqual({ platforms: ["macOS"], windows: ["main"] });
   });
 
+  it("tauri.macos.conf.json の minimumSystemVersion は 14.0（wry が inactiveSchedulingPolicy を設定する版）", () => {
+    const macos = JSON.parse(readTauriFile("tauri.macos.conf.json"));
+    expect(field(field(field(macos, "bundle"), "macOS"), "minimumSystemVersion")).toBe("14.0");
+  });
+
   it("desktop.json は Tauri のイベントの購読（core:event:default）を許可する", () => {
     expect(desktopPermissionIds()).toContain("core:event:default");
   });
