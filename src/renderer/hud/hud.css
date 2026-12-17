@@ -1841,9 +1841,18 @@ button:focus-visible {
     --top-time-size: 20px;
     --top-date-size: 11px;
     --top-icon-size: 16px;
-    --top-weather-pad: 10px;
-    --top-pill-pad: 12px;
+    --top-weather-pad: 8px;
+    --top-pill-pad: 8px;
     --bubble-size: 12.5px;
+  }
+
+  html[data-pane="open"] .clock-pill {
+    gap: 8px;
+  }
+
+  html[data-pane="open"] [data-ui="weather-widget"] svg {
+    width: 18px;
+    height: 18px;
   }
 }
 

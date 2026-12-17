@@ -42,7 +42,8 @@ const DOCKED_PANEL = `[${UI_ATTRIBUTE}="${UI_MARKS.panel}"][data-docked]`;
 const OPEN_COMPACT_QUERY = `(min-width: ${HUD_LAYOUT.narrowBelowPx}px) and (max-width: ${HUD_LAYOUT.workspacePane.openCompactBelowPx - 1}px)`;
 const OPEN_TIGHT_QUERY = `(min-width: ${HUD_LAYOUT.narrowBelowPx}px) and (max-width: ${HUD_LAYOUT.workspacePane.openTightBelowPx - 1}px)`;
 const COMPACT_VARIABLES = ["--top-h", "--top-date-size", "--top-icon-size", "--top-weather-pad", "--top-pill-pad", "--bubble-size"] as const;
-const TIGHT_VARIABLES = ["--top-h", "--top-time-size", "--top-date-size", "--top-icon-size", "--top-weather-pad", "--top-pill-pad", "--bubble-size"] as const;
+const TIGHT_SHARED_VARIABLES = ["--top-h", "--top-time-size", "--top-date-size", "--top-icon-size", "--bubble-size"] as const;
+const PANE_OPEN_PADDING = ["--top-weather-pad", "--top-pill-pad"] as const;
 const WEATHER_TEXT = [".weather-condition", ".weather-city"].map((part) => `${PANE_OPEN} [${UI_ATTRIBUTE}="weather-widget"] ${part}`).join(", ");
 
 type Block = { readonly head: string; readonly body: string };
@@ -541,11 +542,20 @@ describe("hud css", () => {
         names.map((name) => (declaration(PANE_OPEN, name, media) === declaration(":root", name, query) ? declaration(":root", name, query) : null));
       expect({
         compact: sameAs(OPEN_COMPACT_QUERY, NARROW_QUERY, COMPACT_VARIABLES),
-        tight: sameAs(OPEN_TIGHT_QUERY, TIGHT_QUERY, TIGHT_VARIABLES),
+        tight: sameAs(OPEN_TIGHT_QUERY, TIGHT_QUERY, TIGHT_SHARED_VARIABLES),
+        tightPadding: PANE_OPEN_PADDING.map((name) => declaration(PANE_OPEN, name, OPEN_TIGHT_QUERY)),
+        tightPillGap: declaration(`${PANE_OPEN} .clock-pill`, "gap", OPEN_TIGHT_QUERY),
+        tightWeatherIcon: [`${PANE_OPEN} [${UI_ATTRIBUTE}="weather-widget"] svg`].map((selector) => [
+          declaration(selector, "width", OPEN_TIGHT_QUERY),
+          declaration(selector, "height", OPEN_TIGHT_QUERY),
+        ]),
         weather: declaration(WEATHER_TEXT, "display", OPEN_COMPACT_QUERY),
       }).toEqual({
         compact: COMPACT_VARIABLES.map((name) => declaration(":root", name, NARROW_QUERY)),
-        tight: TIGHT_VARIABLES.map((name) => declaration(":root", name, TIGHT_QUERY)),
+        tight: TIGHT_SHARED_VARIABLES.map((name) => declaration(":root", name, TIGHT_QUERY)),
+        tightPadding: ["8px", "8px"],
+        tightPillGap: "8px",
+        tightWeatherIcon: [["18px", "18px"]],
         weather: "none",
       });
       expect(declaration(":root", "--top-h", NARROW_QUERY)).not.toBeNull();

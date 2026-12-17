@@ -1,7 +1,7 @@
 import type { Locator } from "@playwright/test";
 import { LAUNCHER_ITEMS, MCP, ORCA_ONLY_UI, RELAY, UI_MARKS } from "../../src/contract/types";
 import type { McpToolInputs, OrcaItem } from "../../src/contract/types";
-import { STACK_TOGGLE, closePanel, expandItemStack, openPanel, openSettingsTab, showRoom, waitForLink } from "./helpers/flow";
+import { STACK_TOGGLE, closePanel, expandItemStack, openPane, openPanel, openSettingsTab, showRoom, waitForLink } from "./helpers/flow";
 import { captureLayouts } from "./helpers/layout-shots";
 import { SEED_SETTINGS, expect, test, ui } from "./helpers/room";
 
@@ -28,16 +28,16 @@ const QUESTION: McpToolInputs["ask_question"] = {
   allowFreeText: false,
 };
 
-const ORCA_LAUNCHERS = ORCA_ONLY_UI.filter((mark) => mark.startsWith(UI_MARKS.launcherItemPrefix));
+const ORCA_TABS = ["tasks", "notices", "chat"] as const;
 const READY_WAIT_MS = 15000;
 
-test("te-orca-flow: 未接続では Orca の UI が 0 件で、設定から MCP を有効にして接続すると Orca の項目と質問カードが出て、回答できる", async ({
+test("te-orca-flow: 未接続では Orca の UI が 0 件で、設定から MCP を有効にして接続するとペインに tasks・notices・chat のタブと質問カードが出て、回答できる", async ({
   launchRoom,
   connectBot,
 }) => {
   const room = await launchRoom();
   const { page, openManually, windowCalls, readToken, problems, relayPort: port } = room;
-  const handle = page.locator(ui(UI_MARKS.launcherHandle));
+  const orcaTabs = ORCA_TABS.map((id) => page.locator(ui(`${UI_MARKS.paneTabPrefix}${id}`)));
   const panel = page.locator(ui(UI_MARKS.panel));
   const stack = page.locator(ui("item-stack"));
   const questionCard = page.locator(ui("question-card"));
@@ -46,8 +46,10 @@ test("te-orca-flow: 未接続では Orca の UI が 0 件で、設定から MCP 
 
   await openManually();
   await expect.poll(windowCalls).toEqual({ showWindow: [{ focus: true }], hideWindow: [] });
-  await expect(handle).toBeVisible();
+  await expect(page.locator(ui(`${UI_MARKS.paneTabPrefix}news`))).toBeVisible();
   expect(await orcaUiCount()).toBe(0);
+  for (const tab of orcaTabs.filter((_, index) => ORCA_TABS[index] !== "chat")) await expect(tab).toHaveCount(0);
+  await expect(page.locator(ui(`${UI_MARKS.paneTabPrefix}chat`))).toBeVisible();
 
   await openSettingsTab(room, "mcp");
   await expect(panel).toHaveAccessibleName(LAUNCHER_ITEMS.settings.title);
@@ -60,16 +62,13 @@ test("te-orca-flow: 未接続では Orca の UI が 0 件で、設定から MCP 
       { timeout: READY_WAIT_MS },
     )
     .not.toBe(404);
-  await page.locator(ui(UI_MARKS.panelClose)).click();
-  await expect(panel).toHaveCount(0);
+  await closePanel(room);
   const before = await orcaUiCount();
 
   const bot = await connectBot(port, await readToken());
-  await handle.click();
-  for (const mark of ORCA_LAUNCHERS) await expect(page.locator(ui(mark))).toBeVisible();
-  const launchersShown = (await Promise.all(ORCA_LAUNCHERS.map((mark) => page.locator(ui(mark)).isVisible()))).every(Boolean);
-  await handle.click();
-  await expect(handle).toHaveAttribute("aria-expanded", "false");
+  await openPane(room);
+  for (const tab of orcaTabs) await expect(tab).toBeVisible();
+  const launchersShown = (await Promise.all(orcaTabs.map((tab) => tab.isVisible()))).every(Boolean);
 
   await bot.call("sync_items", { items: [ITEM] });
   await bot.call("ask_question", QUESTION);
@@ -81,7 +80,7 @@ test("te-orca-flow: 未接続では Orca の UI が 0 件で、設定から MCP 
   await expect(questionCard).toContainText(QUESTION.text);
   const cardShown = (await stack.isVisible()) && ((await questionCard.textContent()) ?? "").includes(QUESTION.text);
 
-  await captureLayouts(room, "orca", true);
+  await captureLayouts(room, "orca", { connected: true });
   await expandItemStack(room);
 
   await questionCard.locator('input[name="option"][value="0"]').check();

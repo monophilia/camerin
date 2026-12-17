@@ -3,12 +3,13 @@ import { FIXED_LINES, HUD_LAYOUT, LAUNCHER_ITEMS, UI_MARKS } from "../../src/con
 import type { PanelId } from "../../src/contract/types";
 import { LONG_HISTORY_COUNT, ORCA_FIXTURE } from "./helpers/fake-orca";
 import { LINK_WAIT_MS, closePanel, openPanel, showRoom, waitForLink } from "./helpers/flow";
-import { overlapsWith, rectOf, settled } from "./helpers/layout-probe";
+import { EPSILON_PX, overlaps, overlapsWith, rectOf, settled } from "./helpers/layout-probe";
 import type { Rect } from "./helpers/layout-probe";
 import { MIN_SPEECH_LINES, speakOverOpenLine, speechOf } from "./helpers/layout-shots";
 import { SEED_SETTINGS, expect, test, ui } from "./helpers/room";
 import type { Room } from "./helpers/room";
 import { SPLIT_NEWS, SPLIT_NOTICES, SPLIT_OVERFLOW_SPEECH, SPLIT_STORE } from "./helpers/split-fixture";
+import { headBoxAt } from "./helpers/stage-geometry";
 
 type Size = { readonly width: number; readonly height: number };
 
@@ -19,7 +20,6 @@ const SPEECH_SIZES: readonly Size[] = [WIDE, { width: 1440, height: 800 }, { wid
 const SPLIT_IDS: readonly PanelId[] = ["chat", "news", "notices"];
 const CHAT_TEXT = "こんにちは";
 const FLOW_TIMEOUT_MS = 180000;
-const BUBBLE_BOTTOM_RATIO = 0.22;
 const WHEEL_DELTA_PX = 120;
 const WHEEL_WAIT_MS = 2000;
 const WHEEL_POLL_MS = 50;
@@ -41,21 +41,26 @@ const fabBehindSheet = (page: Page): Promise<boolean> =>
 const placementViolations = async (room: Room, size: Size, id: PanelId): Promise<readonly string[]> => {
   const { page } = room;
   const where = `幅 ${size.width} ${LAUNCHER_ITEMS[id].title}のパネル`;
-  const { panel, fab, bar } = await settled(page, async () => ({
+  const wide = size.width >= HUD_LAYOUT.narrowBelowPx;
+  const { panel, fab, bar, pane } = await settled(page, async () => ({
     panel: await rectOf(page, ui(UI_MARKS.panel)),
     fab: await rectOf(page, ui(UI_MARKS.launcherHandle)),
     bar: await rectOf(page, ui(UI_MARKS.chatBar)),
+    pane: wide ? await rectOf(page, ui(UI_MARKS.workspacePane)) : null,
   }));
-  const behind = await fabBehindSheet(page);
+  const behind = wide ? true : await fabBehindSheet(page);
   const sheet = [
     ...(bar === null ? [`${where}: チャット欄が無い`] : []),
     ...overlapsWith(where, ["パネル", panel], [["チャット欄", bar]]),
     ...(behind ? [] : [`${where}: 右下のボタンがシートの後ろに無い`]),
   ];
+  const insidePane =
+    panel !== null && pane !== null && (panel.left < pane.left - EPSILON_PX || panel.right > pane.right + EPSILON_PX || panel.top < pane.top - EPSILON_PX || panel.bottom > pane.bottom + EPSILON_PX)
+      ? [`${where}: パネルがペインの外へ出る`]
+      : [];
   return [
     ...(panel === null ? [`${where}: パネルが無い`] : []),
-    ...(fab === null ? [`${where}: 右下のボタンが無い`] : []),
-    ...(size.width >= HUD_LAYOUT.narrowBelowPx ? overlapsWith(where, ["パネル", panel], [["右下のボタン", fab]]) : sheet),
+    ...(wide ? (pane === null ? [`${where}: ペインが無い`] : insidePane) : [...(fab === null ? [`${where}: 右下のボタンが無い`] : []), ...sheet]),
   ];
 };
 
@@ -124,53 +129,41 @@ const SPEECH_TARGETS: readonly SpeechTarget[] = [
 
 type ClearanceProbe = {
   readonly bubble: Rect;
-  readonly frame: Rect;
+  readonly pane: Rect;
+  readonly stage: Rect;
   readonly rowHit: boolean;
-  readonly titleHit: boolean;
+  readonly titleHit: boolean | null;
   readonly overflowing: boolean;
 };
 
 type Clearance = {
-  readonly bubbleBottom: number;
-  readonly frameTop: number;
-  readonly frameHeight: number;
-  readonly bubbleAboveFrame: boolean;
+  readonly bubbleAboveHead: boolean;
+  readonly bubbleClearOfPane: boolean;
   readonly rowHit: boolean;
-  readonly titleHit: boolean;
+  readonly titleHit: boolean | null;
   readonly overflowing: boolean;
   readonly wheel: { readonly before: number; readonly scrolled: boolean };
 };
 
-const tenth = (value: number): number => Math.round(value * 10) / 10;
-
-const splitHeightAt = (height: number): number => {
-  const { maxHeightPx, bottomPx, topClearancePx } = HUD_LAYOUT.splitPanel;
-  const clearance = Math.max(topClearancePx, height * BUBBLE_BOTTOM_RATIO + HUD_LAYOUT.topBar.bubbleGapPx);
-  return Math.min(maxHeightPx, height - bottomPx - clearance);
-};
-
-const expectedClearance = ({ height }: Size): Clearance => {
-  const frameHeight = splitHeightAt(height);
-  return {
-    bubbleBottom: tenth(height * BUBBLE_BOTTOM_RATIO),
-    frameTop: tenth(height - HUD_LAYOUT.splitPanel.bottomPx - frameHeight),
-    frameHeight: tenth(frameHeight),
-    bubbleAboveFrame: true,
-    rowHit: true,
-    titleHit: true,
-    overflowing: true,
-    wheel: { before: 0, scrolled: true },
-  };
-};
+const expectedClearance = ({ width }: Size): Clearance => ({
+  bubbleAboveHead: true,
+  bubbleClearOfPane: true,
+  rowHit: true,
+  titleHit: width >= HUD_LAYOUT.workspacePane.splitMinPx ? true : null,
+  overflowing: true,
+  wheel: { before: 0, scrolled: true },
+});
 
 const clearanceProbe = (page: Page, target: SpeechTarget): Promise<ClearanceProbe | null> =>
   page.evaluate(
-    ({ bubbleSelector, panelSelector, row, title }) => {
+    ({ bubbleSelector, panelSelector, paneSelector, stageSelector, row, title }) => {
       const bubble = document.querySelector(bubbleSelector);
       const panel = document.querySelector(panelSelector);
+      const pane = document.querySelector(paneSelector);
+      const stage = document.querySelector(stageSelector);
       const firstRow = panel?.querySelector(row) ?? null;
       const heading = panel?.querySelector(title) ?? null;
-      if (bubble === null || panel === null || firstRow === null || heading === null) return null;
+      if (bubble === null || panel === null || pane === null || stage === null || firstRow === null) return null;
       const rectOfElement = (element: Element): Rect => {
         const { left, right, top, bottom, width, height } = element.getBoundingClientRect();
         return { left, right, top, bottom, width, height };
@@ -181,13 +174,21 @@ const clearanceProbe = (page: Page, target: SpeechTarget): Promise<ClearanceProb
       };
       return {
         bubble: rectOfElement(bubble),
-        frame: rectOfElement(panel),
+        pane: rectOfElement(pane),
+        stage: rectOfElement(stage),
         rowHit: receives(firstRow, row),
-        titleHit: receives(heading, title),
+        titleHit: heading === null ? null : receives(heading, title),
         overflowing: bubble.scrollHeight > bubble.clientHeight,
       };
     },
-    { bubbleSelector: ui(UI_MARKS.bubble), panelSelector: ui(UI_MARKS.panel), row: target.row, title: target.title },
+    {
+      bubbleSelector: ui(UI_MARKS.bubble),
+      panelSelector: ui(UI_MARKS.panel),
+      paneSelector: ui(UI_MARKS.workspacePane),
+      stageSelector: ui(UI_MARKS.canvas),
+      row: target.row,
+      title: target.title,
+    },
   );
 
 const bubbleScrollTop = (page: Page): Promise<number> =>
@@ -218,10 +219,8 @@ const clearanceAt = async (page: Page, size: Size, target: SpeechTarget): Promis
   return [
     where,
     {
-      bubbleBottom: tenth(probe.bubble.bottom),
-      frameTop: tenth(probe.frame.top),
-      frameHeight: tenth(probe.frame.height),
-      bubbleAboveFrame: probe.bubble.bottom < probe.frame.top,
+      bubbleAboveHead: probe.bubble.bottom < headBoxAt({ width: probe.stage.width, height: probe.stage.height }).top,
+      bubbleClearOfPane: !overlaps(probe.bubble, probe.pane),
       rowHit: probe.rowHit,
       titleHit: probe.titleHit,
       overflowing: probe.overflowing,
@@ -252,7 +251,7 @@ const paneCounts = async (panel: Locator): Promise<{ readonly list: number; read
   back: await panel.locator(ui(UI_MARKS.splitBack)).count(),
 });
 
-test("te-split: 幅 1280 で、チャット欄が無く、チャットのパネルの右ペインのフォームで送ると偽の CLI に送信が記録され入力が空になる。右ペインより長い会話の履歴は、右ペインではなく履歴の欄がスクロールし、送信の入力欄はスクロールせずに見える。ニュースと通知の行を押すと右ペインに詳細。幅 600 ではチャット欄が在り、ニュースの行で詳細と戻るボタン。幅 1280・900 ではパネルが右下のボタンと重ならず、幅 600 では右下のボタンがシートの後ろに在り、シートがチャット欄と重ならない", async ({
+test("te-split: 幅 1280 で、チャット欄が無く、チャットのパネルの右ペインのフォームで送ると偽の CLI に送信が記録され入力が空になる。右ペインより長い会話の履歴は、右ペインではなく履歴の欄がスクロールし、送信の入力欄はスクロールせずに見える。ニュースと通知の行を押すと右ペインに詳細。幅 600 ではチャット欄が在り、ニュースの行で詳細と戻るボタン。幅 1280・900 ではパネルの矩形がペインの矩形の中に在り、幅 600 では右下のボタンがシートの後ろに在り、シートがチャット欄と重ならない", async ({
   launchRoom,
 }) => {
   test.setTimeout(FLOW_TIMEOUT_MS);
@@ -341,7 +340,7 @@ test("te-split: 幅 1280 で、チャット欄が無く、チャットのパネ�
   });
 });
 
-test("te-split-bubble: 幅 1280・1440・1728・900、高さ 800 で、5 行以上のセリフを出して 2 ペインのニュースと通知を開くと、吹き出しの下端は枠の上端より上、枠の高さは min(640, 高さ − 86 − max(84, 高さの 22% + 8))、一覧の先頭の行と詳細の題の中心はそれぞれの要素が受け、吹き出しの上のホイールで吹き出しが流れる。幅 600 のシートでは吹き出しは幕の後ろ", async ({
+test("te-split-bubble: 幅 1280・1440・1728・900、高さ 800 で、5 行以上のセリフを出してペインのニュースと通知を開くと、吹き出しの下端は頭の上端より上でペインと重ならず、一覧の先頭の行と詳細の題の中心はそれぞれの要素が受け、吹き出しの上のホイールで吹き出しが流れる。幅 600 のシートでは吹き出しは幕の後ろ", async ({
   launchRoom,
   connectBot,
 }) => {
