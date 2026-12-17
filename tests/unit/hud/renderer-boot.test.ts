@@ -3024,3 +3024,106 @@ describe("renderer の組み立て: 接続のタブ", () => {
     expect({ beforeOpen, clientReady: api.calls.clientReady, stage: stageOf(canvas) }).toEqual({ beforeOpen: 0, clientReady: 1, stage: STAGE_STATE.ready });
   });
 });
+
+describe("renderer の組み立て: 狭い幅のニュース・通知のパネルを開く時の状態", () => {
+  const WIDE = 1280;
+  const NARROW = 600;
+  const newsItem = (id: string): NewsItem => ({
+    id,
+    source: "rss",
+    title: id,
+    summary: null,
+    url: null,
+    tag: "tag",
+    publishedAt: AT,
+    reactionText: null,
+  });
+  const KINDS = [
+    {
+      name: "news",
+      launcher: "launcher:news",
+      rowOf: (id: string): string => `[name="news-item"][data-news-id="${id}"]`,
+      detailTitle: ".news-detail-title",
+      store: { ...EMPTY_STORE, news: [newsItem("a"), newsItem("b")] },
+      link: "disconnected" as const,
+    },
+    {
+      name: "notices",
+      launcher: "launcher:notices",
+      rowOf: (id: string): string => `[data-notice-id="${id}"]`,
+      detailTitle: ".notice-detail-title",
+      store: storeWith({ notices: [notice("a", true), notice("b", true)] }),
+      link: "connected" as const,
+    },
+  ];
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const pick = (rowOf: (id: string) => string, id: string): void => {
+    document.querySelector<HTMLElement>(rowOf(id))?.click();
+  };
+
+  const shape = (detailTitle: string) => ({
+    list: countOf(UI_MARKS.splitList),
+    back: countOf(UI_MARKS.splitBack),
+    detail: document.querySelector(detailTitle)?.textContent ?? null,
+  });
+
+  it.each(KINDS)("tw-split-reopen: $name を広い幅で選んで閉じ、狭い幅で開くと、一覧だけを出す（選んだ項目は保つ）", async (kind) => {
+    const viewport = stubViewport(WIDE);
+    await boot({ store: kind.store, link: kind.link });
+    click(kind.launcher);
+    await flush();
+    pick(kind.rowOf, "b");
+    click(UI_MARKS.panelClose);
+    await flush();
+    viewport.resize(NARROW);
+    click(kind.launcher);
+    await flush();
+    expect({ ...shape(kind.detailTitle), kept: document.querySelector(kind.rowOf("b"))?.getAttribute("aria-pressed") }).toEqual({
+      list: 1,
+      back: 0,
+      detail: null,
+      kept: "true",
+    });
+  });
+
+  it.each(KINDS)("tw-split-reopen: $name を狭い幅で詳細まで開いて閉じ、開き直すと、一覧だけを出す", async (kind) => {
+    stubViewport(NARROW);
+    await boot({ store: kind.store, link: kind.link });
+    click(kind.launcher);
+    await flush();
+    pick(kind.rowOf, "b");
+    const opened = shape(kind.detailTitle);
+    click(UI_MARKS.panelClose);
+    await flush();
+    click(kind.launcher);
+    await flush();
+    expect({ opened, reopened: shape(kind.detailTitle) }).toEqual({
+      opened: { list: 0, back: 1, detail: "b" },
+      reopened: { list: 1, back: 0, detail: null },
+    });
+  });
+
+  it.each(KINDS)("tw-split-reopen: $name の詳細を狭い幅で出している間は、保存データの変更で描き直しても、同じ項目の詳細のまま", async (kind) => {
+    stubViewport(NARROW);
+    const { api } = await boot({ store: kind.store, link: kind.link });
+    click(kind.launcher);
+    await flush();
+    pick(kind.rowOf, "b");
+    api.emit.store({ ...kind.store, todos: [todoItem("t1", "牛乳")] });
+    expect(shape(kind.detailTitle)).toEqual({ list: 0, back: 1, detail: "b" });
+  });
+
+  it.each(KINDS)("tw-split-reopen: $name を広い幅で選んでも、その後に狭くなった時に詳細へ替わらない（一覧のまま）", async (kind) => {
+    const viewport = stubViewport(WIDE);
+    await boot({ store: kind.store, link: kind.link });
+    click(kind.launcher);
+    await flush();
+    pick(kind.rowOf, "b");
+    viewport.resize(NARROW);
+    expect(shape(kind.detailTitle)).toEqual({ list: 1, back: 0, detail: null });
+  });
+});

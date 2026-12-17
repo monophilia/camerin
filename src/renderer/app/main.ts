@@ -383,7 +383,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     },
     selectNews: (id) => {
       selectedNews.current = id ?? selectedNews.current;
-      newsDetailOpen.current = id !== null;
+      newsDetailOpen.current = id !== null && isNarrow();
       redrawOpenPanel();
     },
     reactNews: (id) => {
@@ -417,7 +417,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     sendChat: (chatId, text) => delivered(api.orcaSendChat({ chatId, text }), UI_MESSAGES.chatSendFailed),
     selectNotice: (id) => {
       selectedNotice.current = id;
-      noticeDetailOpen.current = id !== null;
+      noticeDetailOpen.current = id !== null && isNarrow();
       redrawOpenPanel();
     },
     closeDetail: () => {
@@ -621,6 +621,8 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     if (mine !== openTicket.current || !canOpen(panel)) return;
     widget.closePopover();
     ttsConsent.current = false;
+    newsDetailOpen.current = false;
+    noticeDetailOpen.current = false;
     connectionSaveFailure.current = null;
     resetPostal();
     resetVoiceTest();
