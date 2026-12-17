@@ -1553,9 +1553,10 @@ describe("renderer の組み立て: 起動の失敗の後のやり直し", () =>
     });
   });
 
-  it("th-boot-model-retry: failed になった後、保存データの settings.display.model が変わると、一覧を取り直してそのモデルで起動をやり直し、描画先が ready になる", async () => {
+  it("th-boot-model-retry: failed になった後、保存データの settings.display.model が変わると、一覧を取り直してそのモデルで起動をやり直し、描画先が ready になり、吹き出しに残っていた sceneFailed を空にする", async () => {
     const flaky = flakyStage();
     const { api, bootCalls, canvas } = await boot({ store: withModel(EMPTY_STORE, MINI_REF), bootStage: flaky.bootStage });
+    const failedBubble = text(UI_MARKS.bubble);
     flaky.broken.current = false;
     api.emit.store(withModel(EMPTY_STORE, DEFAULT_MODEL));
     await sleep(20);
@@ -1564,6 +1565,65 @@ describe("renderer の組み立て: 起動の失敗の後のやり直し", () =>
       bootCalls: [MINI_ENTRY.rootUrl, DEFAULT_ENTRY.rootUrl, DEFAULT_ENTRY.rootUrl],
       stage: STAGE_STATE.ready,
     });
+    expect({ failedBubble, recoveredBubble: text(UI_MARKS.bubble) }).toEqual({ failedBubble: UI_MESSAGES.sceneFailed, recoveredBubble: "" });
+  });
+
+  it("th-boot-model-retry: failed になった後、接続の設定を保存した後の最初の open でやり直しが成功すると、吹き出しに残っていた sceneFailed を空にする", async () => {
+    const flaky = flakyStage();
+    const store = withModel(EMPTY_STORE, MINI_REF);
+    const { api } = await boot({ store, savedConnection: { ok: true, value: RETRY_REMOTE }, bootStage: flaky.bootStage });
+    api.gates.set("panel-open", new Promise<void>(() => undefined));
+    const failedBubble = text(UI_MARKS.bubble);
+    flaky.broken.current = false;
+    click("launcher:settings");
+    await sleep(20);
+    click(settingsTab("connection"));
+    fill(mark<HTMLSelectElement>(UI_MARKS.connectionMode), RETRY_NEXT.mode, "change");
+    fill(mark<HTMLInputElement>(UI_MARKS.connectionUrl), RETRY_NEXT.url);
+    fill(mark<HTMLInputElement>(UI_MARKS.connectionToken), RETRY_NEXT.token);
+    click(UI_MARKS.connectionSave);
+    await sleep(20);
+    api.emit.store(store);
+    api.emit.connection("open");
+    await sleep(20);
+    expect({ failedBubble, modelList: api.calls.modelList, recoveredBubble: text(UI_MARKS.bubble) }).toEqual({
+      failedBubble: UI_MESSAGES.sceneFailed,
+      modelList: 2,
+      recoveredBubble: "",
+    });
+  });
+
+  it("th-boot-model-retry: failed になった後に別のセリフが吹き出しに出ていれば、やり直しが成功してもそのセリフは消さない", async () => {
+    const frames = await stubFrames();
+    const flaky = flakyStage();
+    const { api, studio } = await boot({ store: withModel(EMPTY_STORE, MINI_REF), bootStage: flaky.bootStage });
+    api.emit.push(studio.payloadOf("MCP からの発話"));
+    await frames.run(TELL_MS);
+    const spokenBubble = text(UI_MARKS.bubble);
+    flaky.broken.current = false;
+    api.emit.store(withModel(EMPTY_STORE, DEFAULT_MODEL));
+    await sleep(20);
+    expect({ spokenBubble, recoveredBubble: text(UI_MARKS.bubble), modelList: api.calls.modelList }).toEqual({
+      spokenBubble: "MCP からの発話",
+      recoveredBubble: "MCP からの発話",
+      modelList: 2,
+    });
+  });
+
+  it("th-boot-model-retry: 在席が hidden の間にやり直しが失敗して sceneFailed を保留し、次のやり直しが成功した後に表示へ戻っても、保留した sceneFailed を出さない", async () => {
+    const flaky = flakyStage();
+    const { api } = await boot({ store: withModel(EMPTY_STORE, MINI_REF), bootStage: flaky.bootStage, presence: HIDDEN });
+    api.emit.store(withModel(EMPTY_STORE, DEFAULT_MODEL));
+    await sleep(20);
+    flaky.broken.current = false;
+    api.emit.store(withModel(EMPTY_STORE, MINI_REF));
+    await sleep(20);
+    api.emit.presence(AUTO);
+    for (const _ of Array.from({ length: Math.ceil(TELL_MS / STEP_MS) })) {
+      flaky.stage.frameRef.current?.(STEP_MS);
+      await flush();
+    }
+    expect({ modelList: api.calls.modelList, bubble: text(UI_MARKS.bubble) }).toEqual({ modelList: 3, bubble: "" });
   });
 
   it("th-boot-model-retry: 起動のやり直しも失敗すると、押すたびに sceneFailed を吹き出しに出し直し、描画先は failed のまま", async () => {

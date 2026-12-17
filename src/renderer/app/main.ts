@@ -204,6 +204,12 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     pendingModelNotice.current = text;
   };
 
+  const clearSceneFailed = (): void => {
+    if (pendingModelNotice.current === UI_MESSAGES.sceneFailed) pendingModelNotice.current = null;
+    const bubble = deps.hudRoot.querySelector(`[${UI_ATTRIBUTE}="${UI_MARKS.bubble}"]`);
+    if (bubble?.textContent === UI_MESSAGES.sceneFailed) shell.setBubble("", false);
+  };
+
   const mountRuntime = (handles: StageHandles | null): CharacterRuntime => {
     const runtime = createCharacterRuntime(handles, {
       canvas: deps.canvas,
@@ -965,6 +971,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     },
     notify: notifyModel,
     onChange: redrawSettings,
+    onRecovered: clearSceneFailed,
   });
 
   deps.hudRoot.ownerDocument.addEventListener("visibilitychange", syncWeatherVisibility);

@@ -8,6 +8,7 @@ type SessionDeps = {
   setBackground(url: string): void;
   notify(text: string): void;
   onChange(): void;
+  onRecovered(): void;
 };
 
 type Phase = "booting" | "running" | "boot-failed";
@@ -162,6 +163,7 @@ export const createModelSession = (deps: SessionDeps): ModelSession => {
     if (result !== "ok") return result;
     phase.current = "running";
     emit();
+    invoke(() => deps.onRecovered());
     return result;
   };
 

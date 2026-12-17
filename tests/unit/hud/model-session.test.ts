@@ -108,7 +108,7 @@ const mount = (script: Script = {}) => {
   const backgrounds: string[] = [];
   const notices: string[] = [];
   const mutations: StoreMutation[] = [];
-  const counts = { list: 0, load: 0, change: 0 };
+  const counts = { list: 0, load: 0, change: 0, recovered: 0 };
   const api: Pick<RoomApi, "modelList" | "storeMutate"> = {
     modelList: () => {
       counts.list += 1;
@@ -141,6 +141,9 @@ const mount = (script: Script = {}) => {
       counts.change += 1;
       script.onChange?.();
     },
+    onRecovered: () => {
+      counts.recovered += 1;
+    },
   });
   return {
     session,
@@ -155,6 +158,7 @@ const mount = (script: Script = {}) => {
     activeId: (): string | undefined => session.active()?.entry.ref.id,
     listCalls: (): number => counts.list,
     changes: (): number => counts.change,
+    recoveries: (): number => counts.recovered,
     clear: (): void => {
       loads.length = 0;
       backgrounds.length = 0;
@@ -553,6 +557,22 @@ describe("th-session-boot-failure: 起動の状態", () => {
 
     expect([firstResult, second, failed.h.session.phase(), reloadingDuring, failed.h.session.reloading()]).toEqual(["superseded", "ok", "running", true, false]);
     expect([failed.h.activeId(), failed.h.lastBackground(), failed.h.loadedIds().slice(2)]).toEqual(["b", entryB.backgroundUrl, ["x", "b"]]);
+  });
+
+  it("onRecovered は起動のやり直しが成功した時だけ 1 回呼び、最初の起動の成功・やり直しの失敗・running の間の切り替えでは呼ばない", async () => {
+    const booted = mount();
+    await booted.session.apply(miniRef, false);
+    const readable = { current: false };
+    const failed = await bootFailed(() => Promise.resolve(readable.current));
+
+    await failed.h.session.apply(entryX.ref, true);
+    const afterFailedRetry = failed.h.recoveries();
+    readable.current = true;
+    await failed.h.session.apply(entryX.ref, true);
+    const afterRecovered = failed.h.recoveries();
+    await failed.h.session.apply(entryB.ref, false);
+
+    expect([booted.recoveries(), afterFailedRetry, afterRecovered, failed.h.recoveries()]).toEqual([0, 0, 1, 1]);
   });
 });
 
