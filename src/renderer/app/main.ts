@@ -132,6 +132,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const pendingModelNotice: { current: string | null } = { current: null };
   const modelNoticeCount = { current: 0 };
   const inFlight = new Map<string, Promise<boolean>>();
+  const sendingChats: { current: ReadonlySet<string> } = { current: new Set() };
   const connection: { current: RelayConnectionState } = { current: "connecting" };
   const connectionConfig: { current: ConnectionConfig | null } = { current: null };
   const connectionReadFailure: { current: ConnectionFailure | null } = { current: null };
@@ -319,6 +320,15 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     }
   };
 
+  const sendChat = async (chatId: string, text: string): Promise<boolean> => {
+    sendingChats.current = new Set([...sendingChats.current, chatId]);
+    const sent = await deliveredOnce(`chat:${chatId}`, () => api.orcaSendChat({ chatId, text }), UI_MESSAGES.chatSendFailed);
+    sendingChats.current = new Set([...sendingChats.current].filter((id) => id !== chatId));
+    staleDrafts.current = sent ? new Set([...staleDrafts.current, UI_MARKS.chatPaneInput]) : staleDrafts.current;
+    redrawChat();
+    return sent;
+  };
+
   const prepare = (panel: PanelId): Promise<void> => {
     if (panel === "settings") return loadMcp();
     return Promise.resolve();
@@ -420,7 +430,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
       syncWatch();
       redrawOpenPanel();
     },
-    sendChat: (chatId, text) => delivered(api.orcaSendChat({ chatId, text }), UI_MESSAGES.chatSendFailed),
+    sendChat,
     selectNotice: (id) => {
       selectedNotice.current = id;
       noticeDetailOpen.current = id !== null && isNarrow();
@@ -445,6 +455,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
               selectedNoticeId: selectedNotice.current,
               noticeDetailOpen: noticeDetailOpen.current,
               canOpenOrca: platform.capabilities().openOrcaApp,
+              sendingChatIds: sendingChats.current,
             },
             orcaActions,
           ),
@@ -461,6 +472,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
             postal: postal.current,
             models: { catalog: session.catalog(), active: session.active(), reloading: session.reloading() },
             canOpenModelsFolder: platform.capabilities().openModelsFolder,
+            canHideWindow: platform.capabilities().windowControl,
             narrow: isNarrow(),
             selectedNewsId: selectedNews.current,
             newsDetailOpen: newsDetailOpen.current,
@@ -515,6 +527,10 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
 
   const redrawSettings = (): void => {
     if (shell.openedPanel() === "settings") void redrawForStore(false);
+  };
+
+  const redrawChat = (): void => {
+    if (shell.openedPanel() === "chat") void redrawForStore(false);
   };
 
   const showPostal = (next: PostalSearch): void => {

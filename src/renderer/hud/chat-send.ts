@@ -1,9 +1,15 @@
-import { FIELD_CHAR_LIMITS } from "../../contract/types";
+import { FIELD_CHAR_LIMITS, UI_ATTRIBUTE } from "../../contract/types";
 
 export const CHAT_SENDING_ATTRIBUTE = "data-sending";
 export const CHAT_SETTLED_EVENT = "chat-send-settled";
 
 const IME_KEY_CODE = 229;
+
+const focusTarget = (input: HTMLInputElement): HTMLElement | null => {
+  const mark = input.getAttribute(UI_ATTRIBUTE);
+  if (input.isConnected || mark === null) return input;
+  return input.ownerDocument.querySelector<HTMLElement>(`[${UI_ATTRIBUTE}="${mark}"]`);
+};
 
 export type ChatSendParts = {
   readonly form: HTMLFormElement;
@@ -27,7 +33,7 @@ export const bindChatSend = (parts: ChatSendParts, send: (text: string) => Promi
     button.toggleAttribute("disabled", false);
     if (sent) form.reset();
     form.dispatchEvent(new Event(CHAT_SETTLED_EVENT));
-    if (hadFocus) input.focus();
+    if (hadFocus) focusTarget(input)?.focus();
   };
 
   form.addEventListener("submit", (event) => event.preventDefault());

@@ -244,6 +244,7 @@ const mount = (panel: PanelId, patch: Partial<LocalPanelView> = {}, override: Pa
     postal: { phase: "idle" },
     models: { catalog: null, active: null, reloading: false },
     canOpenModelsFolder: true,
+    canHideWindow: true,
     narrow: false,
     selectedNewsId: null,
     newsDetailOpen: false,
@@ -424,6 +425,12 @@ describe("ニュースのパネル", () => {
     });
   });
 
+  it("th-split-news: 詳細の日時は端末の時刻で 年/月/日 時:分 にし、月・日・時は 2 桁、秒は出さない", () => {
+    const publishedAt = new Date(2026, 0, 5, 9, 7, 30).toISOString();
+    const { host } = mount("news", { store: storeWith({ news: [{ ...newsItem("n1", "記事A"), publishedAt }] }) });
+    expect(mark(host, UI_MARKS.newsDetail)?.querySelector("time")?.textContent).toBe("2026/01/05 09:07");
+  });
+
   it("ニュースが無い時は、無い旨の文言を出す", () => {
     const { host } = mount("news");
     expect(host.textContent).toContain(UI_MESSAGES.newsEmpty);
@@ -498,6 +505,11 @@ describe("設定のパネル", () => {
       1,
       [],
     ]);
+  });
+
+  it("canHideWindow が false の時、どのタブでもお部屋を閉じるのボタンを置かない", () => {
+    const placed = SETTINGS_TAB_IDS.map((tab) => mark(mount("settings", { canHideWindow: false, settingsTab: tab }).host, UI_MARKS.windowHide));
+    expect(placed).toEqual(SETTINGS_TAB_IDS.map(() => null));
   });
 
   it("表示の操作をするまでトークンを画面に出さない", () => {

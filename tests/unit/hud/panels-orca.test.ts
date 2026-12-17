@@ -17,6 +17,7 @@ import type {
   StoreMutation,
   TaskState,
 } from "../../../src/contract/types";
+import { CHAT_SENDING_ATTRIBUTE } from "../../../src/renderer/hud/chat-send";
 import { createItemStack } from "../../../src/renderer/hud/item-stack";
 import { renderOrcaPanel } from "../../../src/renderer/hud/panels-orca";
 import type { OrcaPanelActions, OrcaPanelView } from "../../../src/renderer/hud/panels-orca";
@@ -124,6 +125,7 @@ type MountOptions = {
   readonly noticeDetailOpen?: boolean;
   readonly sendResult?: boolean;
   readonly canOpenOrca?: boolean;
+  readonly sendingChatIds?: ReadonlySet<string>;
 };
 
 const mountPanel = (panel: PanelId, orca: Partial<OrcaData> = {}, options: MountOptions = {}) => {
@@ -140,6 +142,7 @@ const mountPanel = (panel: PanelId, orca: Partial<OrcaData> = {}, options: Mount
       selectedNoticeId: options.selectedNoticeId ?? null,
       noticeDetailOpen: options.noticeDetailOpen ?? false,
       canOpenOrca: options.canOpenOrca ?? true,
+      sendingChatIds: options.sendingChatIds ?? new Set(),
     },
   };
   const draw = (): void => {
@@ -379,6 +382,26 @@ describe("2 ペインのチャットと通知", () => {
     });
   });
 
+  it("th-split-chat: 送信中のチャットの送信のフォームは data-sending を付け、入力と送信のボタンを押せない形で描き、押しても送らない。送信中でないチャットのフォームは押せる", async () => {
+    const formState = (host: ParentNode) => ({
+      sending: ui(host, UI_MARKS.chatPaneForm)?.getAttribute(CHAT_SENDING_ATTRIBUTE) ?? null,
+      input: paneInput(host)?.disabled,
+      send: (ui(host, UI_MARKS.chatPaneSend) as HTMLButtonElement | null)?.disabled,
+    });
+    const sending = mountPanel("chat", { chats, messages }, { narrow: false, selectedChatId: "c1", sendingChatIds: new Set(["c1"]) });
+    const whileSending = formState(sending.host);
+    fill(paneInput(sending.host), "やあ");
+    pressEnter(paneInput(sending.host));
+    ui(sending.host, UI_MARKS.chatPaneSend)?.click();
+    await settled();
+    const other = mountPanel("chat", { chats, messages }, { narrow: false, selectedChatId: "home", sendingChatIds: new Set(["c1"]) });
+    expect({ whileSending, sent: sending.sent, other: formState(other.host) }).toEqual({
+      whileSending: { sending: "true", input: true, send: true },
+      sent: [],
+      other: { sending: null, input: false, send: false },
+    });
+  });
+
   it("th-split-chat-narrow: 幅が狭いと一覧と履歴を縦に積み、送信のフォームは無い", () => {
     const { host } = mountPanel("chat", { chats, messages }, { narrow: true });
     expect({
@@ -414,6 +437,12 @@ describe("2 ペインのチャットと通知", () => {
     expect(first.text).toContain("item #12");
     expect(pressedIds(host)).toEqual([null, "n1"]);
     expect(ui(host, UI_MARKS.noticeDetail)?.textContent).toContain("古い");
+  });
+
+  it("th-split-notices: 詳細の日時は端末の時刻で 年/月/日 時:分 にし、月・日・時は 2 桁、秒は出さない", () => {
+    const createdAt = new Date(2026, 0, 5, 9, 7, 30).toISOString();
+    const { host } = mountPanel("notices", { notices: [{ ...notice("n1", "完了", false), createdAt }] }, { narrow: false });
+    expect(ui(host, UI_MARKS.noticeDetail)?.querySelector("time")?.textContent).toBe("2026/01/05 09:07");
   });
 
   it("th-split-notices: 選んだ通知が一覧から消えると先頭が選ばれ、一覧が空なら右ペインは UI_MESSAGES.splitEmpty だけ", () => {
