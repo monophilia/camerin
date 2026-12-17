@@ -1,4 +1,4 @@
-import { EMPTY_STORE, HUD_LAYOUT, LAUNCHER_ITEMS, STAGE_STATE, UI_ATTRIBUTE, UI_MARKS, UI_MESSAGES } from "../../contract/types";
+import { EMPTY_STORE, HUD_LAYOUT, LAUNCHER_ITEMS, PANE_STATE, PANE_TAB_IDS, STAGE_STATE, UI_ATTRIBUTE, UI_MARKS, UI_MESSAGES } from "../../contract/types";
 import type {
   AudioPort,
   ConnectionConfig,
@@ -6,6 +6,7 @@ import type {
   McpInfo,
   OrcaLinkState,
   PanelId,
+  PanelLayout,
   PlaceCandidate,
   PlatformPort,
   PostalFailure,
@@ -35,11 +36,12 @@ import { createItemStack } from "../hud/item-stack";
 import { createLauncher } from "../hud/launcher";
 import { refreshTtsInstall, renderLocalPanel, settlePostal, syncSettingsPanel, VOICE_ENABLED_FIELD } from "../hud/panels-local";
 import type { LocalPanelActions, LocalPanelContent, PostalSearch, VoiceTestState } from "../hud/panels-local";
-import { renderOrcaPanel } from "../hud/panels-orca";
+import { renderChatOffline, renderOrcaPanel } from "../hud/panels-orca";
 import type { OrcaPanelActions } from "../hud/panels-orca";
 import { parseFeed } from "../hud/rss";
 import { createHudShell } from "../hud/shell";
 import { createWeatherWidget } from "../hud/weather-widget";
+import { createWorkspacePane } from "../hud/workspace-pane";
 import { createCharacterRuntime } from "./character-runtime";
 import type { CharacterRuntime } from "./character-runtime";
 import { createModelSession } from "./model-session";
@@ -107,6 +109,16 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const newsDetailOpen = { current: false };
   const narrowQuery = typeof window.matchMedia === "function" ? window.matchMedia(`(max-width: ${HUD_LAYOUT.narrowBelowPx - 1}px)`) : null;
   const isNarrow = (): boolean => narrowQuery?.matches ?? false;
+  const splitQuery = typeof window.matchMedia === "function" ? window.matchMedia(`(min-width: ${HUD_LAYOUT.workspacePane.splitMinPx}px)`) : null;
+  const wide = (): boolean => !isNarrow();
+  const layout = (): PanelLayout => {
+    if (isNarrow()) return "sheet";
+    return splitQuery?.matches === false ? "stacked" : "split";
+  };
+  const paneTab: { current: PanelId } = { current: "news" };
+  const paneCollapsed = { current: false };
+  const chatDetailOpen = { current: false };
+  const stageWidth = (): number => (wide() && !paneCollapsed.current ? window.innerWidth / 2 : window.innerWidth);
   const watchedChat: { current: string | null } = { current: null };
   const ttsInstall: { current: TtsInstallStatus } = { current: TTS_UNREAD };
   const ttsConsent = { current: false };
@@ -162,9 +174,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   });
 
   const shell = createHudShell(deps.hudRoot, deps.clock);
-  const syncWidth = (): void => shell.setWidth(window.innerWidth);
-  syncWidth();
-  window.addEventListener("resize", syncWidth);
+  shell.setWidth(stageWidth());
 
   const requestSpeech = (trigger: SpeechTrigger): void => {
     character.current?.requestSpeech(trigger);
@@ -450,7 +460,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     },
     selectNews: (id) => {
       selectedNews.current = id ?? selectedNews.current;
-      newsDetailOpen.current = id !== null && isNarrow();
+      newsDetailOpen.current = id !== null && layout() !== "split";
       redrawOpenPanel();
     },
     reactNews: (id) => {
@@ -477,6 +487,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     },
     selectChat: (chatId) => {
       selectedChat.current = chatId;
+      chatDetailOpen.current = layout() === "stacked";
       refreshChatBar();
       syncWatch();
       redrawOpenPanel();
@@ -484,19 +495,26 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     sendChat,
     selectNotice: (id) => {
       selectedNotice.current = id;
-      noticeDetailOpen.current = id !== null && isNarrow();
+      noticeDetailOpen.current = id !== null && layout() !== "split";
       redrawOpenPanel();
     },
     closeDetail: () => {
       noticeDetailOpen.current = false;
       redrawOpenPanel();
     },
-    closeChatDetail: () => redrawOpenPanel(),
-    openSettings: () => redrawOpenPanel(),
+    closeChatDetail: () => {
+      chatDetailOpen.current = false;
+      redrawOpenPanel();
+    },
+    openSettings: (tab) => {
+      settingsTab.current = tab;
+      void openFromLauncher("settings");
+    },
   };
 
-  const contentOf = (panel: PanelId): LocalPanelContent =>
-    isOrcaPanel(panel)
+  const contentOf = (panel: PanelId): LocalPanelContent => {
+    if (panel === "chat" && wide() && link.current !== "connected") return { heading: null, body: renderChatOffline(orcaActions) };
+    return isOrcaPanel(panel)
       ? {
           heading: null,
           body: renderOrcaPanel(
@@ -504,8 +522,8 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
             {
               store: store.current,
               selectedChatId: selectedChat.current,
-              layout: isNarrow() ? "sheet" : "split",
-              chatDetailOpen: false,
+              layout: layout(),
+              chatDetailOpen: chatDetailOpen.current,
               selectedNoticeId: selectedNotice.current,
               noticeDetailOpen: noticeDetailOpen.current,
               canOpenOrca: platform.capabilities().openOrcaApp,
@@ -527,7 +545,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
             models: { catalog: session.catalog(), active: session.active(), reloading: session.reloading() },
             canOpenModelsFolder: platform.capabilities().openModelsFolder,
             canHideWindow: platform.capabilities().windowControl,
-            layout: isNarrow() ? "sheet" : "split",
+            layout: layout(),
             selectedNewsId: selectedNews.current,
             newsDetailOpen: newsDetailOpen.current,
             settingsTab: settingsTab.current,
@@ -541,6 +559,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
           },
           localActions,
         );
+  };
 
   const isComposing = (): boolean => {
     const field = composing.current;
@@ -551,11 +570,13 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     redrawDeferred.current = false;
     staleDrafts.current = new Set();
     const content = contentOf(panel);
-    shell.openPanel(panel, content.body, content.heading);
+    shell.openPanel(panel, content.body, content.heading, wide() ? pane.slot : null);
+    paneTab.current = panel;
     const frame = panelFrame();
     if (kept !== null && frame !== null) restorePanelState(frame, kept);
     if (panel === "settings" && frame !== null) syncSettingsPanel(frame);
     syncWatch();
+    syncPane();
   };
 
   const redrawOpenPanel = (): void => {
@@ -686,22 +707,56 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
 
   const locked = (): boolean => LOCKED_CONNECTIONS.includes(connection.current);
 
-  const canOpen = (panel: PanelId): boolean => !locked() && (!isOrcaPanel(panel) || link.current === "connected");
+  const canOpen = (panel: PanelId): boolean =>
+    !locked() && (!isOrcaPanel(panel) || link.current === "connected" || (wide() && panel === "chat"));
+
+  const paneTabs = (): readonly PanelId[] =>
+    link.current === "connected" ? PANE_TAB_IDS : PANE_TAB_IDS.filter((panel) => panel !== "notices" && panel !== "tasks");
+
+  const syncPane = (): void => {
+    deps.hudRoot.ownerDocument.documentElement.setAttribute(PANE_STATE.attribute, paneCollapsed.current ? PANE_STATE.closed : PANE_STATE.open);
+    pane.setOpen(!paneCollapsed.current);
+    pane.setTabs({ tabs: paneTabs(), selected: wide() ? shell.openedPanel() : null, locked: locked() });
+    shell.setWidth(stageWidth());
+  };
+
+  const showPaneTab = (): void => {
+    if (!wide() || paneCollapsed.current || shell.openedPanel() !== null) return;
+    const panel = canOpen(paneTab.current) ? paneTab.current : "news";
+    draw(panel, null);
+    if (panel === "news") void refreshNews();
+    if (panel === "notices" && unreadNotices(store.current) > 0) mutate({ op: "notice.read-all" });
+  };
+
+  const togglePane = (): void => {
+    if (paneCollapsed.current) {
+      paneCollapsed.current = false;
+      showPaneTab();
+      syncPane();
+      return;
+    }
+    paneCollapsed.current = true;
+    shell.closePanel();
+    syncPane();
+  };
 
   const openFromLauncher = async (panel: PanelId): Promise<void> => {
     if (!canOpen(panel)) return;
     openTicket.current += 1;
     const mine = openTicket.current;
+    if (shell.openedPanel() === panel && wide()) return;
     if (shell.openedPanel() === panel) {
       shell.closePanel();
       return;
     }
     await prepare(panel);
     if (mine !== openTicket.current || !canOpen(panel)) return;
+    paneCollapsed.current = false;
     widget.closePopover();
     ttsConsent.current = false;
     newsDetailOpen.current = false;
     noticeDetailOpen.current = false;
+    chatDetailOpen.current = false;
     connectionSaveFailure.current = null;
     resetPostal();
     resetVoiceTest();
@@ -769,6 +824,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     refreshChatBar();
     itemStack.render(next.orca, link.current);
     launcher.setBadge(unreadNotices(next));
+    pane.setBadge(unreadNotices(next));
     presence.updateTray(next, link.current);
     void redrawForStore(mcpSettingsChanged(previous, next));
   };
@@ -780,10 +836,24 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     launcher.setLink(state);
     refreshChatBar();
     itemStack.render(store.current.orca, state);
-    const opened = shell.openedPanel();
-    if (state === "disconnected" && opened !== null && isOrcaPanel(opened)) shell.closePanel();
-    if (opened === "todo") void redrawForStore(false);
+    followLink(state, shell.openedPanel());
+    syncPane();
+    if (shell.openedPanel() === "todo") void redrawForStore(false);
     syncWatch();
+  };
+
+  const followLink = (state: OrcaLinkState, opened: PanelId | null): void => {
+    if (opened === null || !isOrcaPanel(opened)) return;
+    if (!wide() && state === "disconnected") {
+      shell.closePanel();
+      return;
+    }
+    if (!wide()) return;
+    if (state === "disconnected" && opened !== "chat") {
+      draw("chat", null);
+      return;
+    }
+    if (opened === "chat") redrawOpenPanel();
   };
 
   const syncWeatherVisibility = (): void => {
@@ -817,6 +887,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     launcher.close();
     widget.closePopover();
     settingsTab.current = "connection";
+    paneCollapsed.current = false;
     draw("settings", null);
   };
 
@@ -921,6 +992,17 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     },
   });
   shell.onPanelClosed(holdConnectionTab);
+  shell.onPanelClosed(() => {
+    if (wide() && !paneCollapsed.current) showPaneTab();
+  });
+
+  const pane = createWorkspacePane(deps.hudRoot, {
+    onSelect: (panel) => {
+      void openFromLauncher(panel);
+    },
+    onToggle: togglePane,
+  });
+  window.addEventListener("resize", syncPane);
 
   const chatBar = createChatBar(deps.hudRoot, {
     onSend: orcaActions.sendChat,
@@ -932,6 +1014,12 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     refreshChatBar();
     applyInsets();
     redrawOpenPanel();
+    showPaneTab();
+    syncPane();
+  });
+  splitQuery?.addEventListener("change", () => {
+    redrawOpenPanel();
+    syncPane();
   });
 
   const itemStack = createItemStack(deps.hudRoot, {
@@ -980,5 +1068,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   deps.hudRoot.ownerDocument.addEventListener("visibilitychange", syncWeatherVisibility);
   hudReady.current = true;
   applyStore(store.current);
+  showPaneTab();
+  syncPane();
   await applyConnection();
 };
