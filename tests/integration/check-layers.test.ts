@@ -49,7 +49,6 @@ describe("層の向きと import の検査", () => {
         'import { join } from "path";',
         'import { z } from "zod";',
         'import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";',
-        'import { app } from "electron";',
         'import { clock } from "../../shared/clock";',
       ],
       "scripts/other.ts": ["export const other = 1;"],
@@ -175,7 +174,7 @@ describe("層の向きと import の検査", () => {
   it("g-layers: 層ごとの外部ライブラリに無い import は exit 1", () => {
     const externalRoot = makeRoot({
       "src/shared/clock.ts": ['import { z } from "zod";', 'import { readFileSync } from "node:fs";'],
-      "scripts/tool.ts": ['import { app } from "electron";', 'import { Database } from "bun:sqlite";'],
+      "scripts/tool.ts": ['import { Hono } from "hono";', 'import { Database } from "bun:sqlite";'],
     });
 
     const result = run(externalRoot);
@@ -185,6 +184,19 @@ describe("層の向きと import の検査", () => {
     expect(result.output).toContain("src/shared/clock.ts:2");
     expect(result.output).toContain("scripts/tool.ts:1");
     expect(result.output).toContain("scripts/tool.ts:2");
+  });
+
+  it("tl-type-only: renderer.bridge は main.http を import type で読めて、値の import は「型だけ読める」を出して exit 1", () => {
+    const base = { "src/main/http/y.ts": ["export type A = { readonly id: string };"] };
+    const typeOnlyRun = run(
+      makeRoot({ ...base, "src/renderer/bridge/x.ts": ['import type { A } from "../../main/http/y";'] }),
+    );
+    const valueRun = run(makeRoot({ ...base, "src/renderer/bridge/x.ts": ['import { A } from "../../main/http/y";'] }));
+
+    expect(typeOnlyRun.exitCode).toBe(0);
+    expect(valueRun.exitCode).toBe(1);
+    expect(valueRun.output).toContain("src/renderer/bridge/x.ts:1");
+    expect(valueRun.output).toContain("型だけ読める");
   });
 
   it.each([

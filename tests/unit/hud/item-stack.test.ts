@@ -34,7 +34,7 @@ const question = (patch: Partial<OrcaQuestion> & Pick<OrcaQuestion, "id">): Orca
 const mount = () => {
   const root = document.createElement("div");
   document.body.replaceChildren(root);
-  const stack = createItemStack(root, { answer: () => Promise.resolve(true), openOrca: () => undefined });
+  const stack = createItemStack(root, { answer: () => Promise.resolve(true), openOrca: () => undefined, canOpenOrca: true });
   const render = (next: Partial<OrcaData>): void => {
     stack.render({ ...EMPTY_ORCA, ...next }, "connected");
   };
@@ -182,6 +182,7 @@ const mountAnswering = (answer: (questionId: string, selected: readonly number[]
       return answer(questionId, selected, text);
     },
     openOrca: () => undefined,
+    canOpenOrca: true,
   });
   stack.render(
     { ...EMPTY_ORCA, items: [item(7, "確認", "needs-you")], questions: [question({ id: ASKED, itemNumber: 7, allowFreeText: true })] },
@@ -412,6 +413,7 @@ describe("item スタックの高さの通知", () => {
     const stack = createItemStack(root, {
       answer: () => Promise.resolve(true),
       openOrca: () => undefined,
+      canOpenOrca: true,
       onHeight: (px) => {
         heights.push(px);
       },

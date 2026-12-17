@@ -1,8 +1,5 @@
-import { createServer } from "node:http";
-import type { IncomingMessage, ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import {
@@ -20,20 +17,14 @@ import {
 } from "../../contract/types";
 import type { Clock, Logger, McpFailure, McpToolFailure, McpToolInputs, McpToolName, McpToolOutputs, Result } from "../../contract/types";
 import { APP_DISPLAY_NAME } from "../../shared/app-identity";
-import { tokenMatches } from "./mcp-token";
 
-type McpHttpServerDeps = {
-  token(): string;
+export type McpHandlerDeps = {
   handlers: Readonly<{ [K in McpToolName]: (input: McpToolInputs[K]) => Promise<Result<McpToolOutputs[K], McpToolFailure>> }>;
-  onAuthorized(): void;
+  onAuthorized: () => void;
   clock: Clock;
   logger: Logger;
   limits: { maxCallsPerMinute: number; maxBodyBytes: number };
 };
-
-type McpHttpServer = { start(port: number): Promise<Result<true, "mcp-port-in-use">>; stop(): Promise<void> };
-
-type ParsedBody = Parameters<StreamableHTTPServerTransport["handleRequest"]>[2];
 
 type ToolRunner = <K extends McpToolName>(name: K) => (input: McpToolInputs[K]) => Promise<CallToolResult>;
 
@@ -187,45 +178,14 @@ const registerTools = (server: McpServer, run: ToolRunner): void => {
   server.registerTool("ack_outbox", { description: TOOL_DESCRIPTIONS.ack_outbox, inputSchema: INPUT_SHAPES.ack_outbox }, run("ack_outbox"));
 };
 
-const rejectEmpty = (res: ServerResponse, status: number, headers: Readonly<Record<string, string>> = {}): void => {
-  res.writeHead(status, headers);
-  res.end();
-};
-
-const rejectWith = (res: ServerResponse, status: number, code: McpFailure, headers: Readonly<Record<string, string>> = {}): void => {
-  res.writeHead(status, { ...JSON_HEADERS, ...headers });
-  res.end(JSON.stringify({ code }));
-};
-
-const boundPort = (address: AddressInfo | string | null): number => (typeof address === "object" && address !== null ? address.port : 0);
-
-const rejectTooLarge = (res: ServerResponse, maxBytes: number): void => {
-  res.writeHead(413, JSON_HEADERS);
-  res.end(
-    JSON.stringify({
-      jsonrpc: "2.0",
-      error: { code: -32000, message: `Payload Too Large: Request body must not exceed ${maxBytes} bytes` },
-      id: null,
-    }),
-  );
-};
+const tooLargeBody = (maxBytes: number): string =>
+  JSON.stringify({
+    jsonrpc: "2.0",
+    error: { code: -32000, message: `Payload Too Large: Request body must not exceed ${maxBytes} bytes` },
+    id: null,
+  });
 
 type BodyRead = { readonly tooLarge: true } | { readonly tooLarge: false; readonly text: string };
-
-const readBody = (req: IncomingMessage, maxBytes: number): Promise<BodyRead> =>
-  new Promise((resolve, reject) => {
-    if (Number(req.headers["content-length"]) > maxBytes) return resolve({ tooLarge: true });
-    const chunks: Buffer[] = [];
-    const received = { current: 0 };
-    req.on("data", (chunk: Buffer) => {
-      received.current += chunk.byteLength;
-      if (received.current > maxBytes) return resolve({ tooLarge: true });
-      chunks.push(chunk);
-    });
-    req.once("end", () => resolve({ tooLarge: false, text: new TextDecoder().decode(Buffer.concat(chunks)) }));
-    req.once("error", reject);
-    req.once("close", () => reject(new Error("request closed before the body ended")));
-  });
 
 const parseJson = (text: string) => {
   try {
@@ -238,18 +198,21 @@ const parseJson = (text: string) => {
 const callCount = (body: ReturnType<typeof parseJson>): number =>
   body.ok && Array.isArray(body.value) ? Math.max(1, body.value.length) : 1;
 
-export const createMcpHttpServer = (deps: McpHttpServerDeps): McpHttpServer => {
+const createRateWindow = (deps: McpHandlerDeps): ((calls: number) => boolean) => {
   const recentCalls: { current: readonly number[] } = { current: [] };
-
-  const withinRate = (calls: number): boolean => {
+  return (calls) => {
     const now = deps.clock.now();
     const recent = recentCalls.current.filter((at) => now - at < MINUTE_MS);
     const allowed = recent.length + calls <= deps.limits.maxCallsPerMinute;
     recentCalls.current = allowed ? [...recent, ...Array.from({ length: calls }, () => now)] : recent;
     return allowed;
   };
+};
 
-  const runTool: ToolRunner = (name) => async (input) => {
+const createToolRunner =
+  (deps: McpHandlerDeps): ToolRunner =>
+  (name) =>
+  async (input) => {
     deps.logger.info("mcp-tool-called", { tool: name });
     const result = await deps.handlers[name](input);
     if (result.ok) return { content: [{ type: "text", text: JSON.stringify(result.value) }] };
@@ -257,75 +220,56 @@ export const createMcpHttpServer = (deps: McpHttpServerDeps): McpHttpServer => {
     return { isError: true, content: [{ type: "text", text: JSON.stringify({ code: result.code }) }] };
   };
 
-  const serveTools = async (req: IncomingMessage, res: ServerResponse, parsedBody: ParsedBody): Promise<void> => {
-    const server = new McpServer({ name: APP_DISPLAY_NAME, version: SERVER_VERSION });
-    registerTools(server, runTool);
-    const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
-    res.on("close", () => {
-      server.close().catch(() => undefined);
-    });
-    await server.connect(transport);
-    await transport.handleRequest(req, res, parsedBody);
-  };
+const readWebBody = async (request: Request, maxBytes: number): Promise<BodyRead> => {
+  if (Number(request.headers.get("content-length")) > maxBytes) return { tooLarge: true };
+  const reader = request.body?.getReader();
+  if (reader === undefined) return { tooLarge: false, text: "" };
+  const chunks: Uint8Array[] = [];
+  const received = { current: 0 };
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    received.current += value.byteLength;
+    if (received.current > maxBytes) {
+      await reader.cancel();
+      return { tooLarge: true };
+    }
+    chunks.push(value);
+  }
+  return { tooLarge: false, text: new TextDecoder().decode(Buffer.concat(chunks)) };
+};
 
-  const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const port = boundPort(httpServer.address());
+const jsonResponse = (status: number, body: string, headers: Readonly<Record<string, string>> = {}): Response =>
+  new Response(body, { status, headers: { ...JSON_HEADERS, ...headers } });
+
+export const createMcpHandler = (deps: McpHandlerDeps): ((request: Request) => Promise<Response>) => {
+  const withinRate = createRateWindow(deps);
+  const runTool = createToolRunner(deps);
+
+  return async (request) => {
     try {
-      if ((req.url ?? "").split("?")[0] !== MCP.path) return rejectEmpty(res, 404);
-      if (req.headers.host !== `127.0.0.1:${port}` && req.headers.host !== `localhost:${port}`) return rejectEmpty(res, 403);
-      if (!tokenMatches(req.headers.authorization, deps.token())) {
-        deps.logger.error("mcp-rejected", { code: "mcp-unauthorized" });
-        return rejectWith(res, 401, "mcp-unauthorized", { "www-authenticate": "Bearer" });
-      }
-      if (req.method !== "POST") return rejectEmpty(res, 405, { allow: "POST" });
+      if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
       deps.onAuthorized();
-      const read = await readBody(req, deps.limits.maxBodyBytes);
+      const read = await readWebBody(request, deps.limits.maxBodyBytes);
       if (read.tooLarge) {
         deps.logger.error("mcp-rejected", { code: "mcp-body-too-large" });
-        return rejectTooLarge(res, deps.limits.maxBodyBytes);
+        return jsonResponse(413, tooLargeBody(deps.limits.maxBodyBytes));
       }
       const body = parseJson(read.text);
       if (!withinRate(callCount(body))) {
         deps.logger.error("mcp-rejected", { code: "mcp-rate-limited" });
-        return rejectWith(res, 429, "mcp-rate-limited");
+        return jsonResponse(429, JSON.stringify({ code: "mcp-rate-limited" satisfies McpFailure }));
       }
-      await serveTools(req, res, body.ok ? body.value : read.text);
+      const server = new McpServer({ name: APP_DISPLAY_NAME, version: SERVER_VERSION });
+      registerTools(server, runTool);
+      const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
+      await server.connect(transport);
+      const response = await transport.handleRequest(request, { parsedBody: body.ok ? body.value : read.text });
+      await server.close();
+      return response;
     } catch {
       deps.logger.error("mcp-request-failed", {});
-      if (res.headersSent) {
-        res.end();
-        return;
-      }
-      rejectEmpty(res, 500);
+      return new Response(null, { status: 500 });
     }
-  };
-
-  const httpServer = createServer((req, res) => {
-    void handle(req, res);
-  });
-  httpServer.on("error", () => {
-    if (httpServer.listening) deps.logger.error("mcp-server-error", {});
-  });
-
-  return {
-    start: (port) =>
-      new Promise((resolve) => {
-        const onError = (): void => {
-          deps.logger.error("mcp-port-in-use", { code: "mcp-port-in-use" });
-          resolve({ ok: false, code: "mcp-port-in-use" });
-        };
-        httpServer.once("error", onError);
-        httpServer.listen(port, MCP.host, () => {
-          httpServer.off("error", onError);
-          deps.logger.info("mcp-listening", {});
-          resolve({ ok: true, value: true });
-        });
-      }),
-    stop: () =>
-      new Promise((resolve) => {
-        if (!httpServer.listening) return resolve();
-        httpServer.close(() => resolve());
-        httpServer.closeAllConnections();
-      }),
   };
 };

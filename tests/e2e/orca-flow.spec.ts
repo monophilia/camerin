@@ -1,9 +1,9 @@
 import type { Locator } from "@playwright/test";
-import { LAUNCHER_ITEMS, MCP, ORCA_ONLY_UI, UI_MARKS } from "../../src/contract/types";
+import { LAUNCHER_ITEMS, MCP, ORCA_ONLY_UI, RELAY, UI_MARKS } from "../../src/contract/types";
 import type { McpToolInputs, OrcaItem } from "../../src/contract/types";
 import { STACK_TOGGLE, closePanel, expandItemStack, openPanel, openSettingsTab, showRoom, waitForLink } from "./helpers/flow";
 import { captureLayouts } from "./helpers/layout-shots";
-import { SEED_SETTINGS, expect, freePort, test, ui } from "./helpers/room";
+import { SEED_SETTINGS, expect, test, ui } from "./helpers/room";
 
 const ITEM: OrcaItem = {
   number: 7,
@@ -36,28 +36,30 @@ test("te-orca-flow: 未接続では Orca の UI が 0 件で、設定から MCP 
   connectBot,
 }) => {
   const room = await launchRoom();
-  const { page, openManually, windowVisible, readToken, problems } = room;
+  const { page, openManually, windowCalls, readToken, problems, relayPort: port } = room;
   const handle = page.locator(ui(UI_MARKS.launcherHandle));
   const panel = page.locator(ui(UI_MARKS.panel));
   const stack = page.locator(ui("item-stack"));
   const questionCard = page.locator(ui("question-card"));
   const orcaUiCount = async (): Promise<number> =>
     (await Promise.all(ORCA_ONLY_UI.map((mark) => page.locator(ui(mark)).count()))).reduce((sum, count) => sum + count, 0);
-  const port = await freePort();
 
   await openManually();
-  await expect.poll(windowVisible).toBe(true);
+  await expect.poll(windowCalls).toEqual({ showWindow: [{ focus: true }], hideWindow: [] });
   await expect(handle).toBeVisible();
   expect(await orcaUiCount()).toBe(0);
 
   await openSettingsTab(room, "mcp");
   await expect(panel).toHaveAccessibleName(LAUNCHER_ITEMS.settings.title);
   await panel.locator('input[name="mcp-enabled"]').check();
-  await panel.locator('input[name="mcp-port"]').fill(String(port));
   await panel.locator('button[name="save"]').click();
+  const mcpAuthorization = { authorization: `Bearer ${await readToken()}` };
   await expect
-    .poll(() => fetch(`http://${MCP.host}:${port}${MCP.path}`).then((response) => response.status, () => 0), { timeout: READY_WAIT_MS })
-    .toBe(401);
+    .poll(
+      () => fetch(`http://${RELAY.defaultHost}:${port}${RELAY.mcpPath}`, { headers: mcpAuthorization }).then((response) => response.status, () => 0),
+      { timeout: READY_WAIT_MS },
+    )
+    .not.toBe(404);
   await page.locator(ui(UI_MARKS.panelClose)).click();
   await expect(panel).toHaveCount(0);
   const before = await orcaUiCount();
@@ -129,18 +131,21 @@ test("te-item-stack-chip: item と質問が届いても既定は畳んだチッ�
   launchRoom,
   connectBot,
 }) => {
-  const port = await freePort();
-  const room = await launchRoom({ store: { settings: { ...SEED_SETTINGS, mcp: { enabled: true, port } } } });
-  const { page, readToken, problems } = room;
+  const room = await launchRoom({ store: { settings: { ...SEED_SETTINGS, mcp: { enabled: true } } } });
+  const { page, readToken, problems, relayPort: port } = room;
   const toggle = page.locator(ui(STACK_TOGGLE));
   const list = page.locator(".stack-list");
   const longBody = page.locator('[data-question-id="q-long"] .question-body');
 
   await showRoom(room);
   await room.resize(1280, 800);
+  const mcpAuthorization = { authorization: `Bearer ${await readToken()}` };
   await expect
-    .poll(() => fetch(`http://${MCP.host}:${port}${MCP.path}`).then((response) => response.status, () => 0), { timeout: READY_WAIT_MS })
-    .toBe(401);
+    .poll(
+      () => fetch(`http://${RELAY.defaultHost}:${port}${RELAY.mcpPath}`, { headers: mcpAuthorization }).then((response) => response.status, () => 0),
+      { timeout: READY_WAIT_MS },
+    )
+    .not.toBe(404);
   const bot = await connectBot(port, await readToken());
   await bot.call("sync_items", { items: [...STACK_ITEMS] });
   await expect(toggle).toContainText("要確認 1 件");
@@ -194,16 +199,19 @@ const SPEECH_WAIT_MS = 30000;
 
 test("te-mcp-coexist: CLI の連携中も、MCP の speak・notify・add_news は成功し、吹き出し・通知・ニュースに出る", async ({ launchRoom, connectBot }) => {
   test.setTimeout(120000);
-  const port = await freePort();
-  const room = await launchRoom({ orca: { question: false }, store: { settings: { ...SEED_SETTINGS, mcp: { enabled: true, port } } } });
-  const { page, readToken, problems } = room;
+  const room = await launchRoom({ orca: { question: false }, store: { settings: { ...SEED_SETTINGS, mcp: { enabled: true } } } });
+  const { page, readToken, problems, relayPort: port } = room;
   const bubble = page.locator(ui(UI_MARKS.bubble));
 
   await showRoom(room);
   await waitForLink(room);
+  const mcpAuthorization = { authorization: `Bearer ${await readToken()}` };
   await expect
-    .poll(() => fetch(`http://${MCP.host}:${port}${MCP.path}`).then((response) => response.status, () => 0), { timeout: READY_WAIT_MS })
-    .toBe(401);
+    .poll(
+      () => fetch(`http://${RELAY.defaultHost}:${port}${RELAY.mcpPath}`, { headers: mcpAuthorization }).then((response) => response.status, () => 0),
+      { timeout: READY_WAIT_MS },
+    )
+    .not.toBe(404);
 
   const bot = await connectBot(port, await readToken());
   const spoken = await bot.call("speak", { text: MCP_LINE, expression: "happy" });

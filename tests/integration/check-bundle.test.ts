@@ -1,11 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 
 const scriptPath = fileURLToPath(new URL("../../scripts/check-bundle.ts", import.meta.url));
+const srcPath = fileURLToPath(new URL("../../src", import.meta.url));
 
 const tempDirs: string[] = [];
 
@@ -22,10 +23,20 @@ const makeDir = (files: Readonly<Record<string, string>>): string => {
 const sourceMap = (sources: readonly string[]): string =>
   JSON.stringify({ version: 3, file: "index.js", sources, mappings: "" });
 
-const run = (dir: string) => {
-  const result = spawnSync("bun", [scriptPath, "--dir", dir], { encoding: "utf8" });
+const runScript = (script: string, args: readonly string[]) => {
+  const result = spawnSync("bun", [script, ...args], { encoding: "utf8" });
   const output = `${result.stdout}${result.stderr}`;
   return { exitCode: result.status, output, lines: output.split("\n").filter((line) => line !== "") };
+};
+
+const run = (dir: string) => runScript(scriptPath, ["--dir", dir]);
+
+const makeProject = (files: Readonly<Record<string, string>>): string => {
+  const root = makeDir(files);
+  mkdirSync(join(root, "scripts"));
+  copyFileSync(scriptPath, join(root, "scripts", "check-bundle.ts"));
+  symlinkSync(srcPath, join(root, "src"));
+  return root;
 };
 
 afterAll(() => {
@@ -71,5 +82,17 @@ describe("バンドルに入れない部品の検査", () => {
     const noMapDir = makeDir({ "assets/index.js": "console.log(1);" });
 
     expect(run(noMapDir).exitCode).toBe(1);
+  });
+
+  it("ts-bundle-default-dir: --dir を省くと、vite の出力の dist/renderer を検査する", () => {
+    const root = makeProject({
+      "dist/renderer/bundle/index.js": "console.log(1);",
+      "dist/renderer/bundle/index.js.map": sourceMap(["../../../src/renderer/app/main.ts"]),
+    });
+
+    const result = runScript(join(root, "scripts", "check-bundle.ts"), []);
+
+    expect(result.lines).toEqual([]);
+    expect(result.exitCode).toBe(0);
   });
 });

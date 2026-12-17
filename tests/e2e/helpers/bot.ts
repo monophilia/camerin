@@ -1,6 +1,6 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { MCP } from "../../../src/contract/types";
+import { RELAY } from "../../../src/contract/types";
 import type { McpToolInputs, McpToolName, McpToolOutputs } from "../../../src/contract/types";
 
 export type Bot = {
@@ -12,7 +12,7 @@ const CLIENT_INFO = { name: "character-room-e2e-bot", version: "1.0.0" } as cons
 
 export const connectBot = async (port: number, token: string): Promise<Bot> => {
   const client = new Client(CLIENT_INFO);
-  const transport = new StreamableHTTPClientTransport(new URL(`http://${MCP.host}:${port}${MCP.path}`), {
+  const transport = new StreamableHTTPClientTransport(new URL(`http://${RELAY.defaultHost}:${port}${RELAY.mcpPath}`), {
     requestInit: { headers: { authorization: `Bearer ${token}` } },
   });
   await client.connect(transport);

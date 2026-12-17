@@ -1,4 +1,4 @@
-import { HUD_LAYOUT, LAUNCHER_ITEMS, UI_ATTRIBUTE, UI_MARKS, UI_MESSAGES } from "../../contract/types";
+import { HUD_LAYOUT, LAUNCHER_ITEMS, LIST_PANEL_IDS, SPLIT_PANEL_IDS, UI_ATTRIBUTE, UI_MARKS, UI_MESSAGES } from "../../contract/types";
 import type { PanelId } from "../../contract/types";
 import { createIcon } from "./icons";
 
@@ -33,6 +33,8 @@ const classedElement = (doc: Document, className: string): HTMLElement => {
 const setText = (element: HTMLElement, text: string): void => {
   if (element.textContent !== text) element.replaceChildren(element.ownerDocument.createTextNode(text));
 };
+
+const isListedIn = (ids: readonly PanelId[], panel: PanelId): boolean => ids.includes(panel);
 
 type OpenedPanel = { readonly panel: PanelId; readonly frame: HTMLElement; readonly backdrop: HTMLElement };
 
@@ -115,6 +117,9 @@ export const createHudShell = (root: HTMLElement, clock: () => Date) => {
     const frame = markedElement(doc, "section", UI_MARKS.panel);
     frame.setAttribute("role", "dialog");
     frame.setAttribute("aria-label", title);
+    frame.setAttribute("data-panel", panel);
+    if (isListedIn(LIST_PANEL_IDS, panel)) frame.setAttribute("data-list", "true");
+    if (isListedIn(SPLIT_PANEL_IDS, panel)) frame.setAttribute("data-split", "true");
 
     const heading = custom ?? titleHeading(title);
     const closeButton = markedElement(doc, "button", UI_MARKS.panelClose);

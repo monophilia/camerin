@@ -183,9 +183,25 @@ describe("createOrcaCli", () => {
     const sent = await cli.sendChat("c1", 'a "b" $(c)');
     const [recorded] = await fake.calls();
 
-    expect(recorded).toEqual({ argv: ["agent", "send", "orca_session_id:c1", '--text=a "b" $(c)', "--json"], envKeys: ["HOME", "LANG", "PATH"] });
+    expect(recorded).toEqual({ argv: ["agent", "send", "orca_session_id:c1", '--text=a "b" $(c)', "--json"], envKeys: ["HOME", "LANG", "PATH"], env: {} });
     expect(sent).toEqual({ ok: true, value: true });
     expect(await fake.sent()).toEqual([{ sessionId: "c1", text: 'a "b" $(c)' }]);
+  });
+
+  it("ti-orca-env: 親の環境の ORCA_ENVIRONMENT・ORCA_PAIRING_CODE は子プロセスへ値のまま渡り、SECRET_X は渡らない", async () => {
+    const fake = await createFakeOrca();
+    const cli = createOrcaCli({
+      binPath: () => fake.binPath,
+      env: { ...ENV, ORCA_ENVIRONMENT: "home-lab", ORCA_PAIRING_CODE: "123456", SECRET_X: "must-not-reach-the-child" },
+    });
+
+    await cli.listBots();
+    const [recorded] = await fake.calls();
+    const env = recorded?.env ?? {};
+
+    expect(env.ORCA_PAIRING_CODE).toBe("123456");
+    expect(env).toEqual({ ORCA_ENVIRONMENT: "home-lab", ORCA_PAIRING_CODE: "123456" });
+    expect(recorded?.envKeys).toEqual(["HOME", "LANG", "ORCA_ENVIRONMENT", "ORCA_PAIRING_CODE", "PATH"]);
   });
 
   it("ti-cli-args: 送った本文は会話に user の行として入り、直後の読み取りで返事まで読める", async () => {
@@ -275,7 +291,7 @@ describe("createOrcaCli", () => {
 
   it("ti-cli-limits: タイムアウトを過ぎた CLI は orca-cli-timeout、出力の上限を超えた CLI は orca-cli-too-large", async () => {
     const silent = await startCli({ mode: "hang" }, SMALL_LIMITS);
-    const loud = await startCli({ mode: "huge" }, SMALL_LIMITS);
+    const loud = await startCli({ mode: "huge" }, { commandTimeoutMs: 5000, maxStdoutBytes: SMALL_LIMITS.maxStdoutBytes });
 
     const codes = [codeOf(await silent.listBots()), codeOf(await loud.listBots())];
 

@@ -1,4 +1,5 @@
 import {
+  CONNECTION_MODES,
   DEFAULT_MODEL,
   FIELD_CHAR_LIMITS,
   FRAMING_PREFERENCES,
@@ -15,13 +16,16 @@ import {
   UI_MESSAGES,
 } from "../../contract/types";
 import { isHttpsUrl } from "../../shared/https-url";
-import { type Bounds, isWithinBounds, PORT_BOUNDS, STYLE_BOUNDS, VOLUME_BOUNDS } from "../../shared/settings-bounds";
+import { type Bounds, isWithinBounds, STYLE_BOUNDS, VOLUME_BOUNDS } from "../../shared/settings-bounds";
 import { prefectureOf } from "../../shared/weather-place";
+import { dateTimeText } from "./date-time";
 import { todoPanel } from "./panel-todo";
 import type {
   ActiveModel,
+  ConnectionConfig,
+  ConnectionFailure,
+  ConnectionMode,
   FramingPreference,
-  IpcFailure,
   McpInfo,
   McpServerState,
   ModelCatalog,
@@ -33,6 +37,8 @@ import type {
   PanelId,
   PlaceCandidate,
   PostalFailure,
+  RelayConnectionState,
+  RelayFailure,
   Result,
   ScheduleItem,
   Settings,
@@ -49,7 +55,7 @@ import type {
 export type PostalSearch =
   | { readonly phase: "idle" }
   | { readonly phase: "searching" }
-  | { readonly phase: "failed"; readonly code: PostalFailure | IpcFailure }
+  | { readonly phase: "failed"; readonly code: PostalFailure | RelayFailure }
   | { readonly phase: "choose"; readonly candidates: readonly PlaceCandidate[] };
 
 export type VoiceTestState =
@@ -69,8 +75,19 @@ export type LocalPanelView = {
   readonly ttsConsent: boolean;
   readonly postal: PostalSearch;
   readonly models: { readonly catalog: ModelCatalog | null; readonly active: ActiveModel | null; readonly reloading: boolean };
+  readonly canOpenModelsFolder: boolean;
+  readonly canHideWindow: boolean;
+  readonly narrow: boolean;
+  readonly selectedNewsId: string | null;
+  readonly newsDetailOpen: boolean;
   readonly settingsTab: SettingsTabId;
   readonly voiceTest: VoiceTestState;
+  readonly connection: {
+    readonly config: ConnectionConfig | null;
+    readonly state: RelayConnectionState;
+    readonly localSupported: boolean;
+    readonly error: ConnectionFailure | null;
+  };
 };
 
 export type LocalPanelContent = { readonly heading: HTMLElement | null; readonly body: readonly HTMLElement[] };
@@ -91,8 +108,12 @@ export type LocalPanelActions = {
   selectModel(ref: ModelRef): void;
   reloadModels(): void;
   openModelFolder(): void;
+  selectNews(id: string | null): void;
+  reactNews(id: string): void;
+  openNewsLink(url: string): void;
   selectSettingsTab(tab: SettingsTabId): void;
   testVoice(voice: Settings["voice"]): void;
+  saveConnection(config: ConnectionConfig): void;
 };
 
 export type TtsInstallActions = Pick<LocalPanelActions, "ttsInstallStart" | "ttsInstallCancel" | "ttsInstallRemove" | "setTtsConsent">;
@@ -130,7 +151,6 @@ const LABELS = {
   ttsInstallTitle: "Irodori-TTS の導入",
   feedUrl: "RSS の URL",
   mcpEnabled: "MCP サーバーを使う",
-  mcpPort: "ポート",
   mcpUrl: "接続先",
   mcpToken: "トークン",
   reveal: "表示",
@@ -146,11 +166,20 @@ const LABELS = {
   installedPrefix: "導入済み: ",
   save: "保存",
   settingsTabs: "設定の項目",
+  connectionMode: "接続先",
 } as const;
 
 const MESSAGES = { feedNotHttps: "https の URL を入れてください。" } as const;
 
-const TAB_LABELS: Readonly<Record<SettingsTabId, string>> = { weather: "天気", voice: "音声", display: "表示", news: "ニュース", mcp: "MCP", orca: "Orca" };
+const TAB_LABELS: Readonly<Record<SettingsTabId, string>> = {
+  weather: "天気",
+  voice: "音声",
+  display: "表示",
+  news: "ニュース",
+  mcp: "MCP",
+  orca: "Orca",
+  connection: UI_MESSAGES.connectionTab,
+};
 
 const ENGINE_ATTRIBUTE = "data-engine";
 
@@ -166,22 +195,52 @@ const ENGINE_LABELS: Readonly<Record<TtsEngineId, string>> = {
   irodori: UI_MESSAGES.ttsEngineIrodori,
 };
 
-const POSTAL_FAILURE_MESSAGES: Readonly<Record<PostalFailure | IpcFailure, string>> = {
+const POSTAL_FAILURE_MESSAGES: Readonly<Record<PostalFailure | RelayFailure, string>> = {
   "postal-invalid": UI_MESSAGES.postalInvalid,
   "postal-not-found": UI_MESSAGES.postalNotFound,
   "postal-network": UI_MESSAGES.postalFailed,
   "postal-timeout": UI_MESSAGES.postalFailed,
   "postal-too-large": UI_MESSAGES.postalFailed,
   "postal-bad-response": UI_MESSAGES.postalFailed,
-  "ipc-invalid-payload": UI_MESSAGES.postalFailed,
-  "ipc-forbidden-sender": UI_MESSAGES.postalFailed,
+  "relay-unauthorized": UI_MESSAGES.postalFailed,
+  "relay-unreachable": UI_MESSAGES.postalFailed,
+  "relay-bad-response": UI_MESSAGES.postalFailed,
+  "relay-invalid-payload": UI_MESSAGES.postalFailed,
+  "relay-not-configured": UI_MESSAGES.postalFailed,
 };
+
+const CONNECTION_MODE_LABELS: Readonly<Record<ConnectionMode, string>> = {
+  local: UI_MESSAGES.connectionLocal,
+  remote: UI_MESSAGES.connectionRemote,
+};
+
+const CONNECTION_STATE_MESSAGES: Readonly<Record<RelayConnectionState, string>> = {
+  connecting: UI_MESSAGES.connectionStateConnecting,
+  open: UI_MESSAGES.connectionStateOpen,
+  reconnecting: UI_MESSAGES.connectionStateReconnecting,
+  unauthorized: UI_MESSAGES.connectionStateUnauthorized,
+  "not-configured": UI_MESSAGES.connectionStateNotConfigured,
+};
+
+const CONNECTION_FAILURE_MESSAGES: Readonly<Record<ConnectionFailure, string>> = {
+  "connection-invalid-url": UI_MESSAGES.connectionInvalidUrl,
+  "connection-invalid-token": UI_MESSAGES.connectionInvalidToken,
+  "connection-local-unsupported": UI_MESSAGES.connectionLocalUnsupported,
+  "connection-io": UI_MESSAGES.connectionIo,
+  "local-relay-failed": UI_MESSAGES.connectionLocalFailed,
+};
+
+const LOCAL_CONNECTION: ConnectionConfig = { mode: "local", url: "", token: "" };
+
+const CONNECTION_MODE_ATTRIBUTE = "data-connection-mode";
+
+const OUTSIDE_SETTINGS_FORM: readonly SettingsTabId[] = ["weather", "connection"];
 
 const weatherOf = (place: PlaceCandidate): Settings["weather"] => ({ latitude: place.latitude, longitude: place.longitude, cityLabel: place.label });
 
 export type PostalOutcome = { readonly search: PostalSearch; readonly save: Settings["weather"] | null };
 
-export const settlePostal = (result: Result<readonly PlaceCandidate[], PostalFailure | IpcFailure>): PostalOutcome => {
+export const settlePostal = (result: Result<readonly PlaceCandidate[], PostalFailure | RelayFailure>): PostalOutcome => {
   if (!result.ok) return { search: { phase: "failed", code: result.code }, save: null };
   const [first, ...others] = result.value;
   if (first === undefined) return { search: { phase: "failed", code: "postal-not-found" }, save: null };
@@ -210,7 +269,6 @@ const FRAMING_LABELS: Readonly<Record<FramingPreference, string>> = { auto: "自
 const MCP_STATE_LABELS: Readonly<Record<McpServerState, string>> = {
   disabled: "無効",
   listening: "待ち受け中",
-  "port-in-use": "ポートが使用中",
 };
 
 const TOKEN_MASK = "••••••••";
@@ -306,21 +364,65 @@ const schedulePanel = (view: LocalPanelView, actions: LocalPanelActions): readon
   return [form, make("ul", { class: "panel-list" }, rows)];
 };
 
-const newsRow = (item: NewsItem, actions: LocalPanelActions): HTMLElement => {
-  const open = make("button", { type: "button", name: "news-item", class: "news-item" }, [
-    make("span", { class: "news-tag" }, [item.tag]),
-    make("span", { class: "news-title" }, [item.title]),
-  ]);
-  open.addEventListener("click", () => actions.requestSpeech({ kind: "news-reaction", newsId: item.id }));
+const newsRow = (item: NewsItem, selected: NewsItem, actions: LocalPanelActions): HTMLElement => {
+  const open = make(
+    "button",
+    { type: "button", name: "news-item", class: "news-item", "data-news-id": item.id, "aria-pressed": String(item.id === selected.id) },
+    [make("span", { class: "news-tag" }, [item.tag]), make("span", { class: "news-title" }, [item.title])],
+  );
+  open.addEventListener("click", () => actions.selectNews(item.id));
   return make("li", {}, [open]);
 };
 
-const newsPanel = (view: LocalPanelView, actions: LocalPanelActions): readonly HTMLElement[] =>
-  view.store.news.length === 0
-    ? [empty(UI_MESSAGES.newsEmpty)]
-    : [make("ul", { class: "panel-list" }, view.store.news.toReversed().map((item) => newsRow(item, actions)))];
+const publishedText = (publishedAt: string): readonly string[] => {
+  const text = dateTimeText(publishedAt);
+  return text === null ? [] : [text];
+};
 
-const mcpSection = (info: McpInfo, actions: LocalPanelActions, enabled: HTMLInputElement, port: HTMLInputElement): readonly HTMLElement[] => {
+const newsDetail = (item: NewsItem, actions: LocalPanelActions, withBack: boolean): readonly HTMLElement[] => {
+  const back = make("button", { type: "button", class: "split-back", [UI_ATTRIBUTE]: UI_MARKS.splitBack }, [UI_MESSAGES.splitBack]);
+  back.addEventListener("click", () => actions.selectNews(null));
+  const react = make("button", { type: "button", class: "news-react", [UI_ATTRIBUTE]: UI_MARKS.newsReact }, [UI_MESSAGES.newsReact]);
+  react.addEventListener("click", () => actions.reactNews(item.id));
+  const link = item.url;
+  const openLink = make("button", { type: "button", class: "news-open-link", [UI_ATTRIBUTE]: UI_MARKS.newsOpenLink }, [UI_MESSAGES.newsOpenLink]);
+  openLink.addEventListener("click", () => {
+    if (link !== null) actions.openNewsLink(link);
+  });
+  const published = publishedText(item.publishedAt).map((text) => make("time", { class: "news-time", datetime: item.publishedAt }, [text]));
+  const detail = make("article", { class: "news-detail", [UI_ATTRIBUTE]: UI_MARKS.newsDetail }, [
+    make("h3", { class: "news-detail-title" }, [item.title]),
+    make("span", { class: "news-tag" }, [item.tag]),
+    ...published,
+    ...(item.summary === null ? [] : [make("p", { class: "news-summary" }, [item.summary])]),
+    ...(item.reactionText === null ? [] : [make("p", { class: "news-reaction-text" }, [item.reactionText])]),
+  ]);
+  const operations = [react, ...(link !== null && isHttpsUrl(link) ? [openLink] : [])];
+  return [...(withBack ? [back] : []), detail, make("div", { class: "news-actions" }, operations)];
+};
+
+const splitPane = (mark: string, className: string, children: readonly Child[]): HTMLElement =>
+  make("div", { class: className, [UI_ATTRIBUTE]: mark }, children);
+
+const newsPanel = (view: LocalPanelView, actions: LocalPanelActions): readonly HTMLElement[] => {
+  const news = view.store.news.toReversed();
+  const selected = news.find((item) => item.id === view.selectedNewsId) ?? news[0];
+  const list = splitPane(UI_MARKS.splitList, "split-list", [
+    selected === undefined
+      ? empty(UI_MESSAGES.newsEmpty)
+      : make("ul", { class: "panel-list news-list" }, news.map((item) => newsRow(item, selected, actions))),
+  ]);
+  const detail = splitPane(
+    UI_MARKS.splitDetail,
+    "split-detail",
+    selected === undefined ? [empty(UI_MESSAGES.splitEmpty)] : newsDetail(selected, actions, view.narrow),
+  );
+  const detailOnly = view.narrow && view.newsDetailOpen && selected !== undefined;
+  const panes = view.narrow ? (detailOnly ? [detail] : [list]) : [list, detail];
+  return [make("div", { class: "split", "data-detail": String(!view.narrow || detailOnly) }, panes)];
+};
+
+const mcpSection = (info: McpInfo, actions: LocalPanelActions, enabled: HTMLInputElement): readonly HTMLElement[] => {
   const latest = { current: info };
   const state = make("span", { class: "mcp-state" });
   const url = make("code", { class: "mcp-url" });
@@ -362,7 +464,6 @@ const mcpSection = (info: McpInfo, actions: LocalPanelActions, enabled: HTMLInpu
 
   return [
     make("label", { class: "field-inline" }, [enabled, LABELS.mcpEnabled]),
-    labeled(LABELS.mcpPort, port),
     make("p", { class: "mcp-row" }, [make("span", {}, [LABELS.mcpUrl]), state, url]),
     make("p", { class: "mcp-row" }, [make("span", {}, [LABELS.mcpToken]), token]),
     make("div", { class: "mcp-actions" }, [reveal, copy, regenerate]),
@@ -575,7 +676,12 @@ const modelStatusText = (active: ActiveModel | null): string => {
     : `${UI_MESSAGES.modelFallbackStatus}${MODEL_PROBLEM_MESSAGES[active.problem]}`;
 };
 
-const modelSection = (models: LocalPanelView["models"], saved: ModelRef, actions: LocalPanelActions): readonly HTMLElement[] => {
+const modelSection = (
+  models: LocalPanelView["models"],
+  saved: ModelRef,
+  canOpenFolder: boolean,
+  actions: LocalPanelActions,
+): readonly HTMLElement[] => {
   const selectedKey = modelKey(models.catalog === null ? DEFAULT_MODEL : saved);
   const choices = modelChoices(models.catalog, saved);
   const options = choices.map((choice) => {
@@ -602,7 +708,7 @@ const modelSection = (models: LocalPanelView["models"], saved: ModelRef, actions
   const openFolder = make("button", { type: "button", [UI_ATTRIBUTE]: UI_MARKS.modelFolderOpen }, [UI_MESSAGES.modelFolderOpen]);
   openFolder.addEventListener("click", () => actions.openModelFolder());
 
-  return [labeled(UI_MESSAGES.modelLabel, select), status, folder, make("div", { class: "model-actions" }, [reload, openFolder])];
+  return [labeled(UI_MESSAGES.modelLabel, select), status, folder, make("div", { class: "model-actions" }, [reload, ...(canOpenFolder ? [openFolder] : [])])];
 };
 
 const tabMark = (tab: SettingsTabId): string => `${UI_MARKS.settingsTabPrefix}${tab}`;
@@ -636,7 +742,14 @@ const showSettingsTab = (frame: ParentNode, selected: SettingsTabId): void => {
     button?.setAttribute("tabindex", tab === selected ? "0" : "-1");
     frame.querySelector(marked(tabpanelMark(tab)))?.toggleAttribute("hidden", tab !== selected);
   }
-  frame.querySelector('.settings-form button[name="save"]')?.toggleAttribute("hidden", selected === "weather");
+  frame.querySelector('.settings-form button[name="save"]')?.toggleAttribute("hidden", OUTSIDE_SETTINGS_FORM.includes(selected));
+};
+
+const syncConnectionMode = (frame: ParentNode): void => {
+  const mode = frame.querySelector<HTMLSelectElement>(marked(UI_MARKS.connectionMode))?.value ?? null;
+  for (const element of frame.querySelectorAll(`[${CONNECTION_MODE_ATTRIBUTE}]`)) {
+    element.toggleAttribute("hidden", element.getAttribute(CONNECTION_MODE_ATTRIBUTE) !== mode);
+  }
 };
 
 const selectedSettingsTab = (frame: ParentNode): SettingsTabId | null => {
@@ -647,6 +760,7 @@ const selectedSettingsTab = (frame: ParentNode): SettingsTabId | null => {
 export const syncSettingsPanel = (frame: ParentNode): void => {
   const selected = selectedSettingsTab(frame);
   if (selected !== null) showSettingsTab(frame, selected);
+  syncConnectionMode(frame);
   const engine = frame.querySelector<HTMLSelectElement>(marked(UI_MARKS.ttsEngineSelect))?.value ?? null;
   for (const element of frame.querySelectorAll(`[${ENGINE_ATTRIBUTE}]`)) element.toggleAttribute("hidden", element.getAttribute(ENGINE_ATTRIBUTE) !== engine);
   const test = frame.querySelector<HTMLButtonElement>(marked(UI_MARKS.ttsTest));
@@ -703,6 +817,54 @@ const voiceTestText = (state: VoiceTestState): string => {
   }
 };
 
+const connectionStatusText = (connection: LocalPanelView["connection"]): string =>
+  connection.error === null ? CONNECTION_STATE_MESSAGES[connection.state] : CONNECTION_FAILURE_MESSAGES[connection.error];
+
+const forConnectionMode = <T extends HTMLElement>(mode: ConnectionMode, selected: ConnectionMode, element: T): T => {
+  element.setAttribute(CONNECTION_MODE_ATTRIBUTE, mode);
+  element.toggleAttribute("hidden", mode !== selected);
+  return element;
+};
+
+const connectionForm = (connection: LocalPanelView["connection"], actions: LocalPanelActions): HTMLFormElement => {
+  const modes = CONNECTION_MODES.filter((mode) => mode === "remote" || connection.localSupported);
+  const saved = connection.config?.mode ?? "local";
+  const selected = modes.find((mode) => mode === saved) ?? "remote";
+  const mode = make(
+    "select",
+    { name: UI_MARKS.connectionMode, [UI_ATTRIBUTE]: UI_MARKS.connectionMode },
+    modes.map((value) => make("option", value === selected ? { value, selected: "" } : { value }, [CONNECTION_MODE_LABELS[value]])),
+  );
+  const url = make("input", {
+    type: "text",
+    name: UI_MARKS.connectionUrl,
+    [UI_ATTRIBUTE]: UI_MARKS.connectionUrl,
+    inputmode: "url",
+    autocomplete: "off",
+    spellcheck: "false",
+    value: connection.config?.url ?? "",
+  });
+  const token = make("input", { type: "password", name: UI_MARKS.connectionToken, [UI_ATTRIBUTE]: UI_MARKS.connectionToken, autocomplete: "off" });
+  // value 属性に置くと、トークンが DOM の直列化（outerHTML）に残るため、属性でなく入力の値だけに入れる
+  token.setRangeText(connection.config?.token ?? "");
+  const save = make("button", { type: "submit", [UI_ATTRIBUTE]: UI_MARKS.connectionSave }, [UI_MESSAGES.connectionSave]);
+  const status = make("p", { class: "field-hint connection-status", role: "status", [UI_ATTRIBUTE]: UI_MARKS.connectionStatus }, [connectionStatusText(connection)]);
+  const form = make("form", { class: "panel-form connection-form", [UI_ATTRIBUTE]: UI_MARKS.connectionForm, novalidate: "" }, [
+    status,
+    labeled(LABELS.connectionMode, mode),
+    forConnectionMode("remote", selected, labeled(UI_MESSAGES.connectionUrl, url)),
+    forConnectionMode("remote", selected, labeled(UI_MESSAGES.connectionToken, token)),
+    save,
+  ]);
+  mode.addEventListener("change", () => syncConnectionMode(form));
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const picked = modes.find((value) => value === mode.value) ?? selected;
+    actions.saveConnection(picked === "local" ? LOCAL_CONNECTION : { mode: picked, url: url.value.trim(), token: token.value.trim() });
+  });
+  return form;
+};
+
 const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): LocalPanelContent => {
   const current = view.store.settings;
   const voiceEnabled = checkbox(VOICE_ENABLED_FIELD, current.voice.enabled);
@@ -749,7 +911,6 @@ const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): LocalP
     return input;
   });
   const mcpEnabled = checkbox("mcp-enabled", current.mcp.enabled);
-  const mcpPort = make("input", { type: "number", name: "mcp-port", min: String(PORT_BOUNDS.min), max: String(PORT_BOUNDS.max), step: "1", value: String(current.mcp.port) });
   const orcaPath = make("input", { type: "text", name: "orca-app-path", maxlength: String(FIELD_CHAR_LIMITS.appPath), value: current.orca.appPath });
   const botName = make("input", { type: "text", name: "orca-bot-name", maxlength: String(FIELD_CHAR_LIMITS.botName), autocomplete: "off", value: current.orca.botName });
 
@@ -764,7 +925,7 @@ const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): LocalP
     },
     weather: current.weather,
     news: { feedUrls: feeds.map((input) => input.value.trim()).filter((url) => url !== "") },
-    mcp: { enabled: mcpEnabled.checked, port: numberIn(mcpPort.value, PORT_BOUNDS) ?? current.mcp.port },
+    mcp: { enabled: mcpEnabled.checked },
     orca: { appPath: orcaPath.value.trim(), botName: botName.value.trim() },
     display: {
       framing: FRAMING_PREFERENCES.find((preference) => preference === framing.value) ?? current.display.framing,
@@ -787,7 +948,7 @@ const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): LocalP
   engine.addEventListener("change", () => sync(engine));
 
   const save = button("save", LABELS.save, "submit");
-  save.toggleAttribute("hidden", selected === "weather");
+  save.toggleAttribute("hidden", OUTSIDE_SETTINGS_FORM.includes(selected));
   const form = make("form", { class: "panel-form settings-form", novalidate: "" }, [
     tabpanel("voice", selected, [
       make("label", { class: "field-inline" }, [voiceEnabled, LABELS.voiceEnabled]),
@@ -801,9 +962,9 @@ const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): LocalP
       forEngine("irodori", engineNow, hintedField(LABELS.irodoriBinaryPath, irodoriBinary, LABELS.irodoriBinaryHint, [installedLine()])),
       forEngine("irodori", engineNow, hintedField(LABELS.irodoriModelPath, irodoriModel, LABELS.irodoriModelHint, [installedLine()])),
     ]),
-    tabpanel("display", selected, [labeled(LABELS.framing, framing), ...modelSection(view.models, current.display.model, actions)]),
+    tabpanel("display", selected, [labeled(LABELS.framing, framing), ...modelSection(view.models, current.display.model, view.canOpenModelsFolder, actions)]),
     tabpanel("news", selected, feeds),
-    tabpanel("mcp", selected, mcpSection(view.mcp, actions, mcpEnabled, mcpPort)),
+    tabpanel("mcp", selected, mcpSection(view.mcp, actions, mcpEnabled)),
     tabpanel("orca", selected, [
       labeled(LABELS.orcaPath, orcaPath),
       make("label", { class: "field" }, [
@@ -840,7 +1001,12 @@ const settingsPanel = (view: LocalPanelView, actions: LocalPanelActions): LocalP
   hideWindow.addEventListener("click", () => actions.hideWindow());
   return {
     heading: settingsTabs(selected, choose),
-    body: [tabpanel("weather", selected, [placeSection(current, view.postal, actions)]), form, hideWindow],
+    body: [
+      tabpanel("weather", selected, [placeSection(current, view.postal, actions)]),
+      form,
+      tabpanel("connection", selected, [connectionForm(view.connection, actions)]),
+      ...(view.canHideWindow ? [hideWindow] : []),
+    ],
   };
 };
 

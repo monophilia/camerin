@@ -1,22 +1,25 @@
 # アプリアイコン
 
-## 採用したアイコン
+## アプリのアイコン
 
-`AppIcon.icon` が character-room のアプリアイコン。Icon Composer の `.icon` で、Icon Composer で開いて編集する。
+`AppIcon.icon` が Camerin のアプリアイコン。Icon Composer の `.icon` で、Icon Composer で開いて編集する。
 
-候補 A（ラフに忠実）を採用した。水色の丸い体、白い縦長の目、右下に続く濃い青の楕円 2 つ。
+形は候補 A（ラフに忠実）。水色の丸い体、白い縦長の目、右下に続く濃い青の楕円 2 つ。
 
-## 開発時の Dock のアイコン
+## アプリへの反映
 
-`dock-dev.png` は、`pnpm start` の時に Dock に出すアイコン。`candidates/preview/a-sketch-Default.png` の写し。`AppIcon.icon` を編集して `preview/` を書き出し直したら、同じファイルを `dock-dev.png` に写す。
+`AppIcon.icon` を編集したら、リポジトリのルートで `pnpm icons` を流し、`src-tauri/icons/` を作り直す（`manuals/03.scripts.md`）。
 
 ```bash
-cp assets/icon/candidates/preview/a-sketch-Default.png assets/icon/dock-dev.png
+pnpm icons
 ```
+
+- `.app` のアイコンと、`pnpm tauri dev` の時の Dock のアイコンは、どちらも `src-tauri/icons/icon.icns`
+- `.app` に入れるのは `icon.icns` だけ（`manuals/04.mainte.md` の既知の限界）
 
 ## 候補
 
-`candidates/` に、採用しなかった候補の `.icon` が 2 つある。
+`candidates/` に、ほかの候補の `.icon` が 2 つある。
 
 - `b-talk.icon`: 喋る。体そのものを吹き出しにし、青い地に白い体、尖った尾、青い目と口
 - `c-window.icon`: 窓辺。夜の部屋の、明かりのついた窓からキャラクターが顔を出す

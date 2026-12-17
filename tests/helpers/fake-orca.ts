@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -15,6 +15,7 @@ export type FakeOrca = {
   calls(): Promise<readonly FakeCall[]>;
   sent(): Promise<readonly FakeSent[]>;
   readState(): Promise<FakeState>;
+  writeState(state: FakeState): Promise<void>;
 };
 
 type FakeOrcaOptions = { readonly mode?: FakeOrcaMode; readonly state?: FakeState | null };
@@ -74,5 +75,9 @@ export const createFakeOrca = async ({ mode, state }: FakeOrcaOptions = {}): Pro
     calls: () => readList<FakeCall>(join(dir, "calls.json")),
     sent: () => readList<FakeSent>(join(dir, "sent.json")),
     readState: async () => JSON.parse(await readFile(join(dir, "state.json"), "utf8")),
+    writeState: async (next) => {
+      await writeFile(join(dir, "state.next.json"), JSON.stringify(next));
+      await rename(join(dir, "state.next.json"), join(dir, "state.json"));
+    },
   };
 };

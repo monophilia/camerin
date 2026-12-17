@@ -1,4 +1,6 @@
-import { UI_ATTRIBUTE, UI_MESSAGES } from "../../contract/types";
+import { FIELD_CHAR_LIMITS, UI_ATTRIBUTE, UI_MARKS, UI_MESSAGES } from "../../contract/types";
+import { bindChatSend, CHAT_SENDING_ATTRIBUTE } from "./chat-send";
+import { dateTimeText } from "./date-time";
 import type {
   ChatMessage,
   ChatState,
@@ -17,12 +19,20 @@ import type {
 export type OrcaPanelView = {
   readonly store: StoreData;
   readonly selectedChatId: string | null;
+  readonly narrow: boolean;
+  readonly selectedNoticeId: string | null;
+  readonly noticeDetailOpen: boolean;
+  readonly canOpenOrca: boolean;
+  readonly sendingChatIds: ReadonlySet<string>;
 };
 
 export type OrcaPanelActions = {
   mutate(mutation: StoreMutation): void;
   openOrca(): void;
   selectChat(chatId: string): void;
+  sendChat(chatId: string, text: string): Promise<boolean>;
+  selectNotice(id: string | null): void;
+  closeDetail(): void;
 };
 
 type Attributes = Readonly<Record<string, string>>;
@@ -37,6 +47,7 @@ const LABELS = {
   noticesEmpty: "通知はありません。",
   chatsEmpty: "チャットはまだありません。",
   chats: "チャット",
+  message: "メッセージ",
 } as const;
 
 const TASK_STATE_LABELS: Readonly<Record<TaskState, string>> = {
@@ -83,35 +94,74 @@ const empty = (message: string): HTMLElement => make("p", { class: "panel-empty"
 const section = (heading: string, children: readonly Child[]): HTMLElement =>
   make("section", { class: "panel-section" }, [make("h3", {}, [heading]), ...children]);
 
-const openButton = (actions: OrcaPanelActions): HTMLButtonElement => {
+const openButton = (view: OrcaPanelView, actions: OrcaPanelActions): readonly HTMLButtonElement[] => {
+  if (!view.canOpenOrca) return [];
   const element = make("button", { type: "button", [UI_ATTRIBUTE]: OPEN_BUTTON, class: "orca-open" }, [UI_MESSAGES.openOrca]);
   element.addEventListener("click", () => actions.openOrca());
-  return element;
+  return [element];
 };
 
 const outboxState = (state: OutboxState | undefined): readonly HTMLElement[] =>
   state === undefined ? [] : [make("span", { class: "outbox-state", "data-state": state }, [OUTBOX_STATE_LABELS[state]])];
 
-const tasksPanel = (tasks: readonly OrcaTask[], actions: OrcaPanelActions): readonly HTMLElement[] => {
-  const rows = tasks.map((entry) =>
+const tasksPanel = (view: OrcaPanelView, actions: OrcaPanelActions): readonly HTMLElement[] => {
+  const rows = view.store.orca.tasks.map((entry: OrcaTask) =>
     make("li", { class: "task-row", "data-state": entry.state }, [
       make("span", { class: "task-title" }, [entry.title]),
       make("span", { class: "task-state" }, [TASK_STATE_LABELS[entry.state]]),
     ]),
   );
-  return [rows.length === 0 ? empty(LABELS.tasksEmpty) : make("ul", { class: "panel-list" }, rows), openButton(actions)];
+  return [rows.length === 0 ? empty(LABELS.tasksEmpty) : make("ul", { class: "panel-list" }, rows), ...openButton(view, actions)];
 };
 
-const noticeRow = (entry: OrcaNotice): HTMLElement =>
-  make("li", { class: "notice-row", "data-read": String(entry.read), "data-kind": entry.kind }, [
+const noticeRow = (entry: OrcaNotice, selected: OrcaNotice, actions: OrcaPanelActions): HTMLElement => {
+  const select = make("button", {
+    type: "button",
+    class: "notice-select",
+    [UI_ATTRIBUTE]: UI_MARKS.noticeSelect,
+    "data-notice-id": entry.id,
+    "aria-pressed": String(entry.id === selected.id),
+  }, [
     make("span", { class: "notice-kind" }, [NOTICE_KIND_LABELS[entry.kind]]),
     make("span", { class: "notice-title" }, [entry.title]),
-    ...(entry.body === null ? [] : [make("p", { class: "notice-body" }, [entry.body])]),
   ]);
+  select.addEventListener("click", () => actions.selectNotice(entry.id));
+  return make("li", { class: "notice-row", "data-read": String(entry.read), "data-kind": entry.kind }, [select]);
+};
 
-const noticesPanel = (notices: readonly OrcaNotice[], actions: OrcaPanelActions): readonly HTMLElement[] => {
-  const rows = notices.toReversed().map(noticeRow);
-  return [rows.length === 0 ? empty(LABELS.noticesEmpty) : make("ul", { class: "panel-list" }, rows), openButton(actions)];
+const noticeDetail = (entry: OrcaNotice, actions: OrcaPanelActions, withBack: boolean): readonly HTMLElement[] => {
+  const back = make("button", { type: "button", class: "split-back", [UI_ATTRIBUTE]: UI_MARKS.splitBack }, [UI_MESSAGES.splitBack]);
+  back.addEventListener("click", () => actions.closeDetail());
+  const detail = make("article", { class: "notice-detail", [UI_ATTRIBUTE]: UI_MARKS.noticeDetail, "data-kind": entry.kind }, [
+    make("h3", { class: "notice-detail-title" }, [entry.title]),
+    make("span", { class: "notice-kind" }, [NOTICE_KIND_LABELS[entry.kind]]),
+    ...(entry.body === null ? [] : [make("p", { class: "notice-body" }, [entry.body])]),
+    make("time", { class: "notice-time", datetime: entry.createdAt }, [dateTimeText(entry.createdAt) ?? entry.createdAt]),
+    ...(entry.itemNumber === null ? [] : [make("span", { class: "notice-item" }, [`${UI_MESSAGES.noticeItemPrefix}${entry.itemNumber}`])]),
+  ]);
+  return withBack ? [back, detail] : [detail];
+};
+
+const splitPane = (mark: string, className: string, children: readonly Child[]): HTMLElement =>
+  make("div", { class: className, [UI_ATTRIBUTE]: mark }, children);
+
+const noticesPanel = (view: OrcaPanelView, actions: OrcaPanelActions): readonly HTMLElement[] => {
+  const notices = view.store.orca.notices.toReversed();
+  const selected = notices.find((entry) => entry.id === view.selectedNoticeId) ?? notices[0];
+  const list = splitPane(UI_MARKS.splitList, "split-list", [
+    notices.length === 0 || selected === undefined
+      ? empty(LABELS.noticesEmpty)
+      : make("ul", { class: "panel-list notice-list" }, notices.map((entry) => noticeRow(entry, selected, actions))),
+    ...openButton(view, actions),
+  ]);
+  const detail = splitPane(
+    UI_MARKS.splitDetail,
+    "split-detail",
+    selected === undefined ? [empty(UI_MESSAGES.splitEmpty)] : noticeDetail(selected, actions, view.narrow),
+  );
+  const detailOnly = view.narrow && view.noticeDetailOpen && selected !== undefined;
+  const panes = view.narrow ? (detailOnly ? [detail] : [list]) : [list, detail];
+  return [make("div", { class: "split", "data-detail": String(!view.narrow || detailOnly) }, panes)];
 };
 
 const messageTime = (at: string): readonly HTMLElement[] => {
@@ -157,21 +207,62 @@ const chatList = (chats: readonly OrcaChat[], selected: OrcaChat, actions: OrcaP
   return make("ul", { class: "panel-list chat-list" }, rows);
 };
 
+const chatPaneForm = (chat: OrcaChat, sending: boolean, actions: OrcaPanelActions): HTMLFormElement => {
+  const input = make("input", {
+    type: "text",
+    name: UI_MARKS.chatPaneInput,
+    [UI_ATTRIBUTE]: UI_MARKS.chatPaneInput,
+    maxlength: String(FIELD_CHAR_LIMITS.text),
+    autocomplete: "off",
+    placeholder: UI_MESSAGES.chatPlaceholder,
+    "aria-label": LABELS.message,
+  });
+  const button = make("button", { type: "button", [UI_ATTRIBUTE]: UI_MARKS.chatPaneSend }, [UI_MESSAGES.chatSend]);
+  input.toggleAttribute("disabled", sending);
+  button.toggleAttribute("disabled", sending);
+  const form = make(
+    "form",
+    {
+      class: "chat-pane-form",
+      [UI_ATTRIBUTE]: UI_MARKS.chatPaneForm,
+      "aria-label": LABELS.message,
+      ...(sending ? { [CHAT_SENDING_ATTRIBUTE]: "true" } : {}),
+    },
+    [input, button],
+  );
+  bindChatSend({ form, input, button }, (text) => actions.sendChat(chat.id, text));
+  return form;
+};
+
 const chatPanel = (view: OrcaPanelView, actions: OrcaPanelActions): readonly HTMLElement[] => {
   const chats = view.store.orca.chats.toSorted((a, b) => Number(b.isHome) - Number(a.isHome));
   const selected = chats.find((chat) => chat.id === view.selectedChatId) ?? chats[0];
-  return [
-    section(LABELS.chats, selected === undefined ? [empty(LABELS.chatsEmpty)] : [chatList(chats, selected, actions), chatView(selected, view.store)]),
-    openButton(actions),
-  ];
+  if (view.narrow) {
+    return [
+      section(LABELS.chats, selected === undefined ? [empty(LABELS.chatsEmpty)] : [chatList(chats, selected, actions), chatView(selected, view.store)]),
+      ...openButton(view, actions),
+    ];
+  }
+  const list = splitPane(UI_MARKS.splitList, "split-list", [
+    selected === undefined ? empty(LABELS.chatsEmpty) : chatList(chats, selected, actions),
+    ...openButton(view, actions),
+  ]);
+  const detail = splitPane(
+    UI_MARKS.splitDetail,
+    "split-detail",
+    selected === undefined
+      ? [empty(UI_MESSAGES.splitEmpty)]
+      : [chatView(selected, view.store), chatPaneForm(selected, view.sendingChatIds.has(selected.id), actions)],
+  );
+  return [make("div", { class: "split", "data-detail": "true" }, [list, detail])];
 };
 
 export const renderOrcaPanel = (panel: PanelId, view: OrcaPanelView, actions: OrcaPanelActions): readonly HTMLElement[] => {
   switch (panel) {
     case "tasks":
-      return tasksPanel(view.store.orca.tasks, actions);
+      return tasksPanel(view, actions);
     case "notices":
-      return noticesPanel(view.store.orca.notices, actions);
+      return noticesPanel(view, actions);
     case "chat":
       return chatPanel(view, actions);
     case "schedule":

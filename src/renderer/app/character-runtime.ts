@@ -22,6 +22,7 @@ type RuntimeDeps = {
 
 export type CharacterRuntime = {
   start(): void;
+  stop(): void;
   applyPresence(notice: PresenceNotice): void;
   requestSpeech(trigger: SpeechTrigger): void;
   pushSpeech(payload: SpeechPayload): void;
@@ -31,16 +32,26 @@ export type CharacterRuntime = {
 };
 
 type Frame = (dtMs: number) => StageFrame;
+type Halt = () => void;
 
-const runOnAnimationFrames = (frame: Frame): void => {
+const runOnAnimationFrames = (frame: Frame): Halt => {
   const lastMs: { current: number | null } = { current: null };
+  const handle = { current: 0 };
   const step = (nowMs: number): void => {
     frame(lastMs.current === null ? 0 : nowMs - lastMs.current);
     lastMs.current = nowMs;
-    requestAnimationFrame(step);
+    handle.current = requestAnimationFrame(step);
   };
-  requestAnimationFrame(step);
+  handle.current = requestAnimationFrame(step);
+  return () => cancelAnimationFrame(handle.current);
 };
+
+const runOnStage =
+  (stage: StageHandles) =>
+  (frame: Frame): Halt => {
+    stage.run(frame);
+    return () => stage.setVisible(false);
+  };
 
 export const createCharacterRuntime = (stage: StageHandles | null, deps: RuntimeDeps): CharacterRuntime => {
   const mode: { current: PresenceMode | null } = { current: null };
@@ -59,7 +70,8 @@ export const createCharacterRuntime = (stage: StageHandles | null, deps: Runtime
     canSpeak: () => mode.current !== "hidden",
   });
   const body = bodyOf(stage, { rng: deps.rng, speech: session });
-  const drive = stage === null ? runOnAnimationFrames : (frame: Frame): void => stage.run(frame);
+  const drive = stage === null ? runOnAnimationFrames : runOnStage(stage);
+  const halt: { current: Halt } = { current: () => undefined };
 
   const frame: Frame = (dtMs) => {
     session.tick(dtMs);
@@ -96,7 +108,15 @@ export const createCharacterRuntime = (stage: StageHandles | null, deps: Runtime
       window.addEventListener("pointermove", onPointerMove);
       deps.canvas.ownerDocument.addEventListener("visibilitychange", onVisibilityChange);
       onVisibilityChange();
-      drive(frame);
+      halt.current = drive(frame);
+    },
+    stop: () => {
+      deps.canvas.removeEventListener("click", onCanvasClick);
+      window.removeEventListener("pointermove", onPointerMove);
+      deps.canvas.ownerDocument.removeEventListener("visibilitychange", onVisibilityChange);
+      halt.current();
+      halt.current = () => undefined;
+      session.discard();
     },
     applyPresence: (notice) => {
       const previous = mode.current;

@@ -1,11 +1,13 @@
 import { FIELD_CHAR_LIMITS, LAUNCHER_ITEMS, UI_ATTRIBUTE, UI_MARKS, UI_MESSAGES } from "../../contract/types";
 import type { OrcaChat } from "../../contract/types";
+import { CHAT_SENDING_ATTRIBUTE, CHAT_SETTLED_EVENT, bindChatSend } from "./chat-send";
 import { createIcon } from "./icons";
 
 export type ChatBarView = {
   readonly connected: boolean;
   readonly chats: readonly OrcaChat[];
   readonly selectedChatId: string | null;
+  readonly sendingChatIds: ReadonlySet<string>;
 };
 
 export type ChatBarActions = {
@@ -14,8 +16,6 @@ export type ChatBarActions = {
 };
 
 type Attributes = Readonly<Record<string, string>>;
-
-const IME_KEY_CODE = 229;
 
 const LABELS = {
   bar: "Orca へのメッセージ",
@@ -40,8 +40,8 @@ const destinationOf = (view: ChatBarView): OrcaChat | null =>
 
 export const createChatBar = (root: HTMLElement, actions: ChatBarActions): { update(view: ChatBarView): void; height(): number } => {
   const doc = root.ownerDocument;
-  const view: { current: ChatBarView } = { current: { connected: false, chats: [], selectedChatId: null } };
-  const sending = { current: false };
+  const view: { current: ChatBarView } = { current: { connected: false, chats: [], selectedChatId: null, sendingChatIds: new Set() } };
+  const ownSending = { current: false };
 
   const target = make(doc, "button", { type: "button", [UI_ATTRIBUTE]: UI_MARKS.chatTarget });
   const input = make(doc, "input", {
@@ -58,38 +58,26 @@ export const createChatBar = (root: HTMLElement, actions: ChatBarActions): { upd
 
   const sync = (): void => {
     const destination = destinationOf(view.current);
-    const blocked = destination === null || sending.current;
+    const sending = ownSending.current || (destination !== null && view.current.sendingChatIds.has(destination.id));
+    const blocked = destination === null || sending;
     const title = destination?.title ?? LAUNCHER_ITEMS.chat.label;
     if (target.textContent !== title) target.replaceChildren(doc.createTextNode(title));
     target.setAttribute("aria-label", destination === null ? LABELS.destination : `${LABELS.destination}: ${title}`);
     target.setAttribute("data-chat-id", destination?.id ?? "");
     input.setAttribute("placeholder", destination === null ? UI_MESSAGES.chatNoDestination : UI_MESSAGES.chatPlaceholder);
+    bar.toggleAttribute(CHAT_SENDING_ATTRIBUTE, sending);
     input.toggleAttribute("disabled", blocked);
     send.toggleAttribute("disabled", blocked);
   };
 
-  const submit = async (): Promise<void> => {
+  bindChatSend({ form: bar, input, button: send }, (text) => {
     const destination = destinationOf(view.current);
-    const text = input.value.trim();
-    if (destination === null || sending.current || text === "" || text.length > FIELD_CHAR_LIMITS.text) return;
-    const hadFocus = bar.contains(doc.activeElement);
-    sending.current = true;
-    sync();
-    const sent = await actions.onSend(destination.id, text).catch(() => false);
-    sending.current = false;
-    if (sent) bar.reset();
-    sync();
-    if (hadFocus) input.focus();
-  };
-
-  bar.addEventListener("submit", (event) => event.preventDefault());
-  input.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter" || event.isComposing || event.keyCode === IME_KEY_CODE) return;
-    event.preventDefault();
-    void submit();
+    ownSending.current = true;
+    return destination === null ? Promise.resolve(false) : actions.onSend(destination.id, text);
   });
-  send.addEventListener("click", () => {
-    void submit();
+  bar.addEventListener(CHAT_SETTLED_EVENT, () => {
+    ownSending.current = false;
+    sync();
   });
   target.addEventListener("click", () => actions.onOpenChat());
 

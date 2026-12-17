@@ -1,9 +1,9 @@
 import { WEATHER, WEATHER_WIDGET } from "../../contract/types";
-import type { FeedFailure, IpcFailure, Result, Settings, WeatherView, WeatherWidgetState } from "../../contract/types";
+import type { FeedFailure, RelayFailure, Result, Settings, WeatherView, WeatherWidgetState } from "../../contract/types";
 import { samePlace } from "../../shared/weather-place";
 
 type Place = Settings["weather"];
-type Reply = Result<WeatherView, FeedFailure | IpcFailure>;
+type Reply = Result<WeatherView, FeedFailure | RelayFailure>;
 type View = { readonly state: WeatherWidgetState; readonly weather: WeatherView | null; readonly refreshing: boolean };
 
 type SessionDeps = {

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_MODEL,
   EMPTY_ORCA,
@@ -10,6 +10,7 @@ import {
   LAUNCHER_ITEMS,
   ORCA_ONLY_UI,
   PREFECTURES,
+  PRESENCE_TIMING,
   STAGE_STATE,
   UI_ATTRIBUTE,
   UI_MARKS,
@@ -17,11 +18,13 @@ import {
   WEATHER,
 } from "../../../src/contract/types";
 import type {
+  AttentionNotice,
   AudioPort,
+  ConnectionConfig,
+  ConnectionFailure,
   Expression,
   FeedFailure,
   FramingPreference,
-  IpcFailure,
   McpInfo,
   ModelCatalog,
   ModelEntry,
@@ -38,15 +41,20 @@ import type {
   OrcaSendChatRequest,
   OrcaSendFailure,
   OrcaSendTodoRequest,
-  OrcaWatchChatRequest,
   PanelId,
   PlaceCandidate,
+  PlatformCapabilities,
+  PlatformPort,
   PostalFailure,
   PostalLookupRequest,
-  PreloadApi,
+  PresenceMode,
   PresenceNotice,
+  PresenceSample,
+  RelayConnectionState,
+  RelayFailure,
   RenderLoad,
   Result,
+  RoomApi,
   SpeechPayload,
   SpeechTrigger,
   StageBootFailure,
@@ -57,11 +65,13 @@ import type {
   StoreFailure,
   StoreMutation,
   TodoItem,
+  TrayCommand,
   TtsInstallStatus,
   WeatherView,
 } from "../../../src/contract/types";
 import * as characterRuntime from "../../../src/renderer/app/character-runtime";
 import { bootRenderer } from "../../../src/renderer/app/main";
+import { CHAT_SENDING_ATTRIBUTE } from "../../../src/renderer/hud/chat-send";
 import { APP_DISPLAY_NAME } from "../../../src/shared/app-identity";
 import { createRng } from "../../../src/shared/rng";
 
@@ -75,7 +85,7 @@ const AUTO: PresenceNotice = { mode: "auto", intent: "autonomous", onBattery: fa
 const MANUAL: PresenceNotice = { mode: "manual", intent: "attentive", onBattery: false };
 const HIDDEN: PresenceNotice = { mode: "hidden", intent: "attentive", onBattery: false };
 
-const DEFAULT_BACKGROUND_URL = "app://room/assets/background/room_bg.jpg";
+const DEFAULT_BACKGROUND_URL = "/assets/background/room_bg.jpg";
 const MINI_REF: ModelRef = { source: "user", id: "mini-costume" };
 const BROKEN_REF: ModelRef = { source: "user", id: "broken-clip-cycle" };
 
@@ -84,7 +94,7 @@ const DEFAULT_ENTRY: ModelEntry = {
   displayName: "Violet Gothic",
   state: "ready",
   problem: null,
-  rootUrl: "app://room/models/builtin/violet-gothic/",
+  rootUrl: "/assets/models/builtin/violet-gothic/",
   backgroundUrl: DEFAULT_BACKGROUND_URL,
 };
 
@@ -93,8 +103,8 @@ const MINI_ENTRY: ModelEntry = {
   displayName: "Mini Costume",
   state: "ready",
   problem: null,
-  rootUrl: "app://room/models/user/mini-costume/",
-  backgroundUrl: "app://room/models/user/mini-costume/room_bg.jpg",
+  rootUrl: "/assets/models/user/mini-costume/",
+  backgroundUrl: "/assets/models/user/mini-costume/room_bg.jpg",
 };
 
 const BROKEN_ENTRY: ModelEntry = {
@@ -102,7 +112,7 @@ const BROKEN_ENTRY: ModelEntry = {
   displayName: "Broken Clip Cycle",
   state: "invalid",
   problem: "clip-chain",
-  rootUrl: "app://room/models/user/broken-clip-cycle/",
+  rootUrl: "/assets/models/user/broken-clip-cycle/",
   backgroundUrl: DEFAULT_BACKGROUND_URL,
 };
 
@@ -118,7 +128,7 @@ const TTS_READY: TtsInstallStatus = {
   failure: null,
   installedPaths: { executable: "/data/tts/runtime/speech", modelPath: "/data/tts/models/model.gguf" },
 };
-type SendReply = Result<true, OrcaSendFailure | StoreFailure | IpcFailure>;
+type SendReply = Result<true, OrcaSendFailure | StoreFailure | RelayFailure>;
 
 const SENT: SendReply = { ok: true, value: true };
 const SEND_FAILED: SendReply = { ok: false, code: "orca-send-failed" };
@@ -383,32 +393,173 @@ const createTimers = () => {
   };
 };
 
+const DESKTOP_CAPABILITIES: PlatformCapabilities = {
+  presence: true,
+  tray: true,
+  localRelay: true,
+  openModelsFolder: true,
+  openOrcaApp: true,
+  windowControl: true,
+};
+
+type ConnectionRead = Result<ConnectionConfig | null, ConnectionFailure>;
+
+const LOCAL_CONNECTION: ConnectionConfig = { mode: "local", url: "", token: "" };
+
+const createPlatformFake = (patch: Partial<PlatformCapabilities>, savedConnection: ConnectionRead) => {
+  const capabilities: PlatformCapabilities = { ...DESKTOP_CAPABILITIES, ...patch };
+  const connection: {
+    readonly read: { current: ConnectionRead };
+    readonly saveReply: { current: Result<true, ConnectionFailure> };
+    readonly saves: ConnectionConfig[];
+  } = { read: { current: savedConnection }, saveReply: { current: { ok: true, value: true } }, saves: [] };
+  const savedMode = (): ConnectionConfig["mode"] | null => (connection.read.current.ok ? (connection.read.current.value?.mode ?? null) : null);
+  const listeners = {
+    sample: [] as ((sample: PresenceSample) => void)[],
+    tray: [] as ((command: TrayCommand) => void)[],
+    close: [] as (() => void)[],
+    second: [] as (() => void)[],
+  };
+  const calls = {
+    shown: [] as boolean[],
+    hidden: 0,
+    trayTitles: [] as string[],
+    notified: [] as AttentionNotice[],
+    orcaOpened: [] as string[],
+    copied: [] as string[],
+  };
+  const orcaOpenReply: { current: Result<true, OrcaFailure> } = { current: { ok: true, value: true } };
+  const platform: PlatformPort = {
+    kind: "desktop",
+    capabilities: () => ({ ...capabilities, openModelsFolder: capabilities.openModelsFolder && savedMode() === "local" }),
+    loadConnection: async () => connection.read.current,
+    saveConnection: async (config) => {
+      connection.saves.push(config);
+      const reply = connection.saveReply.current;
+      if (reply.ok) connection.read.current = { ok: true, value: config };
+      return reply;
+    },
+    relayEndpoint: async () => ({ ok: true, value: null }),
+    fetch: async () => new Response(null, { status: 404 }),
+    openSocket: async () => ({ ok: false, code: "relay-unreachable" }),
+    onPresenceSample: (listener) => {
+      listeners.sample.push(listener);
+    },
+    onTrayCommand: (listener) => {
+      listeners.tray.push(listener);
+    },
+    onCloseRequested: (listener) => {
+      listeners.close.push(listener);
+    },
+    onSecondInstance: (listener) => {
+      listeners.second.push(listener);
+    },
+    showWindow: async (focus) => {
+      calls.shown.push(focus);
+    },
+    hideWindow: async () => {
+      calls.hidden += 1;
+    },
+    setTrayTitle: async (title) => {
+      calls.trayTitles.push(title);
+    },
+    notify: async (notice) => {
+      calls.notified.push(notice);
+    },
+    openExternal: async () => ({ ok: false, code: "open-failed" }),
+    openOrcaApp: async (appPath) => {
+      calls.orcaOpened.push(appPath);
+      return orcaOpenReply.current;
+    },
+    openModelsFolder: async () => ({ ok: true, value: true }),
+    copyText: async (text) => {
+      calls.copied.push(text);
+      return true;
+    },
+    quit: async () => undefined,
+  };
+  const expected: { current: PresenceMode } = { current: "hidden" };
+  const sample = (onBattery: boolean): void => {
+    for (const listener of listeners.sample) listener({ idleSeconds: PRESENCE_TIMING.idleThresholdSec, locked: false, onBattery });
+  };
+  const tray = (command: TrayCommand): void => {
+    for (const listener of listeners.tray) listener(command);
+  };
+  const drivePresence = (target: PresenceNotice): void => {
+    const from = expected.current;
+    expected.current = target.mode;
+    switch (target.mode) {
+      case "manual":
+        tray("open");
+        if (target.intent === "autonomous") sample(target.onBattery);
+        return;
+      case "auto":
+        if (from === "manual") tray("close");
+        sample(target.onBattery);
+        return;
+      case "hidden":
+        tray("close");
+        return;
+    }
+  };
+  return { platform, calls, orcaOpenReply, drivePresence, connection };
+};
+
+type PlatformFake = ReturnType<typeof createPlatformFake>;
+
+const ASSET_PATHS = new WeakMap<Blob, string>();
+
+const objectUrls = { byUrl: new Map<string, string>(), created: [] as string[], revoked: [] as string[] };
+
+const assetOf = (url: string | null): string | null => (url === null ? null : (objectUrls.byUrl.get(url) ?? null));
+
+beforeEach(() => {
+  objectUrls.byUrl.clear();
+  objectUrls.created.length = 0;
+  objectUrls.revoked.length = 0;
+  vi.spyOn(URL, "createObjectURL").mockImplementation((object) => {
+    const url = `blob:asset-${objectUrls.created.length + 1}`;
+    objectUrls.created.push(url);
+    objectUrls.byUrl.set(url, object instanceof Blob ? (ASSET_PATHS.get(object) ?? "") : "");
+    return url;
+  });
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation((url) => {
+    objectUrls.revoked.push(url);
+  });
+});
+
 type ApiGates = {
   readonly snapshotGate?: Promise<void>;
+  readonly snapshotFails?: boolean;
   readonly weatherGate?: Promise<void>;
-  readonly models?: () => Promise<ModelCatalog>;
+  readonly models?: () => Promise<Result<ModelCatalog, RelayFailure>>;
+  readonly clientReadyFails?: boolean;
 };
 
 const createApi = (
   studio: ReturnType<typeof createStudio>,
-  initial: { store: StoreData; presence: PresenceNotice; link: OrcaLinkState; ttsInstall: TtsInstallStatus },
+  initial: { store: StoreData; link: OrcaLinkState; ttsInstall: TtsInstallStatus; connection: RelayConnectionState },
   gating: ApiGates,
+  drivePresence: PlatformFake["drivePresence"],
 ) => {
   const requests: SpeechTrigger[] = [];
   const mutations: StoreMutation[] = [];
-  const calls = { mcpInfo: 0, ready: 0 };
+  const calls = { mcpInfo: 0, clientReady: 0, modelList: 0, newsRaw: 0 };
+  const assets: string[] = [];
+  const sentPresence: PresenceMode[] = [];
+  const connection = { current: initial.connection };
   const orca = {
     chats: [] as OrcaSendChatRequest[],
     answers: [] as OrcaAnswerRequest[],
     todos: [] as OrcaSendTodoRequest[],
-    watched: [] as OrcaWatchChatRequest[],
+    watching: [] as (string | null)[],
     chatReply: replyRef(SENT),
     answerReply: replyRef(SENT),
     todoReply: replyRef(SENT),
   };
   const postal: {
     readonly lookups: PostalLookupRequest[];
-    readonly reply: { current: Result<readonly PlaceCandidate[], PostalFailure | IpcFailure> };
+    readonly reply: { current: Result<readonly PlaceCandidate[], PostalFailure | RelayFailure> };
     readonly broken: { current: boolean };
   } = { lookups: [], reply: { current: { ok: false, code: "postal-not-found" } }, broken: { current: false } };
   const tts = {
@@ -424,18 +575,19 @@ const createApi = (
     reply: { ok: true, value: WEATHER_VIEW },
   };
   const gates = new Map<string, Promise<void>>();
+  const readyLink = { current: initial.link };
   const latest = { current: initial.store };
-  const mutateReply: { current: (mutation: StoreMutation) => Result<StoreData, StoreFailure | IpcFailure> } = {
+  const mutateReply: { current: (mutation: StoreMutation) => Result<StoreData, StoreFailure | RelayFailure> } = {
     current: () => ({ ok: true, value: latest.current }),
   };
-  const orcaOpenReply: { current: Result<true, OrcaFailure> } = { current: { ok: true, value: true } };
-  const speechReply: { current: ((trigger: SpeechTrigger) => Promise<Result<SpeechPayload, IpcFailure>>) | null } = { current: null };
+  const speechReply: { current: ((trigger: SpeechTrigger) => Promise<Result<SpeechPayload, RelayFailure>>) | null } = { current: null };
   const mcp: { current: McpInfo } = { current: { state: "disabled", url: "http://127.0.0.1:47821/mcp", token: "token-0" } };
   const listeners = {
     link: [] as ((state: OrcaLinkState) => void)[],
-    presence: [] as ((notice: PresenceNotice) => void)[],
     store: [] as ((store: StoreData) => void)[],
     push: [] as ((payload: SpeechPayload) => void)[],
+    connection: [] as ((state: RelayConnectionState) => void)[],
+    attention: [] as ((notice: AttentionNotice) => void)[],
   };
   const lineOf = (trigger: SpeechTrigger): { readonly text: string; readonly expression: Expression } => {
     switch (trigger.kind) {
@@ -451,10 +603,10 @@ const createApi = (
         return { text: trigger.kind, expression: "neutral" };
     }
   };
-  const api: PreloadApi = {
+  const api: RoomApi = {
     storeSnapshot: async () => {
       await gating.snapshotGate;
-      return initial.store;
+      return gating.snapshotFails === true ? { ok: false, code: "relay-unreachable" } : { ok: true, value: initial.store };
     },
     storeMutate: async (mutation) => {
       mutations.push(mutation);
@@ -475,18 +627,28 @@ const createApi = (
       await gating.weatherGate;
       return weather.reply;
     },
-    newsRaw: async () => ({ ok: true, value: [{ url: "https://example.com/feed", xml: RSS }] }),
+    newsRaw: async () => {
+      calls.newsRaw += 1;
+      await gates.get("news-raw");
+      return { ok: true, value: [{ url: "https://example.com/feed", xml: RSS }] };
+    },
     mcpInfo: async () => {
       calls.mcpInfo += 1;
-      return mcp.current;
+      const value = mcp.current;
+      await gates.get("mcp-info");
+      return { ok: true, value };
     },
-    mcpRegenerateToken: async () => mcp.current,
-    windowHide: vi.fn(async () => undefined),
-    rendererReady: async () => {
-      calls.ready += 1;
-      return { presence: initial.presence, link: initial.link };
+    mcpRegenerateToken: async () => {
+      const value = mcp.current;
+      await gates.get("mcp-regenerate");
+      return { ok: true, value };
     },
-    orcaOpen: async () => orcaOpenReply.current,
+    clientReady: async () => {
+      calls.clientReady += 1;
+      const link = readyLink.current;
+      await gates.get("client-ready");
+      return gating.clientReadyFails === true ? { ok: false, code: "relay-unreachable" } : { ok: true, value: { link } };
+    },
     orcaSendChat: async (request) => {
       orca.chats.push(request);
       await gates.get("orca-send-chat");
@@ -501,9 +663,6 @@ const createApi = (
       orca.todos.push(request);
       await gates.get("orca-send-todo");
       return orca.todoReply.current;
-    },
-    orcaWatchChat: async (request) => {
-      orca.watched.push(request);
     },
     placeLookupPostal: async (request) => {
       postal.lookups.push(request);
@@ -524,8 +683,26 @@ const createApi = (
       tts.removes += 1;
       return { ok: true, value: true };
     },
-    modelList: () => (gating.models ?? (async () => MODEL_CATALOG))(),
-    modelOpenFolder: async () => ({ ok: true, value: true }),
+    modelList: () => {
+      calls.modelList += 1;
+      return (gating.models ?? (async () => ({ ok: true, value: MODEL_CATALOG }) as const))();
+    },
+    fetchAsset: async (path) => {
+      assets.push(path);
+      const blob = new Blob([path], { type: "application/octet-stream" });
+      ASSET_PATHS.set(blob, path);
+      return { ok: true, value: blob };
+    },
+    sendPresence: (mode) => {
+      sentPresence.push(mode);
+    },
+    sendWatch: (chatId) => {
+      orca.watching.push(chatId);
+    },
+    onConnectionChanged: (listener) => {
+      listeners.connection.push(listener);
+      listener(connection.current);
+    },
     onTtsInstallChanged: (listener) => {
       tts.subscriptions += 1;
       tts.listeners.push(listener);
@@ -536,22 +713,24 @@ const createApi = (
     onLinkChanged: (listener) => {
       listeners.link.push(listener);
     },
-    onPresenceChanged: (listener) => {
-      listeners.presence.push(listener);
-    },
     onStoreChanged: (listener) => {
       listeners.store.push(listener);
     },
     onSpeechPush: (listener) => {
       listeners.push.push(listener);
     },
+    onAttention: (listener) => {
+      listeners.attention.push(listener);
+    },
   };
   const emit = {
     link: (state: OrcaLinkState): void => {
       for (const listener of listeners.link) listener(state);
     },
-    presence: (notice: PresenceNotice): void => {
-      for (const listener of listeners.presence) listener(notice);
+    presence: drivePresence,
+    connection: (state: RelayConnectionState): void => {
+      connection.current = state;
+      for (const listener of listeners.connection) listener(state);
     },
     store: (store: StoreData): void => {
       for (const listener of listeners.store) listener(store);
@@ -564,7 +743,7 @@ const createApi = (
       for (const listener of tts.listeners) listener(status);
     },
   };
-  return { api, requests, mutations, weather, calls, gates, mutateReply, orcaOpenReply, speechReply, mcp, emit, orca, postal, tts };
+  return { api, requests, mutations, weather, calls, gates, readyLink, mutateReply, speechReply, mcp, emit, orca, postal, tts, assets, sentPresence };
 };
 
 type StageResult = Result<StageHandles, StageBootFailure>;
@@ -574,6 +753,9 @@ type BootOptions = ApiGates & {
   readonly presence?: PresenceNotice;
   readonly link?: OrcaLinkState;
   readonly ttsInstall?: TtsInstallStatus;
+  readonly connection?: RelayConnectionState;
+  readonly savedConnection?: ConnectionRead;
+  readonly capabilities?: Partial<PlatformCapabilities>;
   readonly stage?: StageResult;
   readonly stageGate?: Promise<void>;
   readonly failRoots?: readonly string[];
@@ -583,15 +765,17 @@ type BootOptions = ApiGates & {
 const launch = (options: BootOptions = {}) => {
   const studio = createStudio();
   const stage = createStage();
+  const platform = createPlatformFake(options.capabilities ?? {}, options.savedConnection ?? { ok: true, value: LOCAL_CONNECTION });
   const api = createApi(
     studio,
     {
       store: options.store ?? EMPTY_STORE,
-      presence: options.presence ?? AUTO,
       link: options.link ?? "disconnected",
       ttsInstall: options.ttsInstall ?? TTS_ABSENT,
+      connection: options.connection ?? "open",
     },
     options,
+    platform.drivePresence,
   );
   const timers = createTimers();
   const canvas = document.createElement("canvas");
@@ -614,8 +798,14 @@ const launch = (options: BootOptions = {}) => {
     if (result.ok) canvas.setAttribute(STAGE_STATE.attribute, STAGE_STATE.ready);
     return result;
   };
+  const reconnects = { count: 0 };
   const booted = bootRenderer({
     api: api.api,
+    platform: platform.platform,
+    reconnect: async () => {
+      reconnects.count += 1;
+      api.emit.connection("connecting");
+    },
     canvas,
     hudRoot,
     audio: studio.audio,
@@ -625,7 +815,8 @@ const launch = (options: BootOptions = {}) => {
     bootStage,
     setBackground: (url) => background.setAttribute("src", url),
   });
-  return { studio, stage, api, timers, canvas, hudRoot, background, bootCalls, booted };
+  platform.drivePresence(options.presence ?? AUTO);
+  return { studio, stage, api, platform, timers, canvas, hudRoot, background, bootCalls, booted, reconnects };
 };
 
 const driverOf = (harness: ReturnType<typeof launch>) => {
@@ -683,13 +874,12 @@ describe("renderer の組み立て: 起動の順序", () => {
     expect([handleBeforeSnapshot, countOf(UI_MARKS.launcherHandle)]).toEqual([0, 1]);
   });
 
-  it("th-boot-early-push: ステージの起動中に届いたセリフの push は、起動の後に再生される。接続の状態は rendererReady の値になる", async () => {
+  it("th-boot-early-push: ステージの起動中に届いたセリフの push は、起動の後に再生される。接続の状態は clientReady の値になる", async () => {
     const stageReady = gate();
     const harness = launch({ store: ORCA_STORE, link: "connected", presence: AUTO, stageGate: stageReady.promise });
     await flush();
     harness.api.emit.push(harness.studio.payloadOf("通知です"));
     harness.api.emit.link("disconnected");
-    harness.api.emit.presence(HIDDEN);
     stageReady.open();
     await harness.booted;
     await driverOf(harness).advance(TELL_MS);
@@ -752,7 +942,7 @@ describe("renderer の組み立て: HUD", () => {
     });
   });
 
-  it("ts-boot-initial-manual: rendererReady が返した在席が既に manual の時も、挨拶のセリフを要求し、起動時の保存データが HUD に出る", async () => {
+  it("ts-boot-initial-manual: 起動の時の在席が既に manual の時も、挨拶のセリフを要求し、起動時の保存データが HUD に出る", async () => {
     const store: StoreData = {
       ...EMPTY_STORE,
       schedule: [
@@ -788,12 +978,12 @@ describe("renderer の組み立て: HUD", () => {
     expect(api.mutations.map((mutation) => mutation.op)).toEqual(["news.ingest-rss"]);
   });
 
-  it("th-boot-hide-window: 設定パネルの「お部屋を閉じる」は window:hide を呼ぶ", async () => {
-    const { api } = await boot();
+  it("th-boot-hide-window: 設定パネルの「お部屋を閉じる」は在席の close になり、ウィンドウを隠して hidden を送る", async () => {
+    const { api, platform } = await boot();
     click("launcher:settings");
     await sleep(20);
     click(UI_MARKS.windowHide);
-    expect(api.api.windowHide).toHaveBeenCalledTimes(1);
+    expect({ hidden: platform.calls.hidden, sent: api.sentPresence.at(-1) }).toEqual({ hidden: 1, sent: "hidden" });
   });
 });
 
@@ -860,6 +1050,7 @@ describe("renderer の組み立て: 天気", () => {
 describe("renderer の組み立て: ステージとの配線", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     for (const name of ["--bar-inset", "--fab-lift"]) document.documentElement.style.removeProperty(name);
   });
 
@@ -872,9 +1063,10 @@ describe("renderer の組み立て: ステージとの配線", () => {
       return new DOMRect(0, 0, 0, owner === "item-stack" && this.childElementCount > 0 ? STACK_HEIGHT_PX : 0);
     });
     const root = document.documentElement.style;
+    stubViewport(767);
     const { api, stage } = await boot({ store: ORCA_STORE, link: "disconnected" });
     api.emit.link("connected");
-    const bar = root.getPropertyValue("--bar-inset");
+    const bar =root.getPropertyValue("--bar-inset");
     const lift = root.getPropertyValue("--fab-lift");
     const inset = stage.insets.at(-1);
     api.emit.store(storeWith({ chats: [chat("home", true)] }));
@@ -1092,11 +1284,11 @@ describe("renderer の組み立て: モデルの起動と切り替え", () => {
     vi.restoreAllMocks();
   });
 
-  it("th-boot-model: 一覧から決めた描くモデルで bootStage を呼び、部屋の背景の src をそのモデルの backgroundUrl にする。設定のパネルでモデルを選ぶと、いまの保存データの settings の display.model だけを差し替えた settings.update を送り、保存データが変わるとそのモデルへ切り替える", async () => {
+  it("th-boot-model: 一覧から決めた描くモデルで bootStage を呼び、部屋の背景をそのモデルの backgroundUrl の画像にする。設定のパネルでモデルを選ぶと、いまの保存データの settings の display.model だけを差し替えた settings.update を送り、保存データが変わるとそのモデルへ切り替える", async () => {
     const saved = withModel(withFraming(EMPTY_STORE, "chest"), MINI_REF);
     const { api, bootCalls, background, stage } = await boot({ store: saved });
     const bootedWith = bootCalls.at(0);
-    const backgroundSrc = background.getAttribute("src");
+    const backgroundSrc = assetOf(background.getAttribute("src"));
     const current = withCity(saved, "大阪");
     api.emit.store(current);
     click("launcher:settings");
@@ -1109,19 +1301,19 @@ describe("renderer の組み立て: モデルの起動と切り替え", () => {
     expect([bootedWith, backgroundSrc, sent]).toEqual([MINI_ENTRY.rootUrl, MINI_ENTRY.backgroundUrl, expectedUpdate]);
     api.emit.store(withModel(current, DEFAULT_MODEL));
     await flush();
-    expect([bootCalls.length, stage.modelLoads.map((source) => source.rootUrl), background.getAttribute("src")]).toEqual([
+    expect([bootCalls.length, stage.modelLoads.map((source) => source.rootUrl), assetOf(background.getAttribute("src"))]).toEqual([
       1,
       [DEFAULT_ENTRY.rootUrl],
       DEFAULT_ENTRY.backgroundUrl,
     ]);
   });
 
-  it("th-boot-model-fallback: 一覧を取れない時は既定のモデルで 1 回だけ起動して rendererReady まで進む。選んだモデルの起動に失敗したら既定で起動し、描画先は failed にならず知らせは 1 つ。既定も失敗したら failed で runtime は 1 つだけ作られ、再読込を押しても bootStage を呼ばない", async () => {
+  it("th-boot-model-fallback: 一覧を取れない時は既定のモデルで 1 回だけ起動して clientReady まで進む。選んだモデルの起動に失敗したら既定で起動し、描画先は failed にならず知らせは 1 つ。既定も失敗したら failed で runtime は 1 つだけ作られ、再読込を押すと起動をやり直し、やり直しも失敗すると runtime は 1 つのまま failed", async () => {
     const runtimes = vi.spyOn(characterRuntime, "createCharacterRuntime");
     const listFailed = await boot({ models: () => Promise.reject(new Error("model:list failed")) });
     const listRejected = {
       bootCalls: listFailed.bootCalls,
-      readyCalls: listFailed.api.calls.ready,
+      readyCalls: listFailed.api.calls.clientReady,
       started: listFailed.stage.frameRef.current !== null,
     };
     const mini = await boot({ store: withModel(EMPTY_STORE, MINI_REF), failRoots: [MINI_ENTRY.rootUrl] });
@@ -1138,10 +1330,11 @@ describe("renderer の組み立て: モデルの起動と切り替え", () => {
     await flush();
     const reloadDisabled = mark<HTMLButtonElement>(UI_MARKS.modelReload)?.disabled;
     click(UI_MARKS.modelReload);
-    await flush();
+    await sleep(20);
     const bothFail = {
       runtimeCount,
       bootCallsAfterReload: both.bootCalls.length,
+      runtimesAfterReload: runtimes.mock.calls.length,
       stageState: both.canvas.getAttribute(STAGE_STATE.attribute),
       reloadDisabled,
     };
@@ -1153,7 +1346,8 @@ describe("renderer の組み立て: モデルの起動と切り替え", () => {
       userFails.announced,
       bothFail.runtimeCount,
       bothFail.bootCallsAfterReload,
-    ]).toEqual([[DEFAULT_ENTRY.rootUrl], 1, [MINI_ENTRY.rootUrl, DEFAULT_ENTRY.rootUrl], STAGE_STATE.ready, [UI_MESSAGES.modelFallback], 1, 2]);
+      bothFail.runtimesAfterReload,
+    ]).toEqual([[DEFAULT_ENTRY.rootUrl], 1, [MINI_ENTRY.rootUrl, DEFAULT_ENTRY.rootUrl], STAGE_STATE.ready, [UI_MESSAGES.modelFallback], 1, 4, 1]);
     expect([listRejected.started, bothFail.stageState, bothFail.reloadDisabled]).toEqual([true, STAGE_STATE.failed, false]);
   });
 
@@ -1176,19 +1370,355 @@ describe("renderer の組み立て: モデルの起動と切り替え", () => {
     ]);
   });
 
-  it.each<{ readonly name: string; readonly reply: () => ReturnType<PreloadApi["modelOpenFolder"]>; readonly bubble: string }>([
+  it.each<{ readonly name: string; readonly reply: () => ReturnType<PlatformPort["openModelsFolder"]>; readonly bubble: string }>([
     { name: "失敗（model-folder-failed）", reply: async () => ({ ok: false, code: "model-folder-failed" }), bubble: UI_MESSAGES.modelFolderFailed },
-    { name: "例外", reply: () => Promise.reject(new Error("ipc down")), bubble: UI_MESSAGES.modelFolderFailed },
+    { name: "例外", reply: () => Promise.reject(new Error("platform down")), bubble: UI_MESSAGES.modelFolderFailed },
     { name: "成功", reply: async () => ({ ok: true, value: true }), bubble: "panel-open" },
   ])("th-boot-model-folder: 設定のパネルのフォルダを開くが $name で終わると、吹き出しは「$bubble」になる", async ({ reply, bubble }) => {
-    const { api, advance } = await boot();
-    vi.spyOn(api.api, "modelOpenFolder").mockImplementation(reply);
+    const { platform, advance } = await boot();
+    vi.spyOn(platform.platform, "openModelsFolder").mockImplementation(reply);
     click("launcher:settings");
     await flush();
     click(UI_MARKS.modelFolderOpen);
     await flush();
     await advance(TELL_MS);
     expect(text(UI_MARKS.bubble)).toBe(bubble);
+  });
+});
+
+describe("renderer の組み立て: 起動の失敗の後のやり直し", () => {
+  const RETRY_REMOTE: ConnectionConfig = { mode: "remote", url: "http://192.168.0.120:47821", token: "q7Vt2Lm9Xc4Rb8Np1Kd6Hs3Fw0Jy5Gz-Ua_Te2Ok8Bi" };
+  const RETRY_NEXT: ConnectionConfig = { mode: "remote", url: "http://192.168.0.121:47821", token: "Zr4Wq8Ny2Lb6Tc0Vm3Xd7Hs1Kf5Gj9Pa-Ue_Io4Ah2" };
+  const stageOf = (canvas: HTMLElement): string | null => canvas.getAttribute(STAGE_STATE.attribute);
+
+  const stubFrames = async () => {
+    const waiting = new Map<number, (nowMs: number) => void>();
+    const clock = { nowMs: 0, next: 1 };
+    vi.stubGlobal("requestAnimationFrame", (callback: (nowMs: number) => void): number => {
+      const handle = clock.next;
+      clock.next += 1;
+      waiting.set(handle, callback);
+      return handle;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (handle: number): void => {
+      waiting.delete(handle);
+    });
+    await sleep(50);
+    const earlierLoops = new Set(waiting.values());
+    return {
+      pending: (): number => [...waiting.values()].filter((callback) => !earlierLoops.has(callback)).length,
+      run: async (ms: number): Promise<void> => {
+        for (const _ of Array.from({ length: Math.ceil(ms / STEP_MS) })) {
+          clock.nowMs += STEP_MS;
+          const due = [...waiting.values()];
+          waiting.clear();
+          for (const callback of due) callback(clock.nowMs);
+          await flush();
+        }
+      },
+    };
+  };
+
+  const watchListeners = (target: HTMLElement, type: string): (() => number) => {
+    const added = vi.spyOn(target, "addEventListener");
+    const removed = vi.spyOn(target, "removeEventListener");
+    const lastAt = (calls: readonly (readonly unknown[])[], order: readonly number[], listener: unknown): number =>
+      Math.max(-1, ...calls.flatMap((call, index) => (call[0] === type && call[1] === listener ? [order[index] ?? -1] : [])));
+    return (): number => {
+      const listeners = new Set(added.mock.calls.filter((call) => call[0] === type).map((call) => call[1]));
+      return [...listeners].filter(
+        (listener) => lastAt(added.mock.calls, added.mock.invocationCallOrder, listener) > lastAt(removed.mock.calls, removed.mock.invocationCallOrder, listener),
+      ).length;
+    };
+  };
+
+  const flakyStage = () => {
+    const stage = createStage();
+    const broken = { current: true };
+    const bootStage = async (_source: StageModelSource): Promise<StageResult> =>
+      broken.current ? { ok: false, code: "asset-load-failed" } : { ok: true, value: stage.handles };
+    return { stage, broken, bootStage };
+  };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("th-boot-model-retry: 選んだモデルも既定も読めず failed になった後、資産が読めるようになってから再読込を押すと、一覧を取り直して起動をやり直し、描画先が ready になる。古い runtime の requestAnimationFrame のループと canvas のリスナーは止まり、フレームを回すのはステージの 1 本だけ", async () => {
+    const frames = await stubFrames();
+    const flaky = flakyStage();
+    const harness = launch({ store: withModel(EMPTY_STORE, MINI_REF), bootStage: flaky.bootStage });
+    const clickListeners = watchListeners(harness.canvas, "click");
+    await harness.booted;
+    await flush();
+    await frames.run(300);
+    const failed = {
+      modelList: harness.api.calls.modelList,
+      bootCalls: [...harness.bootCalls],
+      stage: stageOf(harness.canvas),
+      pendingFrames: frames.pending(),
+      clickListeners: clickListeners(),
+    };
+    flaky.broken.current = false;
+    click("launcher:settings");
+    await flush();
+    click(UI_MARKS.modelReload);
+    await sleep(20);
+    await frames.run(300);
+    expect(failed).toEqual({
+      modelList: 1,
+      bootCalls: [MINI_ENTRY.rootUrl, DEFAULT_ENTRY.rootUrl],
+      stage: STAGE_STATE.failed,
+      pendingFrames: 1,
+      clickListeners: 1,
+    });
+    expect({
+      modelList: harness.api.calls.modelList,
+      bootCalls: harness.bootCalls,
+      stage: stageOf(harness.canvas),
+      pendingFrames: frames.pending(),
+      stageDriven: flaky.stage.frameRef.current !== null,
+      clickListeners: clickListeners(),
+    }).toEqual({
+      modelList: 2,
+      bootCalls: [MINI_ENTRY.rootUrl, DEFAULT_ENTRY.rootUrl, MINI_ENTRY.rootUrl],
+      stage: STAGE_STATE.ready,
+      pendingFrames: 0,
+      stageDriven: true,
+      clickListeners: 1,
+    });
+  });
+
+  it("th-boot-model-retry: 最初の open で clientReady の返りを待つ間に、起動の失敗の後の再読込でやり直しが成功しても、start するのは新しい runtime だけ", async () => {
+    const frames = await stubFrames();
+    const flaky = flakyStage();
+    const harness = launch({ store: withModel(EMPTY_STORE, MINI_REF), bootStage: flaky.bootStage });
+    const ready = gate();
+    harness.api.gates.set("client-ready", ready.promise);
+    const clickListeners = watchListeners(harness.canvas, "click");
+    await sleep(20);
+    const waitingReady = { clientReady: harness.api.calls.clientReady, stage: stageOf(harness.canvas) };
+    flaky.broken.current = false;
+    click("launcher:settings");
+    await flush();
+    click(UI_MARKS.modelReload);
+    await sleep(20);
+    ready.open();
+    await harness.booted;
+    await flush();
+    await frames.run(300);
+    expect(waitingReady).toEqual({ clientReady: 1, stage: STAGE_STATE.failed });
+    expect({
+      bootCalls: harness.bootCalls,
+      stage: stageOf(harness.canvas),
+      pendingFrames: frames.pending(),
+      stageDriven: flaky.stage.frameRef.current !== null,
+      clickListeners: clickListeners(),
+    }).toEqual({
+      bootCalls: [MINI_ENTRY.rootUrl, DEFAULT_ENTRY.rootUrl, MINI_ENTRY.rootUrl],
+      stage: STAGE_STATE.ready,
+      pendingFrames: 0,
+      stageDriven: true,
+      clickListeners: 1,
+    });
+  });
+
+  it("th-boot-model-retry: failed になった後、保存せずに reconnecting から open に戻ってもやり直さず、接続の設定を別のサーバーへ保存した後の最初の open で、一覧を取り直して起動をやり直し、描画先が ready になる", async () => {
+    const flaky = flakyStage();
+    const store = withModel(EMPTY_STORE, MINI_REF);
+    const { api, bootCalls, canvas } = await boot({ store, savedConnection: { ok: true, value: RETRY_REMOTE }, bootStage: flaky.bootStage });
+    flaky.broken.current = false;
+    api.emit.connection("reconnecting");
+    api.emit.connection("open");
+    await sleep(20);
+    const reopened = { modelList: api.calls.modelList, bootCalls: [...bootCalls], stage: stageOf(canvas) };
+    click("launcher:settings");
+    await sleep(20);
+    click(settingsTab("connection"));
+    fill(mark<HTMLSelectElement>(UI_MARKS.connectionMode), RETRY_NEXT.mode, "change");
+    fill(mark<HTMLInputElement>(UI_MARKS.connectionUrl), RETRY_NEXT.url);
+    fill(mark<HTMLInputElement>(UI_MARKS.connectionToken), RETRY_NEXT.token);
+    click(UI_MARKS.connectionSave);
+    await sleep(20);
+    api.emit.store(store);
+    api.emit.connection("open");
+    await sleep(20);
+    expect(reopened).toEqual({ modelList: 1, bootCalls: [MINI_ENTRY.rootUrl, DEFAULT_ENTRY.rootUrl], stage: STAGE_STATE.failed });
+    expect({ modelList: api.calls.modelList, clientReady: api.calls.clientReady, bootCalls, stage: stageOf(canvas) }).toEqual({
+      modelList: 2,
+      clientReady: 2,
+      bootCalls: [MINI_ENTRY.rootUrl, DEFAULT_ENTRY.rootUrl, MINI_ENTRY.rootUrl],
+      stage: STAGE_STATE.ready,
+    });
+  });
+
+  it("th-boot-model-retry: failed になった後、保存データの settings.display.model が変わると、一覧を取り直してそのモデルで起動をやり直し、描画先が ready になり、吹き出しに残っていた sceneFailed を空にする", async () => {
+    const flaky = flakyStage();
+    const { api, bootCalls, canvas } = await boot({ store: withModel(EMPTY_STORE, MINI_REF), bootStage: flaky.bootStage });
+    const failedBubble = text(UI_MARKS.bubble);
+    flaky.broken.current = false;
+    api.emit.store(withModel(EMPTY_STORE, DEFAULT_MODEL));
+    await sleep(20);
+    expect({ modelList: api.calls.modelList, bootCalls, stage: stageOf(canvas) }).toEqual({
+      modelList: 2,
+      bootCalls: [MINI_ENTRY.rootUrl, DEFAULT_ENTRY.rootUrl, DEFAULT_ENTRY.rootUrl],
+      stage: STAGE_STATE.ready,
+    });
+    expect({ failedBubble, recoveredBubble: text(UI_MARKS.bubble) }).toEqual({ failedBubble: UI_MESSAGES.sceneFailed, recoveredBubble: "" });
+  });
+
+  it("th-boot-model-retry: failed になった後、接続の設定を保存した後の最初の open でやり直しが成功すると、吹き出しに残っていた sceneFailed を空にする", async () => {
+    const flaky = flakyStage();
+    const store = withModel(EMPTY_STORE, MINI_REF);
+    const { api } = await boot({ store, savedConnection: { ok: true, value: RETRY_REMOTE }, bootStage: flaky.bootStage });
+    api.gates.set("panel-open", new Promise<void>(() => undefined));
+    const failedBubble = text(UI_MARKS.bubble);
+    flaky.broken.current = false;
+    click("launcher:settings");
+    await sleep(20);
+    click(settingsTab("connection"));
+    fill(mark<HTMLSelectElement>(UI_MARKS.connectionMode), RETRY_NEXT.mode, "change");
+    fill(mark<HTMLInputElement>(UI_MARKS.connectionUrl), RETRY_NEXT.url);
+    fill(mark<HTMLInputElement>(UI_MARKS.connectionToken), RETRY_NEXT.token);
+    click(UI_MARKS.connectionSave);
+    await sleep(20);
+    api.emit.store(store);
+    api.emit.connection("open");
+    await sleep(20);
+    expect({ failedBubble, modelList: api.calls.modelList, recoveredBubble: text(UI_MARKS.bubble) }).toEqual({
+      failedBubble: UI_MESSAGES.sceneFailed,
+      modelList: 2,
+      recoveredBubble: "",
+    });
+  });
+
+  it("th-boot-model-retry: failed になった後に別のセリフが吹き出しに出ていれば、やり直しが成功してもそのセリフは消さない", async () => {
+    const frames = await stubFrames();
+    const flaky = flakyStage();
+    const { api, studio } = await boot({ store: withModel(EMPTY_STORE, MINI_REF), bootStage: flaky.bootStage });
+    api.emit.push(studio.payloadOf("MCP からの発話"));
+    await frames.run(TELL_MS);
+    const spokenBubble = text(UI_MARKS.bubble);
+    flaky.broken.current = false;
+    api.emit.store(withModel(EMPTY_STORE, DEFAULT_MODEL));
+    await sleep(20);
+    expect({ spokenBubble, recoveredBubble: text(UI_MARKS.bubble), modelList: api.calls.modelList }).toEqual({
+      spokenBubble: "MCP からの発話",
+      recoveredBubble: "MCP からの発話",
+      modelList: 2,
+    });
+  });
+
+  it("th-boot-model-retry: 在席が hidden の間にやり直しが失敗して sceneFailed を保留し、次のやり直しが成功した後に表示へ戻っても、保留した sceneFailed を出さない", async () => {
+    const flaky = flakyStage();
+    const { api } = await boot({ store: withModel(EMPTY_STORE, MINI_REF), bootStage: flaky.bootStage, presence: HIDDEN });
+    api.emit.store(withModel(EMPTY_STORE, DEFAULT_MODEL));
+    await sleep(20);
+    flaky.broken.current = false;
+    api.emit.store(withModel(EMPTY_STORE, MINI_REF));
+    await sleep(20);
+    api.emit.presence(AUTO);
+    for (const _ of Array.from({ length: Math.ceil(TELL_MS / STEP_MS) })) {
+      flaky.stage.frameRef.current?.(STEP_MS);
+      await flush();
+    }
+    expect({ modelList: api.calls.modelList, bubble: text(UI_MARKS.bubble) }).toEqual({ modelList: 3, bubble: "" });
+  });
+
+  it("th-boot-model-retry: 起動のやり直しも失敗すると、押すたびに sceneFailed を吹き出しに出し直し、描画先は failed のまま", async () => {
+    const frames = await stubFrames();
+    const flaky = flakyStage();
+    const { bootCalls, canvas, bubbles } = await boot({ store: withModel(EMPTY_STORE, MINI_REF), bootStage: flaky.bootStage });
+    click("launcher:settings");
+    await flush();
+    click(UI_MARKS.modelReload);
+    await sleep(20);
+    await frames.run(TELL_MS);
+    click(UI_MARKS.modelReload);
+    await sleep(20);
+    await frames.run(TELL_MS);
+    expect({
+      bootCalls: bootCalls.length,
+      stage: stageOf(canvas),
+      sceneFailed: announcedIn(bubbles.shown()).filter((shown) => shown === UI_MESSAGES.sceneFailed).length,
+    }).toEqual({ bootCalls: 6, stage: STAGE_STATE.failed, sceneFailed: 3 });
+  });
+
+  it("th-boot-model-retry: やり直しの起動の途中にモデルの選び直しが来ると、後のモデルだけを描き、ステージを 2 つ目に作らず、runtime の入れ替えは 1 回", async () => {
+    const runtimes = vi.spyOn(characterRuntime, "createCharacterRuntime");
+    const stage = createStage();
+    const retryBoot = gate();
+    const mode: { current: "broken" | "gated" } = { current: "broken" };
+    const bootStage = async (_source: StageModelSource): Promise<StageResult> => {
+      if (mode.current === "broken") return { ok: false, code: "asset-load-failed" };
+      await retryBoot.promise;
+      return { ok: true, value: stage.handles };
+    };
+    const { api, bootCalls, canvas } = await boot({ store: withModel(EMPTY_STORE, MINI_REF), bootStage });
+    const runtimesAtFailure = runtimes.mock.calls.length;
+    mode.current = "gated";
+    click("launcher:settings");
+    await flush();
+    click(UI_MARKS.modelReload);
+    await sleep(20);
+    api.emit.store(withModel(EMPTY_STORE, DEFAULT_MODEL));
+    await sleep(20);
+    retryBoot.open();
+    await sleep(20);
+    expect({
+      bootCalls,
+      loads: stage.modelLoads.map((source) => source.rootUrl),
+      runtimesAfterFailure: runtimes.mock.calls.length - runtimesAtFailure,
+      stage: stageOf(canvas),
+    }).toEqual({
+      bootCalls: [MINI_ENTRY.rootUrl, DEFAULT_ENTRY.rootUrl, MINI_ENTRY.rootUrl],
+      loads: [DEFAULT_ENTRY.rootUrl],
+      runtimesAfterFailure: 1,
+      stage: STAGE_STATE.ready,
+    });
+  });
+});
+
+describe("renderer の組み立て: ニュースの 2 ペイン", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const linked = (url: string | null): NewsItem => ({
+    id: "n1",
+    source: "rss",
+    title: "記事",
+    summary: null,
+    url,
+    tag: "tag",
+    publishedAt: AT,
+    reactionText: null,
+  });
+
+  it.each<{ readonly name: string; readonly reply: () => ReturnType<PlatformPort["openExternal"]>; readonly bubble: string }>([
+    { name: "失敗（open-failed）", reply: async () => ({ ok: false, code: "open-failed" }), bubble: UI_MESSAGES.newsOpenFailed },
+    { name: "例外", reply: () => Promise.reject(new Error("platform down")), bubble: UI_MESSAGES.newsOpenFailed },
+    { name: "成功", reply: async () => ({ ok: true, value: true }), bubble: "panel-open" },
+  ])("tw-news-wire: 元の記事を開くが $name で終わると、吹き出しは「$bubble」になる", async ({ reply, bubble }) => {
+    const { platform, advance } = await boot({ store: { ...EMPTY_STORE, news: [linked("https://example.com/n1")] } });
+    const open = vi.spyOn(platform.platform, "openExternal").mockImplementation(reply);
+    click("launcher:news");
+    await flush();
+    click(UI_MARKS.newsOpenLink);
+    await flush();
+    await advance(TELL_MS);
+    expect([open.mock.calls, text(UI_MARKS.bubble)]).toEqual([[["https://example.com/n1"]], bubble]);
+  });
+
+  it("tw-news-wire: 反応のボタンで news-reaction のセリフを要求する", async () => {
+    const { api, advance } = await boot({ store: { ...EMPTY_STORE, news: [linked(null)] }, presence: MANUAL });
+    await advance(3000);
+    click("launcher:news");
+    await flush();
+    click(UI_MARKS.newsReact);
+    await advance(3000);
+    expect(api.requests.filter((trigger) => trigger.kind === "news-reaction")).toEqual([{ kind: "news-reaction", newsId: "n1" }]);
   });
 });
 
@@ -1268,11 +1798,12 @@ describe("renderer の組み立て: セリフの順序と状態", () => {
     api.gates.set("news-reaction", pending.promise);
     click("launcher:news");
     await flush();
-    const rows = Array.from(document.querySelectorAll<HTMLElement>('[name="news-item"]'));
-    const first = rows.find((row) => row.querySelector(".news-title")?.textContent === "a");
-    const second = rows.find((row) => row.querySelector(".news-title")?.textContent === "b");
-    first?.click();
-    second?.click();
+    const rowOf = (title: string): HTMLElement | undefined =>
+      Array.from(document.querySelectorAll<HTMLElement>('[name="news-item"]')).find((row) => row.querySelector(".news-title")?.textContent === title);
+    rowOf("a")?.click();
+    click(UI_MARKS.newsReact);
+    rowOf("b")?.click();
+    click(UI_MARKS.newsReact);
     pending.open();
     await advance(6000);
     expect(studio.finishedTexts().filter((line) => line.startsWith("news-"))).toEqual(["news-b"]);
@@ -1393,7 +1924,167 @@ describe("renderer の組み立て: 最上部の行", () => {
   });
 });
 
+const stubViewport = (initialWidth: number) => {
+  const state = { width: initialWidth };
+  const listeners = new Set<() => void>();
+  vi.stubGlobal("matchMedia", (query: string) => {
+    const limit = Number(/max-width:\s*(\d+)px/.exec(query)?.[1] ?? Number.NaN);
+    return {
+      media: query,
+      get matches(): boolean {
+        return state.width <= limit;
+      },
+      addEventListener: (_type: string, listener: () => void): void => {
+        listeners.add(listener);
+      },
+      removeEventListener: (_type: string, listener: () => void): void => {
+        listeners.delete(listener);
+      },
+    };
+  });
+  return {
+    resize: (width: number): void => {
+      state.width = width;
+      for (const listener of listeners) listener();
+    },
+  };
+};
+
+describe("renderer の組み立て: チャット欄の幅", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("tw-chat-bar-narrow: 接続中、幅 767px ではチャット欄が在り、768px では無く --bar-inset が 0px。境目をまたぐとチャットのパネルが描き直され、送信のフォームの有無が替わる", async () => {
+    const viewport = stubViewport(767);
+    await boot({ store: HOME_AND_C2, link: "connected" });
+    const narrowBar = countOf(UI_MARKS.chatBar);
+    click("launcher:chat");
+    await flush();
+    const narrowForm = countOf(UI_MARKS.chatPaneForm);
+    viewport.resize(768);
+    const wide = { bar: countOf(UI_MARKS.chatBar), form: countOf(UI_MARKS.chatPaneForm), inset: document.documentElement.style.getPropertyValue("--bar-inset") };
+    viewport.resize(767);
+    expect({ narrowBar, narrowForm, wide, backNarrow: [countOf(UI_MARKS.chatBar), countOf(UI_MARKS.chatPaneForm)] }).toEqual({
+      narrowBar: 1,
+      narrowForm: 0,
+      wide: { bar: 0, form: 1, inset: "0px" },
+      backNarrow: [1, 0],
+    });
+  });
+
+  it("tw-chat-bar-narrow: 幅 768px 以上では、チャットのパネルの送信のフォームから orcaSendChat で選んだチャットへ送る", async () => {
+    stubViewport(1024);
+    const { api } = await boot({ store: HOME_AND_C2, link: "connected" });
+    click("launcher:chat");
+    await flush();
+    fill(mark<HTMLInputElement>(UI_MARKS.chatPaneInput), "こんにちは");
+    mark(UI_MARKS.chatPaneSend)?.click();
+    await flush();
+    expect({ calls: api.orca.chats, bar: countOf(UI_MARKS.chatBar) }).toEqual({ calls: [{ chatId: "home", text: "こんにちは" }], bar: 0 });
+  });
+
+  it("tw-chat-bar-narrow: 2 ペインで送っている間に幅が 768px 未満になると、同じチャットが送り先のチャット欄は送信中の印つきで押せず、送り終わると押せる形に戻り、書いた本文は残る", async () => {
+    const viewport = stubViewport(1024);
+    const pending = gate();
+    const { api } = await boot({ store: HOME_AND_C2, link: "connected" });
+    api.gates.set("orca-send-chat", pending.promise);
+    const barState = () => ({
+      sending: mark(UI_MARKS.chatBar)?.hasAttribute(CHAT_SENDING_ATTRIBUTE),
+      input: mark<HTMLInputElement>(UI_MARKS.chatInput)?.disabled,
+      send: mark<HTMLButtonElement>(UI_MARKS.chatSend)?.disabled,
+      text: mark<HTMLInputElement>(UI_MARKS.chatInput)?.value,
+    });
+    click("launcher:chat");
+    await flush();
+    fill(mark<HTMLInputElement>(UI_MARKS.chatPaneInput), "一つ目");
+    mark(UI_MARKS.chatPaneSend)?.click();
+    viewport.resize(767);
+    const whileSending = barState();
+    fill(mark<HTMLInputElement>(UI_MARKS.chatInput), "二つ目");
+    mark(UI_MARKS.chatSend)?.click();
+    pending.open();
+    await flush();
+    expect({ whileSending, calls: api.orca.chats, after: barState() }).toEqual({
+      whileSending: { sending: true, input: true, send: true, text: "" },
+      calls: [{ chatId: "home", text: "一つ目" }],
+      after: { sending: false, input: false, send: false, text: "二つ目" },
+    });
+  });
+});
+
+describe("renderer の組み立て: 2 ペインのチャットの送信", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const paneInput = (): HTMLInputElement | null => mark<HTMLInputElement>(UI_MARKS.chatPaneInput);
+  const paneSend = (): HTMLButtonElement | null => mark<HTMLButtonElement>(UI_MARKS.chatPaneSend);
+  const paneState = () => ({
+    sending: mark(UI_MARKS.chatPaneForm)?.hasAttribute(CHAT_SENDING_ATTRIBUTE),
+    input: paneInput()?.disabled,
+    send: paneSend()?.disabled,
+    text: paneInput()?.value,
+  });
+
+  const sendWhileRedrawn = async (reply: SendReply, pressAgain = false) => {
+    stubViewport(1024);
+    const pending = gate();
+    const harness = await boot({ store: HOME_AND_C2, link: "connected" });
+    harness.api.gates.set("orca-send-chat", pending.promise);
+    harness.api.orca.chatReply.current = reply;
+    click("launcher:chat");
+    await flush();
+    fill(paneInput(), "こんにちは");
+    paneInput()?.focus();
+    paneSend()?.click();
+    harness.api.emit.store(storeWith({ chats: HOME_AND_C2.orca.chats, messages: [{ id: "u1", chatId: "home", role: "user", text: "こんにちは", at: AT }] }));
+    const whileSending = paneState();
+    if (pressAgain) {
+      paneSend()?.click();
+      paneInput()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    }
+    const callsWhileSending = harness.api.orca.chats.length;
+    pending.open();
+    await flush();
+    return { harness, whileSending, callsWhileSending };
+  };
+
+  it("th-split-chat: 送っている間に保存データが変わってパネルが描き直されても、送信のフォームは押せないままで、成功すると入力が空の押せる形に戻り、入力にフォーカスが戻る", async () => {
+    const { harness, whileSending } = await sendWhileRedrawn(SENT);
+    expect({ whileSending, after: paneState(), focused: document.activeElement === paneInput(), calls: harness.api.orca.chats }).toEqual({
+      whileSending: { sending: true, input: true, send: true, text: "こんにちは" },
+      after: { sending: false, input: false, send: false, text: "" },
+      focused: true,
+      calls: [{ chatId: "home", text: "こんにちは" }],
+    });
+  });
+
+  it("th-split-chat: 送っている間に描き直されたフォームで送信のボタンと Enter をもう一度押しても、orcaSendChat は 1 回だけ", async () => {
+    const { harness, callsWhileSending } = await sendWhileRedrawn(SENT, true);
+    expect({ callsWhileSending, calls: harness.api.orca.chats.length }).toEqual({ callsWhileSending: 1, calls: 1 });
+  });
+
+  it("th-split-chat: 送っている間にパネルが描き直された後に送信が失敗すると、本文が残った押せる形に戻り、吹き出しに chatSendFailed が出る", async () => {
+    const { harness, whileSending } = await sendWhileRedrawn(SEND_FAILED);
+    await harness.advance(TELL_MS);
+    expect({ whileSending: whileSending.sending, after: paneState(), bubble: text(UI_MARKS.bubble) }).toEqual({
+      whileSending: true,
+      after: { sending: false, input: false, send: false, text: "こんにちは" },
+      bubble: UI_MESSAGES.chatSendFailed,
+    });
+  });
+});
+
 describe("renderer の組み立て: チャット欄", () => {
+  beforeEach(() => {
+    stubViewport(767);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   const typeAndSend = (text: string): void => {
     fill(mark<HTMLInputElement>(UI_MARKS.chatInput), text);
     mark(UI_MARKS.chatSend)?.click();
@@ -1451,7 +2142,7 @@ describe("renderer の組み立て: チャット欄", () => {
     });
   });
 
-  it("th-boot-watch: チャットのパネルでチャットを選ぶと orcaWatchChat へその id を伝え、パネルを閉じると null を伝える。チャット欄の送り先は選んだチャットになる", async () => {
+  it("th-boot-watch: チャットのパネルでチャットを選ぶと sendWatch へその id を渡し、パネルを閉じると null を渡す。チャット欄の送り先は選んだチャットになる", async () => {
     const { api } = await boot({ store: HOME_AND_C2, link: "connected" });
     click("launcher:chat");
     await flush();
@@ -1459,10 +2150,10 @@ describe("renderer の組み立て: チャット欄", () => {
     click(UI_MARKS.panelClose);
     await flush();
     const target = mark(UI_MARKS.chatTarget)?.getAttribute("data-chat-id");
-    expect({ watched: api.orca.watched, target }).toEqual({ watched: [{ chatId: "c2" }, { chatId: null }], target: "c2" });
+    expect({ watched: api.orca.watching, target }).toEqual({ watched: ["c2", null], target: "c2" });
   });
 
-  it("th-boot-watch: 選んだチャットのままチャットのパネルを開き直すと、そのチャットを見ている旨を伝え直し、別のパネルへ切り替えると null を伝える", async () => {
+  it("th-boot-watch: 選んだチャットのままチャットのパネルを開き直すと、そのチャットを sendWatch へ渡し直し、別のパネルへ切り替えると null を渡す", async () => {
     const { api } = await boot({ store: HOME_AND_C2, link: "connected" });
     click("launcher:chat");
     await flush();
@@ -1472,18 +2163,30 @@ describe("renderer の組み立て: チャット欄", () => {
     await flush();
     click("launcher:tasks");
     await flush();
-    expect(api.orca.watched).toEqual([{ chatId: "c2" }, { chatId: null }, { chatId: "c2" }, { chatId: null }]);
+    expect(api.orca.watching).toEqual(["c2", null, "c2", null]);
   });
 
-  it("th-boot-watch: 未接続になると、選んだチャットを外して null を伝え、チャット欄の送り先はホームチャットに戻る", async () => {
+  it("th-boot-watch: 同じチャットを選び直しても、sendWatch へ同じ値を重ねて渡さない", async () => {
+    const { api } = await boot({ store: HOME_AND_C2, link: "connected" });
+    const select = (): void => document.querySelector<HTMLElement>('[name="chat-select"][data-chat-id="c2"]')?.click();
+    click("launcher:chat");
+    await flush();
+    select();
+    await flush();
+    select();
+    await flush();
+    expect(api.orca.watching).toEqual(["c2"]);
+  });
+
+  it("th-boot-watch: 未接続になると、選んだチャットを外して sendWatch へ null を渡し、チャット欄の送り先はホームチャットに戻る", async () => {
     const { api } = await boot({ store: HOME_AND_C2, link: "connected" });
     click("launcher:chat");
     await flush();
     document.querySelector<HTMLElement>('[name="chat-select"][data-chat-id="c2"]')?.click();
     api.emit.link("disconnected");
     api.emit.link("connected");
-    expect({ watched: api.orca.watched, target: mark(UI_MARKS.chatTarget)?.getAttribute("data-chat-id") }).toEqual({
-      watched: [{ chatId: "c2" }, { chatId: null }],
+    expect({ watched: api.orca.watching, target: mark(UI_MARKS.chatTarget)?.getAttribute("data-chat-id") }).toEqual({
+      watched: ["c2", null],
       target: "home",
     });
   });
@@ -1550,7 +2253,7 @@ describe("renderer の組み立て: 二重の送信", () => {
 });
 
 describe("renderer の組み立て: 保存の失敗", () => {
-  const addSchedule = async (code: StoreFailure | IpcFailure) => {
+  const addSchedule = async (code: StoreFailure | RelayFailure) => {
     const harness = await boot();
     harness.api.mutateReply.current = () => ({ ok: false, code });
     click("launcher:schedule");
@@ -1594,12 +2297,12 @@ describe("renderer の組み立て: 保存の失敗", () => {
 
 describe("renderer の組み立て: 「Orca を開く」", () => {
   it("開く操作が orca-app-missing を返すと、吹き出しに見つからなかった旨が出る。成功した時は出ない", async () => {
-    const { api, advance } = await boot({ store: ORCA_STORE, link: "connected" });
+    const { platform, advance } = await boot({ store: ORCA_STORE, link: "connected" });
     click("orca-open-button");
     await flush();
     await advance(TELL_MS);
     const afterSuccess = text("bubble");
-    api.orcaOpenReply.current = { ok: false, code: "orca-app-missing" };
+    platform.orcaOpenReply.current = { ok: false, code: "orca-app-missing" };
     click("orca-open-button");
     await flush();
     await advance(TELL_MS);
@@ -1633,8 +2336,8 @@ describe("renderer の組み立て: セリフの再生中の失敗の知らせ",
       name: "Orca.app が見つからない（orca-app-missing）",
       message: "Orca.app が見つかりませんでした。設定でパスを確かめてください。",
       ready: (): Promise<Harness> => boot({ store: ORCA_STORE, link: "connected" }),
-      fail: async ({ api }: Harness): Promise<void> => {
-        api.orcaOpenReply.current = { ok: false, code: "orca-app-missing" };
+      fail: async ({ platform }: Harness): Promise<void> => {
+        platform.orcaOpenReply.current = { ok: false, code: "orca-app-missing" };
         click("orca-open-button");
         await flush();
       },
@@ -1684,6 +2387,10 @@ describe("renderer の組み立て: 通知のパネルの既読", () => {
 
 describe("renderer の組み立て: 開いているパネルの描き直し", () => {
   const CHAT_STORE = storeWith({ chats: [chat("c1", true), chat("c2", false)], messages: [] });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
 
   it("入力欄の書きかけは、保存データの変化でパネルを描き直しても、値・選択・フォーカスが残る", async () => {
     const { api } = await boot({ store: CHAT_STORE, link: "connected" });
@@ -1740,6 +2447,7 @@ describe("renderer の組み立て: 開いているパネルの描き直し", ()
   });
 
   it("チャットを選んでも、パネルのスクロール位置は残り、チャット欄の送り先は選んだチャットになる", async () => {
+    stubViewport(767);
     await boot({ store: CHAT_STORE, link: "connected" });
     click("launcher:chat");
     await flush();
@@ -1813,7 +2521,7 @@ describe("renderer の組み立て: 開いているパネルの描き直し", ()
     await sleep(20);
     const urlBefore = document.querySelector(".mcp-url")?.textContent ?? null;
     api.mcp.current = { state: "listening", url: "http://127.0.0.1:47822/mcp", token: "token-1" };
-    api.emit.store({ ...EMPTY_STORE, settings: { ...EMPTY_STORE.settings, mcp: { enabled: true, port: 47822 } } });
+    api.emit.store({ ...EMPTY_STORE, settings: { ...EMPTY_STORE.settings, mcp: { enabled: true } } });
     await sleep(20);
     expect([urlBefore, document.querySelector(".mcp-url")?.textContent ?? null, api.calls.mcpInfo]).toEqual([
       "http://127.0.0.1:47821/mcp",
@@ -2407,7 +3115,7 @@ describe("renderer の組み立て: 試し聞き", () => {
   it.each([
     ["unavailable", async () => ({ ok: true, value: payloadWith("unavailable") }) as const, UI_MESSAGES.ttsTestFailed],
     ["muted", async () => ({ ok: true, value: payloadWith("muted") }) as const, UI_MESSAGES.ttsTestMuted],
-    ["IPC の失敗", async () => ({ ok: false, code: "ipc-invalid-payload" }) as const, UI_MESSAGES.ttsTestFailed],
+    ["中継の失敗", async () => ({ ok: false, code: "relay-unreachable" }) as const, UI_MESSAGES.ttsTestFailed],
     [
       "例外",
       async () => {
@@ -2448,5 +3156,654 @@ describe("renderer の組み立て: 試し聞き", () => {
       shown: `${UI_MESSAGES.ttsTestPlayed}${UI_MESSAGES.ttsEngineAivis}`,
       reopened: "",
     });
+  });
+});
+
+describe("renderer の組み立て: 中継サーバーとの接続と起動の 2 段", () => {
+  const stageOf = (canvas: HTMLElement): string | null => canvas.getAttribute(STAGE_STATE.attribute);
+
+  it("tw-boot: 登録の時に open を渡す偽の api で起動すると、clientReady を 1 回だけ呼び、描画先は ready。2 回目以降の open では何もしない", async () => {
+    const { api, canvas } = await boot();
+    const first = { modelList: api.calls.modelList, stage: stageOf(canvas) };
+    api.emit.connection("reconnecting");
+    api.emit.connection("open");
+    await sleep(20);
+    expect(api.calls.clientReady).toBe(1);
+    expect({ first, modelList: api.calls.modelList }).toEqual({ first: { modelList: 1, stage: STAGE_STATE.ready }, modelList: 1 });
+  });
+
+  it("tw-boot: 1 段目を組み終える前に open を受けても、組み終えた時に 2 段目を 1 回だけ走らせる", async () => {
+    const snapshot = gate();
+    const harness = launch({ connection: "connecting", snapshotGate: snapshot.promise });
+    await flush();
+    harness.api.emit.connection("open");
+    const beforeSnapshot = harness.api.calls.clientReady;
+    snapshot.open();
+    await harness.booted;
+    await sleep(20);
+    expect(harness.api.calls.clientReady).toBe(1);
+    expect({ beforeSnapshot, stage: stageOf(harness.canvas) }).toEqual({ beforeSnapshot: 0, stage: STAGE_STATE.ready });
+  });
+
+  it("tw-boot: 最初の open までは canvas に何も描かず、clientReady を呼ばず、再読込と保存データの変更でもモデルの一覧を取らない。open になると、その時点の保存データのモデルで 1 回だけ起動する", async () => {
+    const { api, canvas, bootCalls } = await boot({ connection: "reconnecting" });
+    click("launcher:settings");
+    await sleep(20);
+    click(UI_MARKS.modelReload);
+    api.emit.store(withModel(EMPTY_STORE, MINI_REF));
+    await sleep(20);
+    const beforeOpen = {
+      clientReady: api.calls.clientReady,
+      modelList: api.calls.modelList,
+      bootCalls: bootCalls.length,
+      stage: stageOf(canvas),
+      bubble: text(UI_MARKS.bubble),
+    };
+    api.emit.connection("open");
+    await sleep(20);
+    expect(beforeOpen).toEqual({ clientReady: 0, modelList: 0, bootCalls: 0, stage: null, bubble: "" });
+    expect({ clientReady: api.calls.clientReady, modelList: api.calls.modelList, bootCalls, stage: stageOf(canvas) }).toEqual({
+      clientReady: 1,
+      modelList: 1,
+      bootCalls: [MINI_ENTRY.rootUrl],
+      stage: STAGE_STATE.ready,
+    });
+  });
+
+  it("tw-boot: 最初の open の前に開いた設定のパネルは、open で mcpInfo を読み直して描き直す。2 回目以降の open では読み直さない", async () => {
+    const { api } = await boot({ connection: "connecting" });
+    const mcpUrl = (): string | null => document.querySelector(".mcp-url")?.textContent ?? null;
+    click("launcher:settings");
+    await sleep(20);
+    const before = { url: mcpUrl(), calls: api.calls.mcpInfo };
+    api.mcp.current = { state: "listening", url: "http://127.0.0.1:47822/mcp", token: "token-1" };
+    api.emit.connection("open");
+    await sleep(20);
+    const opened = { url: mcpUrl(), calls: api.calls.mcpInfo };
+    api.emit.connection("reconnecting");
+    api.emit.connection("open");
+    await sleep(20);
+    expect({ before, opened, reopened: api.calls.mcpInfo }).toEqual({
+      before: { url: "http://127.0.0.1:47821/mcp", calls: 1 },
+      opened: { url: "http://127.0.0.1:47822/mcp", calls: 2 },
+      reopened: 2,
+    });
+  });
+
+  it("tw-boot: 最初の open の前に開いたニュースのパネルは、open で newsRaw を読み直す", async () => {
+    const { api } = await boot({ connection: "connecting" });
+    click("launcher:news");
+    await sleep(20);
+    const before = api.calls.newsRaw;
+    api.emit.connection("open");
+    await sleep(20);
+    expect({ before, after: api.calls.newsRaw }).toEqual({ before: 1, after: 2 });
+  });
+
+  it("tw-boot: 最初の open の前に開いていないパネルの情報は、open で読みに行かない", async () => {
+    const { api } = await boot({ connection: "connecting" });
+    api.emit.connection("open");
+    await sleep(20);
+    expect({ mcpInfo: api.calls.mcpInfo, newsRaw: api.calls.newsRaw }).toEqual({ mcpInfo: 0, newsRaw: 0 });
+  });
+
+  it("tw-boot: connecting の間は手動で表示しても天気を取らず、取得中の表示のまま。最初の open で取ってウィジェットに出す", async () => {
+    const { api } = await boot({ connection: "connecting", presence: MANUAL });
+    const label = (): string | null => mark(UI_MARKS.weatherWidget)?.getAttribute("aria-label") ?? null;
+    await sleep(20);
+    const before = { calls: api.weather.calls.length, label: label() };
+    api.emit.connection("open");
+    await sleep(20);
+    expect({ before, calls: api.weather.calls, city: widgetCity() }).toEqual({
+      before: { calls: 0, label: UI_MESSAGES.weatherLoading },
+      calls: [false],
+      city: WEATHER_VIEW.city,
+    });
+  });
+
+  it("tw-relay-banner: reconnecting の間は relay-banner に relayDisconnected、unauthorized なら relayUnauthorized、open なら relay-banner が無い", async () => {
+    const { api } = await boot({ connection: "reconnecting" });
+    const banner = (): HTMLElement | null => mark(UI_MARKS.relayBanner);
+    expect(banner()?.textContent).toBe(UI_MESSAGES.relayDisconnected);
+    api.emit.connection("unauthorized");
+    const unauthorized = banner()?.textContent;
+    api.emit.connection("open");
+    await sleep(20);
+    expect({ unauthorized, open: banner() }).toEqual({ unauthorized: UI_MESSAGES.relayUnauthorized, open: null });
+  });
+
+  it("tw-relay-banner: unauthorized の間は、設定のパネルを connection のタブで開いた状態にし、メニューとほかのパネルは開けない", async () => {
+    const { api } = await boot({ connection: "open" });
+    api.emit.connection("unauthorized");
+    await flush();
+    const opened = { panel: openedTitle(), tab: selectedSettingsTab() };
+    click(UI_MARKS.launcherHandle);
+    const menu = expanded(UI_MARKS.launcherHandle);
+    click(UI_MARKS.todoButton);
+    await flush();
+    click(UI_MARKS.panelClose);
+    await flush();
+    expect({ opened, menu, after: { panel: openedTitle(), tab: selectedSettingsTab() } }).toEqual({
+      opened: { panel: LAUNCHER_ITEMS.settings.title, tab: settingsTab("connection") },
+      menu: false,
+      after: { panel: LAUNCHER_ITEMS.settings.title, tab: settingsTab("connection") },
+    });
+  });
+
+  it("tw-capabilities: capabilities.openModelsFolder・openOrcaApp が false の時、model-folder-open と orca-open-button が DOM に無い", async () => {
+    await boot({ store: ORCA_STORE, link: "connected", capabilities: { openModelsFolder: false, openOrcaApp: false } });
+    click("launcher:settings");
+    await sleep(20);
+    expect(mark(UI_MARKS.modelFolderOpen)).toBe(null);
+    const settingsShown = countOf(UI_MARKS.modelReload);
+    click("launcher:tasks");
+    await flush();
+    expect({ settingsShown, orcaOpen: countOf("orca-open-button"), stack: countOf("item-stack"), panel: openedTitle() }).toEqual({
+      settingsShown: 1,
+      orcaOpen: 0,
+      stack: 1,
+      panel: LAUNCHER_ITEMS.tasks.title,
+    });
+  });
+
+  it("tw-capabilities: capabilities.windowControl が false の時、設定のパネルに window-hide が無い", async () => {
+    await boot({ capabilities: { windowControl: false } });
+    click("launcher:settings");
+    await sleep(20);
+    expect({ settingsShown: countOf(UI_MARKS.modelReload), hide: countOf(UI_MARKS.windowHide) }).toEqual({ settingsShown: 1, hide: 0 });
+  });
+
+  it("tw-capabilities: storeSnapshot と modelList が失敗しても、EMPTY_STORE と既定のモデルで描き、後から届いた保存データで描き直す", async () => {
+    const { api, bootCalls, canvas } = await boot({ snapshotFails: true, models: async () => ({ ok: false, code: "relay-unreachable" }) });
+    const drawn = {
+      handle: countOf(UI_MARKS.launcherHandle),
+      bootCalls: [...bootCalls],
+      stage: stageOf(canvas),
+      voice: mark(UI_MARKS.voiceToggle)?.getAttribute("aria-pressed"),
+    };
+    api.emit.store(withVoice(EMPTY_STORE, { enabled: false }));
+    expect({ drawn, voiceAfterHello: mark(UI_MARKS.voiceToggle)?.getAttribute("aria-pressed") }).toEqual({
+      drawn: { handle: 1, bootCalls: [DEFAULT_ENTRY.rootUrl], stage: STAGE_STATE.ready, voice: "true" },
+      voiceAfterHello: "false",
+    });
+  });
+
+  it("tw-asset-blob: 背景は fetchAsset の Blob から作った blob: の URL を img の src にし、モデルを替えたら前の URL を revoke する", async () => {
+    const { api, background } = await boot({ store: withModel(EMPTY_STORE, MINI_REF) });
+    const firstUrl = background.getAttribute("src") ?? "";
+    const first = { blob: firstUrl.startsWith("blob:"), asset: assetOf(firstUrl) };
+    api.emit.store(withModel(EMPTY_STORE, DEFAULT_MODEL));
+    await sleep(20);
+    expect(objectUrls.revoked).toEqual([firstUrl]);
+    expect({ first, second: assetOf(background.getAttribute("src")), fetched: api.assets }).toEqual({
+      first: { blob: true, asset: MINI_ENTRY.backgroundUrl },
+      second: DEFAULT_ENTRY.backgroundUrl,
+      fetched: [MINI_ENTRY.backgroundUrl, DEFAULT_ENTRY.backgroundUrl],
+    });
+  });
+
+  it("tw-asset-blob: 接続が閉じても、2 回目の open で hello の保存データに置き換わっても、表示中の背景はそのまま", async () => {
+    const store = withModel(EMPTY_STORE, MINI_REF);
+    const { api, background } = await boot({ store });
+    const shown = background.getAttribute("src");
+    api.emit.connection("reconnecting");
+    await sleep(20);
+    const whileClosed = background.getAttribute("src");
+    api.emit.connection("open");
+    api.emit.store(store);
+    await sleep(20);
+    expect({ whileClosed, reopened: background.getAttribute("src"), revoked: objectUrls.revoked, fetched: api.assets }).toEqual({
+      whileClosed: shown,
+      reopened: shown,
+      revoked: [],
+      fetched: [MINI_ENTRY.backgroundUrl],
+    });
+  });
+});
+
+describe("renderer の組み立て: 接続のタブ", () => {
+  const CLIENT_TOKEN = "q7Vt2Lm9Xc4Rb8Np1Kd6Hs3Fw0Jy5Gz-Ua_Te2Ok8Bi";
+  const REMOTE_CONNECTION: ConnectionConfig = { mode: "remote", url: "http://192.168.0.120:47821", token: CLIENT_TOKEN };
+  const stageOf = (canvas: HTMLElement): string | null => canvas.getAttribute(STAGE_STATE.attribute);
+
+  const submitConnection = async (config: ConnectionConfig): Promise<void> => {
+    fill(mark<HTMLSelectElement>(UI_MARKS.connectionMode), config.mode, "change");
+    fill(mark<HTMLInputElement>(UI_MARKS.connectionUrl), config.url);
+    fill(mark<HTMLInputElement>(UI_MARKS.connectionToken), config.token);
+    click(UI_MARKS.connectionSave);
+    await sleep(20);
+  };
+
+  it("tw-connection: 接続先が無いまま起動すると connection のタブで開き、メニューは開けず、canvas に何も描かず modelList・clientReady を呼ばない。保存が connection-invalid-url なら connection-status にその文、成功なら reconnect を 1 回呼び capabilities() を読み直して model-folder-open が出る。open で modelList と clientReady が 1 回ずつで data-stage が ready、reconnecting から open に戻っても増えない", async () => {
+    const { api, platform, canvas, reconnects } = await boot({ connection: "not-configured", savedConnection: { ok: true, value: null } });
+    click(UI_MARKS.launcherHandle);
+    const locked = {
+      panel: openedTitle(),
+      tab: selectedSettingsTab(),
+      menu: expanded(UI_MARKS.launcherHandle),
+      stage: stageOf(canvas),
+      calls: { modelList: api.calls.modelList, clientReady: api.calls.clientReady },
+      folderOpen: countOf(UI_MARKS.modelFolderOpen),
+      status: text(UI_MARKS.connectionStatus),
+    };
+    platform.connection.saveReply.current = { ok: false, code: "connection-invalid-url" };
+    await submitConnection({ mode: "remote", url: "ftp://192.168.0.120", token: CLIENT_TOKEN });
+    const invalid = { status: text(UI_MARKS.connectionStatus), reconnects: reconnects.count, tab: selectedSettingsTab() };
+    platform.connection.saveReply.current = { ok: true, value: true };
+    await submitConnection(LOCAL_CONNECTION);
+    const saved = { reconnects: reconnects.count, folderOpen: countOf(UI_MARKS.modelFolderOpen), status: text(UI_MARKS.connectionStatus) };
+    api.emit.connection("open");
+    await sleep(20);
+    const opened = { clientReady: api.calls.clientReady, stage: stageOf(canvas) };
+    const modelListAfterOpen = api.calls.modelList;
+    api.emit.connection("reconnecting");
+    api.emit.connection("open");
+    await sleep(20);
+    expect(locked).toEqual({
+      panel: LAUNCHER_ITEMS.settings.title,
+      tab: settingsTab("connection"),
+      menu: false,
+      stage: null,
+      calls: { modelList: 0, clientReady: 0 },
+      folderOpen: 0,
+      status: UI_MESSAGES.connectionStateNotConfigured,
+    });
+    expect(invalid).toEqual({ status: UI_MESSAGES.connectionInvalidUrl, reconnects: 0, tab: settingsTab("connection") });
+    expect({ saved, saves: platform.connection.saves }).toEqual({
+      saved: { reconnects: 1, folderOpen: 1, status: UI_MESSAGES.connectionStateConnecting },
+      saves: [{ mode: "remote", url: "ftp://192.168.0.120", token: CLIENT_TOKEN }, LOCAL_CONNECTION],
+    });
+    expect(modelListAfterOpen).toBe(1);
+    expect(api.calls.modelList).toBe(1);
+    expect({ opened, clientReady: api.calls.clientReady }).toEqual({ opened: { clientReady: 1, stage: STAGE_STATE.ready }, clientReady: 1 });
+  });
+
+  it.each([
+    ["接続の設定が local のまま接続先が無い", { ok: true, value: LOCAL_CONNECTION } as const, UI_MESSAGES.connectionLocalFailed],
+    ["接続の設定を読めない（connection-io）", { ok: false, code: "connection-io" } as const, UI_MESSAGES.connectionIo],
+  ])("tw-connection: %s時は、connection-status に失敗の文を出す", async (_name, savedConnection, expected) => {
+    await boot({ connection: "not-configured", savedConnection });
+    expect({ tab: selectedSettingsTab(), status: text(UI_MARKS.connectionStatus) }).toEqual({ tab: settingsTab("connection"), status: expected });
+  });
+
+  it("tw-connection: 接続先が保存済みで reconnecting の間に model-reload を押しても modelList は 0 回で、open の後に 1 回。clientReady が失敗しても data-stage が ready", async () => {
+    const { api, canvas } = await boot({ connection: "reconnecting", savedConnection: { ok: true, value: REMOTE_CONNECTION }, clientReadyFails: true });
+    click("launcher:settings");
+    await sleep(20);
+    click(UI_MARKS.modelReload);
+    await sleep(20);
+    const beforeOpen = api.calls.modelList;
+    api.emit.connection("open");
+    await sleep(20);
+    expect(api.calls.modelList).toBe(1);
+    expect({ beforeOpen, clientReady: api.calls.clientReady, stage: stageOf(canvas) }).toEqual({ beforeOpen: 0, clientReady: 1, stage: STAGE_STATE.ready });
+  });
+
+  const NEXT_REMOTE: ConnectionConfig = { mode: "remote", url: "http://192.168.0.121:47821", token: "Zr4Wq8Ny2Lb6Tc0Vm3Xd7Hs1Kf5Gj9Pa-Ue_Io4Ah2" };
+  const NEXT_MCP: McpInfo = { state: "listening", url: "http://192.168.0.121:47821/mcp", token: "token-next" };
+  const mcpUrl = (): string | null => document.querySelector(".mcp-url")?.textContent ?? null;
+
+  const openConnectionTab = async (): Promise<void> => {
+    click("launcher:settings");
+    await sleep(20);
+    click(settingsTab("connection"));
+  };
+
+  it("tw-connection-reread: remote の接続先を別の remote に替えて保存すると、次の open で mcpInfo とモデルの一覧を読み直し、MCP の欄と描くモデルが新しいサーバーのものになる。その後 reconnecting から open に戻っても読み直さない", async () => {
+    const catalog: { current: ModelCatalog } = { current: { entries: [DEFAULT_ENTRY], userDir: "/data/models" } };
+    const store = withModel(EMPTY_STORE, MINI_REF);
+    const { api, stage, bootCalls } = await boot({
+      store,
+      savedConnection: { ok: true, value: REMOTE_CONNECTION },
+      models: async () => ({ ok: true, value: catalog.current }),
+    });
+    await openConnectionTab();
+    const before = { url: mcpUrl(), modelList: api.calls.modelList, booted: [...bootCalls] };
+    api.mcp.current = NEXT_MCP;
+    catalog.current = MODEL_CATALOG;
+    await submitConnection(NEXT_REMOTE);
+    api.emit.store(store);
+    api.emit.connection("open");
+    await sleep(20);
+    const reread = { url: mcpUrl(), mcpInfo: api.calls.mcpInfo, modelList: api.calls.modelList, loads: stage.modelLoads.map((source) => source.rootUrl) };
+    api.emit.connection("reconnecting");
+    api.emit.connection("open");
+    await sleep(20);
+    expect(before).toEqual({ url: "http://127.0.0.1:47821/mcp", modelList: 1, booted: [DEFAULT_ENTRY.rootUrl] });
+    expect(reread).toEqual({ url: NEXT_MCP.url, mcpInfo: 2, modelList: 2, loads: [MINI_ENTRY.rootUrl] });
+    expect({ mcpInfo: api.calls.mcpInfo, modelList: api.calls.modelList }).toEqual({ mcpInfo: 2, modelList: 2 });
+  });
+
+  it("tw-connection-reread: 前のサーバーでも新しいサーバーでも選んだモデルが invalid の時、保存の後の open の読み直しで一覧を取り直しても、同じ problem と requested の組の modelFallback を出し直さない", async () => {
+    const store = withModel(EMPTY_STORE, BROKEN_REF);
+    const { api, advance, bubbles } = await boot({ store, savedConnection: { ok: true, value: REMOTE_CONNECTION } });
+    await advance(TELL_MS);
+    await openConnectionTab();
+    await advance(TELL_MS);
+    await submitConnection(NEXT_REMOTE);
+    api.emit.store(store);
+    api.emit.connection("open");
+    await sleep(20);
+    await advance(TELL_MS);
+    expect({ modelList: api.calls.modelList, announced: announcedIn(bubbles.shown()) }).toEqual({ modelList: 2, announced: [UI_MESSAGES.modelFallback] });
+  });
+
+  it("tw-connection-reread: 保存の後、open の前に開いたニュースのパネルは、open で newsRaw を読み直す", async () => {
+    const { api } = await boot({ savedConnection: { ok: true, value: REMOTE_CONNECTION } });
+    await openConnectionTab();
+    await submitConnection(NEXT_REMOTE);
+    click("launcher:news");
+    await sleep(20);
+    const before = api.calls.newsRaw;
+    api.emit.connection("open");
+    await sleep(20);
+    expect({ before, after: api.calls.newsRaw }).toEqual({ before: 1, after: 2 });
+  });
+
+  describe("保存の後の最初の open の clientReady", () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    const countRuntimeStarts = (): { readonly count: () => number } => {
+      const create = characterRuntime.createCharacterRuntime;
+      const starts = { value: 0 };
+      vi.spyOn(characterRuntime, "createCharacterRuntime").mockImplementation((handles, runtimeDeps) => {
+        const runtime = create(handles, runtimeDeps);
+        return {
+          ...runtime,
+          start: () => {
+            starts.value += 1;
+            runtime.start();
+          },
+        };
+      });
+      return { count: () => starts.value };
+    };
+
+    const orcaShown = (): readonly string[] => marks().filter((shown) => orcaMarks.includes(shown));
+
+    it("tw-connection-reread: 保存の後の最初の open で clientReady を 1 回送り、返った link で Orca の UI を出し分ける。2 回目以降の open では送らず、キャラクターの動きの開始は起動の 1 回だけ", async () => {
+      const starts = countRuntimeStarts();
+      const { api } = await boot({ store: ORCA_STORE, link: "disconnected", savedConnection: { ok: true, value: REMOTE_CONNECTION } });
+      const booted = { clientReady: api.calls.clientReady, starts: starts.count(), chat: marks().includes("launcher:chat") };
+      await openConnectionTab();
+      api.readyLink.current = "connected";
+      await submitConnection(NEXT_REMOTE);
+      api.emit.store(ORCA_STORE);
+      api.emit.connection("open");
+      await sleep(20);
+      const reread = { clientReady: api.calls.clientReady, chat: marks().includes("launcher:chat") };
+      api.emit.connection("reconnecting");
+      api.emit.connection("open");
+      await sleep(20);
+      expect({ booted, reread }).toEqual({ booted: { clientReady: 1, starts: 1, chat: false }, reread: { clientReady: 2, chat: true } });
+      expect({ clientReady: api.calls.clientReady, starts: starts.count() }).toEqual({ clientReady: 2, starts: 1 });
+    });
+
+    it("tw-connection-reread: 保存の後の open の clientReady の返りを待つ間にもう一度保存すると、古い返りの link を当てず、新しいサーバーの link のまま", async () => {
+      const ready = gate();
+      const { api } = await boot({ store: ORCA_STORE, link: "disconnected", savedConnection: { ok: true, value: REMOTE_CONNECTION } });
+      await openConnectionTab();
+      api.readyLink.current = "connected";
+      api.gates.set("client-ready", ready.promise);
+      await submitConnection(NEXT_REMOTE);
+      api.emit.store(ORCA_STORE);
+      api.emit.connection("open");
+      await sleep(20);
+      const pending = api.calls.clientReady;
+      api.gates.delete("client-ready");
+      api.readyLink.current = "disconnected";
+      await submitConnection(REMOTE_CONNECTION);
+      api.emit.store(ORCA_STORE);
+      api.emit.link("disconnected");
+      api.emit.connection("open");
+      await sleep(20);
+      ready.open();
+      await sleep(20);
+      expect({ pending, clientReady: api.calls.clientReady, orca: orcaShown() }).toEqual({ pending: 2, clientReady: 3, orca: [] });
+    });
+  });
+
+  describe("保存をまたいだ HTTP の結果", () => {
+    const SAVED_REMOTE = { savedConnection: { ok: true, value: REMOTE_CONNECTION } } as const;
+    const OLD_MCP: McpInfo = { state: "listening", url: "http://192.168.0.120:47821/mcp", token: "token-old" };
+    const CHIYODA: readonly PlaceCandidate[] = [{ prefecture: "東京都", label: "千代田区千代田", latitude: 35.69, longitude: 139.75 }];
+    const withMcpEnabled = (store: StoreData): StoreData => ({ ...store, settings: { ...store.settings, mcp: { enabled: true } } });
+    const clickRegenerate = (): void => {
+      document.querySelector<HTMLElement>('[name="token-regenerate"]')?.click();
+    };
+
+    const switchServer = async (api: ReturnType<typeof launch>["api"]): Promise<void> => {
+      click(settingsTab("connection"));
+      await submitConnection(NEXT_REMOTE);
+      api.emit.connection("open");
+      await sleep(20);
+    };
+
+    it("ニュースの取得の途中で接続の設定を保存すると、前のサーバーから届いたニュースを保存データへ入れない", async () => {
+      const news = gate();
+      const { api } = await boot(SAVED_REMOTE);
+      api.gates.set("news-raw", news.promise);
+      click("launcher:news");
+      await sleep(20);
+      api.gates.delete("news-raw");
+      click("launcher:settings");
+      await sleep(20);
+      await switchServer(api);
+      news.open();
+      await sleep(20);
+      expect(api.mutations.filter((mutation) => mutation.op === "news.ingest-rss")).toEqual([]);
+    });
+
+    it("MCP の情報の取得の途中で接続の設定を保存すると、前のサーバーが返した MCP の情報で、新しいサーバーから読み直した情報を上書きしない", async () => {
+      const info = gate();
+      const { api } = await boot(SAVED_REMOTE);
+      click("launcher:settings");
+      await sleep(20);
+      api.mcp.current = OLD_MCP;
+      api.gates.set("mcp-info", info.promise);
+      api.emit.store(withMcpEnabled(EMPTY_STORE));
+      await sleep(20);
+      api.gates.delete("mcp-info");
+      api.mcp.current = NEXT_MCP;
+      await switchServer(api);
+      info.open();
+      await sleep(20);
+      api.emit.store(withFraming(withMcpEnabled(EMPTY_STORE), "chest"));
+      await sleep(20);
+      expect(mcpUrl()).toBe(NEXT_MCP.url);
+    });
+
+    it("トークンの再発行の途中で接続の設定を保存すると、前のサーバーが返した MCP の情報で、新しいサーバーから読み直した情報を上書きしない", async () => {
+      const renewed = gate();
+      const { api } = await boot(SAVED_REMOTE);
+      click("launcher:settings");
+      await sleep(20);
+      click(settingsTab("mcp"));
+      api.mcp.current = OLD_MCP;
+      api.gates.set("mcp-regenerate", renewed.promise);
+      clickRegenerate();
+      clickRegenerate();
+      await sleep(20);
+      api.gates.delete("mcp-regenerate");
+      api.mcp.current = NEXT_MCP;
+      await switchServer(api);
+      renewed.open();
+      await sleep(20);
+      api.emit.store(withFraming(EMPTY_STORE, "chest"));
+      await sleep(20);
+      expect(mcpUrl()).toBe(NEXT_MCP.url);
+    });
+
+    it("clientReady の途中で接続の設定を保存すると、前のサーバーが返した接続の状態ではなく、新しいサーバーの接続の状態で Orca の UI を出し分ける", async () => {
+      const ready = gate();
+      const harness = launch({ ...SAVED_REMOTE, store: ORCA_STORE, link: "connected" });
+      harness.api.gates.set("client-ready", ready.promise);
+      await sleep(20);
+      const pending = harness.api.calls.clientReady;
+      harness.api.gates.delete("client-ready");
+      harness.api.readyLink.current = "disconnected";
+      click("launcher:settings");
+      await sleep(20);
+      click(settingsTab("connection"));
+      await submitConnection(NEXT_REMOTE);
+      harness.api.emit.link("disconnected");
+      harness.api.emit.connection("open");
+      await sleep(20);
+      ready.open();
+      await harness.booted;
+      await sleep(20);
+      expect({ pending, clientReady: harness.api.calls.clientReady, orca: marks().filter((shown) => orcaMarks.includes(shown)) }).toEqual({
+        pending: 1,
+        clientReady: 2,
+        orca: [],
+      });
+    });
+
+    it("郵便番号の検索の途中で接続の設定を保存すると、前のサーバーで引いた地点を新しいサーバーへ保存しない", async () => {
+      const lookup = gate();
+      const { api } = await boot(SAVED_REMOTE);
+      click("launcher:settings");
+      await sleep(20);
+      api.postal.reply.current = { ok: true, value: CHIYODA };
+      api.gates.set("place-lookup-postal", lookup.promise);
+      fill(mark<HTMLInputElement>(UI_MARKS.postalInput), "1000001");
+      mark<HTMLInputElement>(UI_MARKS.postalInput)?.form?.requestSubmit();
+      await sleep(20);
+      await switchServer(api);
+      lookup.open();
+      await sleep(20);
+      expect({ lookups: api.postal.lookups.length, saved: settingsUpdates(api.mutations) }).toEqual({ lookups: 1, saved: [] });
+    });
+
+    it("モデルの一覧の取得の途中で接続の設定を保存すると、前のサーバーの一覧で、新しいサーバーの一覧から決めた描くモデルを上書きしない", async () => {
+      const list = gate();
+      const held: { current: Promise<void> | undefined } = { current: undefined };
+      const catalog: { current: ModelCatalog } = { current: { entries: [DEFAULT_ENTRY], userDir: "/data/models" } };
+      const { api, stage } = await boot({
+        ...SAVED_REMOTE,
+        store: withModel(EMPTY_STORE, MINI_REF),
+        models: async () => {
+          const value = catalog.current;
+          await held.current;
+          return { ok: true, value };
+        },
+      });
+      click("launcher:settings");
+      await sleep(20);
+      held.current = list.promise;
+      click(UI_MARKS.modelReload);
+      await sleep(20);
+      held.current = undefined;
+      catalog.current = MODEL_CATALOG;
+      await switchServer(api);
+      list.open();
+      await sleep(20);
+      expect({ modelList: api.calls.modelList, loads: stage.modelLoads.map((source) => source.rootUrl) }).toEqual({ modelList: 3, loads: [MINI_ENTRY.rootUrl] });
+    });
+  });
+});
+
+describe("renderer の組み立て: 狭い幅のニュース・通知のパネルを開く時の状態", () => {
+  const WIDE = 1280;
+  const NARROW = 600;
+  const newsItem = (id: string): NewsItem => ({
+    id,
+    source: "rss",
+    title: id,
+    summary: null,
+    url: null,
+    tag: "tag",
+    publishedAt: AT,
+    reactionText: null,
+  });
+  const KINDS = [
+    {
+      name: "news",
+      launcher: "launcher:news",
+      rowOf: (id: string): string => `[name="news-item"][data-news-id="${id}"]`,
+      detailTitle: ".news-detail-title",
+      store: { ...EMPTY_STORE, news: [newsItem("a"), newsItem("b")] },
+      link: "disconnected" as const,
+    },
+    {
+      name: "notices",
+      launcher: "launcher:notices",
+      rowOf: (id: string): string => `[data-notice-id="${id}"]`,
+      detailTitle: ".notice-detail-title",
+      store: storeWith({ notices: [notice("a", true), notice("b", true)] }),
+      link: "connected" as const,
+    },
+  ];
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const pick = (rowOf: (id: string) => string, id: string): void => {
+    document.querySelector<HTMLElement>(rowOf(id))?.click();
+  };
+
+  const shape = (detailTitle: string) => ({
+    list: countOf(UI_MARKS.splitList),
+    back: countOf(UI_MARKS.splitBack),
+    detail: document.querySelector(detailTitle)?.textContent ?? null,
+  });
+
+  it.each(KINDS)("tw-split-reopen: $name を広い幅で選んで閉じ、狭い幅で開くと、一覧だけを出す（選んだ項目は保つ）", async (kind) => {
+    const viewport = stubViewport(WIDE);
+    await boot({ store: kind.store, link: kind.link });
+    click(kind.launcher);
+    await flush();
+    pick(kind.rowOf, "b");
+    click(UI_MARKS.panelClose);
+    await flush();
+    viewport.resize(NARROW);
+    click(kind.launcher);
+    await flush();
+    expect({ ...shape(kind.detailTitle), kept: document.querySelector(kind.rowOf("b"))?.getAttribute("aria-pressed") }).toEqual({
+      list: 1,
+      back: 0,
+      detail: null,
+      kept: "true",
+    });
+  });
+
+  it.each(KINDS)("tw-split-reopen: $name を狭い幅で詳細まで開いて閉じ、開き直すと、一覧だけを出す", async (kind) => {
+    stubViewport(NARROW);
+    await boot({ store: kind.store, link: kind.link });
+    click(kind.launcher);
+    await flush();
+    pick(kind.rowOf, "b");
+    const opened = shape(kind.detailTitle);
+    click(UI_MARKS.panelClose);
+    await flush();
+    click(kind.launcher);
+    await flush();
+    expect({ opened, reopened: shape(kind.detailTitle) }).toEqual({
+      opened: { list: 0, back: 1, detail: "b" },
+      reopened: { list: 1, back: 0, detail: null },
+    });
+  });
+
+  it.each(KINDS)("tw-split-reopen: $name の詳細を狭い幅で出している間は、保存データの変更で描き直しても、同じ項目の詳細のまま", async (kind) => {
+    stubViewport(NARROW);
+    const { api } = await boot({ store: kind.store, link: kind.link });
+    click(kind.launcher);
+    await flush();
+    pick(kind.rowOf, "b");
+    api.emit.store({ ...kind.store, todos: [todoItem("t1", "牛乳")] });
+    expect(shape(kind.detailTitle)).toEqual({ list: 0, back: 1, detail: "b" });
+  });
+
+  it.each(KINDS)("tw-split-reopen: $name を広い幅で選んでも、その後に狭くなった時に詳細へ替わらない（一覧のまま）", async (kind) => {
+    const viewport = stubViewport(WIDE);
+    await boot({ store: kind.store, link: kind.link });
+    click(kind.launcher);
+    await flush();
+    pick(kind.rowOf, "b");
+    viewport.resize(NARROW);
+    expect(shape(kind.detailTitle)).toEqual({ list: 1, back: 0, detail: null });
   });
 });

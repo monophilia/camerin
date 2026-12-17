@@ -1,13 +1,14 @@
 import { DEFAULT_MODEL, UI_MESSAGES } from "../../contract/types";
-import type { ActiveModel, ModelCatalog, ModelEntry, ModelProblem, ModelRef, StageModelSource } from "../../contract/types";
+import type { ActiveModel, ModelCatalog, ModelEntry, ModelProblem, ModelRef, RelayFailure, Result, StageModelSource } from "../../contract/types";
 import { resolveActiveModel, sameModel } from "../../shared/model/active";
 
 type SessionDeps = {
-  listModels(): Promise<ModelCatalog>;
+  listModels(): Promise<Result<ModelCatalog, RelayFailure>>;
   load(source: StageModelSource): Promise<boolean>;
   setBackground(url: string): void;
   notify(text: string): void;
   onChange(): void;
+  onRecovered(): void;
 };
 
 type Phase = "booting" | "running" | "boot-failed";
@@ -19,6 +20,7 @@ type Notified = { readonly problem: ModelProblem; readonly requested: ModelRef }
 
 export type ModelSession = {
   apply(requested: ModelRef, force: boolean): Promise<ApplyResult>;
+  refresh(requested: ModelRef): Promise<ApplyResult>;
   phase(): Phase;
   active(): ActiveModel | null;
   catalog(): ModelCatalog | null;
@@ -47,6 +49,7 @@ export const createModelSession = (deps: SessionDeps): ModelSession => {
   const remembered: { current: Remembered | null } = { current: null };
   const ticket = { current: 0 };
   const lastStarted: { current: ModelRef | null } = { current: null };
+  const listStale = { current: false };
   const forcing = { current: 0 };
   const active: { current: ActiveModel | null } = { current: null };
   const catalog: { current: ModelCatalog | null } = { current: null };
@@ -73,8 +76,13 @@ export const createModelSession = (deps: SessionDeps): ModelSession => {
   const loadEntry = (entry: ModelEntry): Promise<boolean> =>
     settle(() => deps.load({ ref: entry.ref, rootUrl: entry.rootUrl }), false);
 
+  const listCatalog = async (): Promise<ModelCatalog | null> => {
+    const reply = await deps.listModels();
+    return reply.ok ? reply.value : null;
+  };
+
   const attempt = async (requested: ModelRef, mine: number): Promise<Loaded | "failed" | "superseded"> => {
-    const fetched = await settle<ModelCatalog | null>(() => deps.listModels(), null);
+    const fetched = await settle(listCatalog, null);
     if (mine !== ticket.current) return "superseded";
     const wanted = resolveActiveModel(fetched, requested);
     const readWanted = await loadEntry(wanted.entry);
@@ -108,6 +116,7 @@ export const createModelSession = (deps: SessionDeps): ModelSession => {
     ticket.current += 1;
     const mine = ticket.current;
     lastStarted.current = requested;
+    listStale.current = false;
     const weight = force ? 1 : 0;
     forcing.current += weight;
     emit();
@@ -122,7 +131,7 @@ export const createModelSession = (deps: SessionDeps): ModelSession => {
   };
 
   const applyRunning = async (requested: ModelRef, force: boolean): Promise<Outcome> => {
-    const unchanged = !force && lastStarted.current !== null && sameModel(lastStarted.current, requested);
+    const unchanged = !force && !listStale.current && lastStarted.current !== null && sameModel(lastStarted.current, requested);
     if (unchanged) return "ok";
     const result = await run(requested, force);
     if (result === "failed") invoke(() => deps.notify(UI_MESSAGES.sceneFailed));
@@ -139,7 +148,7 @@ export const createModelSession = (deps: SessionDeps): ModelSession => {
     }
     phase.current = "running";
     emit();
-    if (later !== null && (later.force || !sameModel(later.requested, requested))) void apply(later.requested, later.force);
+    if (later !== null && (later.force || listStale.current || !sameModel(later.requested, requested))) void apply(later.requested, later.force);
     return result;
   };
 
@@ -148,20 +157,36 @@ export const createModelSession = (deps: SessionDeps): ModelSession => {
     return finishBoot(await run(requested, force), requested);
   };
 
+  const applyRetry = async (requested: ModelRef, force: boolean): Promise<Outcome> => {
+    const result = await run(requested, force);
+    if (result === "failed") invoke(() => deps.notify(UI_MESSAGES.sceneFailed));
+    if (result !== "ok") return result;
+    phase.current = "running";
+    emit();
+    invoke(() => deps.onRecovered());
+    return result;
+  };
+
   const remember = (requested: ModelRef, force: boolean): "deferred" => {
     remembered.current = { requested, force: force || remembered.current?.force === true };
     return "deferred";
   };
 
   const apply = (requested: ModelRef, force: boolean): Promise<ApplyResult> => {
-    if (phase.current === "boot-failed") return Promise.resolve("failed");
+    if (phase.current === "boot-failed") return applyRetry(requested, force);
     if (bootRequested.current === null) return applyBoot(requested, force);
     if (phase.current === "booting") return Promise.resolve(remember(requested, force));
     return applyRunning(requested, force);
   };
 
+  const refresh = (requested: ModelRef): Promise<ApplyResult> => {
+    listStale.current = true;
+    return apply(requested, false);
+  };
+
   return {
     apply,
+    refresh,
     phase: () => phase.current,
     active: () => active.current,
     catalog: () => catalog.current,

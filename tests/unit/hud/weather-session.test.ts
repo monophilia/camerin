@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { WEATHER, WEATHER_WIDGET } from "../../../src/contract/types";
-import type { FeedFailure, IpcFailure, Result, Settings, WeatherView, WeatherWidgetState } from "../../../src/contract/types";
+import type { FeedFailure, RelayFailure, Result, Settings, WeatherView, WeatherWidgetState } from "../../../src/contract/types";
 import { createWeatherSession } from "../../../src/renderer/app/weather-session";
 
-type Reply = Result<WeatherView, FeedFailure | IpcFailure>;
+type Reply = Result<WeatherView, FeedFailure | RelayFailure>;
 type Place = Settings["weather"];
 type Call = { readonly refresh: boolean; readonly number: number; readonly nowMs: number };
 type Pending = { readonly resolve: (reply: Reply) => void };

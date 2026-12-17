@@ -1,16 +1,20 @@
 import { EMPTY_STORE, HUD_LAYOUT, LAUNCHER_ITEMS, STAGE_STATE, UI_ATTRIBUTE, UI_MARKS, UI_MESSAGES } from "../../contract/types";
 import type {
   AudioPort,
-  IpcFailure,
+  ConnectionConfig,
+  ConnectionFailure,
   McpInfo,
   OrcaLinkState,
   PanelId,
   PlaceCandidate,
+  PlatformPort,
   PostalFailure,
   PresenceMode,
   PresenceNotice,
-  PreloadApi,
+  RelayConnectionState,
+  RelayFailure,
   Result,
+  RoomApi,
   Settings,
   SettingsTabId,
   SpeechPayload,
@@ -41,10 +45,13 @@ import type { CharacterRuntime } from "./character-runtime";
 import { createModelSession } from "./model-session";
 import { capturePanelState, restorePanelState, withoutDrafts } from "./panel-state";
 import type { PanelState } from "./panel-state";
+import { createPresenceSession } from "./presence-session";
 import { createWeatherSession } from "./weather-session";
 
 export type BootDeps = {
-  readonly api: PreloadApi;
+  readonly api: RoomApi;
+  readonly platform: PlatformPort;
+  reconnect(): Promise<void>;
   readonly canvas: HTMLElement;
   readonly hudRoot: HTMLElement;
   readonly audio: AudioPort;
@@ -66,17 +73,21 @@ const LABELS = {
 
 const POSTAL_IDLE: PostalSearch = { phase: "idle" };
 const POSTAL_SEARCHING: PostalSearch = { phase: "searching" };
-const POSTAL_LOOKUP_THREW: Result<readonly PlaceCandidate[], PostalFailure> = { ok: false, code: "postal-network" };
+const POSTAL_LOOKUP_THREW: Result<readonly PlaceCandidate[], PostalFailure | RelayFailure> = { ok: false, code: "postal-network" };
 const VOICE_TEST_IDLE: VoiceTestState = { phase: "idle" };
 const VOICE_TEST_RUNNING: VoiceTestState = { phase: "running" };
 const VOICE_TEST_UNAVAILABLE: VoiceTestState = { phase: "unavailable" };
+
+const LOCKED_CONNECTIONS: readonly RelayConnectionState[] = ["not-configured", "unauthorized"];
+const CONNECTION_READ_THREW: Result<ConnectionConfig | null, ConnectionFailure> = { ok: false, code: "connection-io" };
+const CONNECTION_SAVE_THREW: Result<true, ConnectionFailure> = { ok: false, code: "connection-io" };
 
 const isOrcaPanel = (panel: PanelId): boolean => LAUNCHER_ITEMS[panel].group === "orca";
 
 const unreadNotices = (store: StoreData): number => store.orca.notices.filter((notice) => !notice.read).length;
 
 const mcpSettingsChanged = (before: StoreData, after: StoreData): boolean =>
-  before.settings.mcp.enabled !== after.settings.mcp.enabled || before.settings.mcp.port !== after.settings.mcp.port;
+  before.settings.mcp.enabled !== after.settings.mcp.enabled;
 
 const showAppTitle = (doc: Document): void => {
   const element = doc.head.querySelector("title") ?? doc.head.appendChild(doc.createElement("title"));
@@ -84,12 +95,18 @@ const showAppTitle = (doc: Document): void => {
 };
 
 export const bootRenderer = async (deps: BootDeps): Promise<void> => {
-  const { api } = deps;
+  const { api, platform } = deps;
   showAppTitle(deps.hudRoot.ownerDocument);
   const store: { current: StoreData } = { current: EMPTY_STORE };
   const link: { current: OrcaLinkState } = { current: "disconnected" };
   const mcp: { current: McpInfo } = { current: NO_MCP };
   const selectedChat: { current: string | null } = { current: null };
+  const selectedNotice: { current: string | null } = { current: null };
+  const noticeDetailOpen = { current: false };
+  const selectedNews: { current: string | null } = { current: null };
+  const newsDetailOpen = { current: false };
+  const narrowQuery = typeof window.matchMedia === "function" ? window.matchMedia(`(max-width: ${HUD_LAYOUT.narrowBelowPx - 1}px)`) : null;
+  const isNarrow = (): boolean => narrowQuery?.matches ?? false;
   const watchedChat: { current: string | null } = { current: null };
   const ttsInstall: { current: TtsInstallStatus } = { current: TTS_UNREAD };
   const ttsConsent = { current: false };
@@ -105,6 +122,9 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const composing: { current: HTMLElement | null } = { current: null };
   const redrawDeferred = { current: false };
   const stage: { current: StageHandles | null } = { current: null };
+  const runtimeStage: { current: StageHandles | null } = { current: null };
+  const stageBoot: { current: Promise<boolean> | null } = { current: null };
+  const loadTicket = { current: 0 };
   const bottomInset = { current: 0 };
   const stackHeight = { current: 0 };
   const chatBarObserved = { current: false };
@@ -115,6 +135,31 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const pendingModelNotice: { current: string | null } = { current: null };
   const modelNoticeCount = { current: 0 };
   const inFlight = new Map<string, Promise<boolean>>();
+  const sendingChats: { current: ReadonlySet<string> } = { current: new Set() };
+  const connection: { current: RelayConnectionState } = { current: "connecting" };
+  const connectionConfig: { current: ConnectionConfig | null } = { current: null };
+  const connectionReadFailure: { current: ConnectionFailure | null } = { current: null };
+  const connectionSaveFailure: { current: ConnectionFailure | null } = { current: null };
+  const openSeen = { current: false };
+  const liveStarted = { current: false };
+  const rereadOnOpen = { current: false };
+  const connectionEpoch = { current: 0 };
+  const pushedStore: { current: StoreData | null } = { current: null };
+  const pushedLink: { current: OrcaLinkState } = { current: "disconnected" };
+  const backgroundUrl: { current: string | null } = { current: null };
+  const backgroundTicket = { current: 0 };
+
+  const sameConnection = (epoch: number): boolean => epoch === connectionEpoch.current;
+
+  const presence = createPresenceSession({
+    platform,
+    api,
+    doc: deps.hudRoot.ownerDocument,
+    now: () => deps.clock().getTime(),
+    onNotice: (notice) => {
+      if (live.current) applyPresence(notice);
+    },
+  });
 
   const shell = createHudShell(deps.hudRoot, deps.clock);
   const syncWidth = (): void => shell.setWidth(window.innerWidth);
@@ -159,6 +204,12 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     pendingModelNotice.current = text;
   };
 
+  const clearSceneFailed = (): void => {
+    if (pendingModelNotice.current === UI_MESSAGES.sceneFailed) pendingModelNotice.current = null;
+    const bubble = deps.hudRoot.querySelector(`[${UI_ATTRIBUTE}="${UI_MARKS.bubble}"]`);
+    if (bubble?.textContent === UI_MESSAGES.sceneFailed) shell.setBubble("", false);
+  };
+
   const mountRuntime = (handles: StageHandles | null): CharacterRuntime => {
     const runtime = createCharacterRuntime(handles, {
       canvas: deps.canvas,
@@ -172,19 +223,65 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     return runtime;
   };
 
-  const loadModelSource = async (source: StageModelSource): Promise<boolean> => {
-    const running = stage.current;
-    if (running !== null) return (await running.loadModel(source)).ok;
+  const currentRuntime = (): CharacterRuntime => character.current ?? mountRuntime(null);
+
+  const bindRuntime = (handles: StageHandles): void => {
+    if (runtimeStage.current === handles) return;
+    runtimeStage.current = handles;
+    character.current?.stop();
+    const runtime = mountRuntime(handles);
+    if (!live.current) return;
+    runtime.applyPresence(presence.current());
+    runtime.start();
+  };
+
+  const bootFrom = async (source: StageModelSource): Promise<boolean> => {
     const booted = await deps.bootStage(source);
     if (!booted.ok) return false;
     stage.current = booted.value;
     booted.value.setFraming(store.current.settings.display.framing);
     booted.value.setBottomInset(bottomInset.current);
-    mountRuntime(booted.value);
     return true;
   };
 
-  const send = async (mutation: StoreMutation): Promise<Result<StoreData, StoreFailure | IpcFailure>> => {
+  const readModel = async (source: StageModelSource): Promise<boolean> => {
+    const running = stage.current;
+    if (running !== null) return (await running.loadModel(source)).ok;
+    const booting = bootFrom(source);
+    stageBoot.current = booting;
+    try {
+      return await booting;
+    } finally {
+      if (stageBoot.current === booting) stageBoot.current = null;
+    }
+  };
+
+  const loadModelSource = async (source: StageModelSource): Promise<boolean> => {
+    loadTicket.current += 1;
+    const mine = loadTicket.current;
+    const booting = stageBoot.current;
+    if (booting !== null) await booting.catch(() => false);
+    if (mine !== loadTicket.current) return false;
+    const loaded = await readModel(source);
+    const shown = stage.current;
+    if (!loaded || mine !== loadTicket.current || shown === null) return false;
+    bindRuntime(shown);
+    return true;
+  };
+
+  const showBackground = async (path: string): Promise<void> => {
+    backgroundTicket.current += 1;
+    const mine = backgroundTicket.current;
+    const reply = await api.fetchAsset(path).catch(() => null);
+    if (mine !== backgroundTicket.current || reply === null || !reply.ok) return;
+    const previous = backgroundUrl.current;
+    const next = URL.createObjectURL(reply.value);
+    backgroundUrl.current = next;
+    deps.setBackground(next);
+    if (previous !== null) URL.revokeObjectURL(previous);
+  };
+
+  const send = async (mutation: StoreMutation): Promise<Result<StoreData, StoreFailure | RelayFailure>> => {
     const reply = await api.storeMutate(mutation);
     if (!reply.ok && reply.code === "store-io") announce(LABELS.storeFailed);
     return reply;
@@ -222,12 +319,19 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     }
   };
 
-  const loadMcp = async (): Promise<void> => {
+  const readMcp = async (): Promise<McpInfo> => {
     try {
-      mcp.current = await api.mcpInfo();
+      const reply = await api.mcpInfo();
+      return reply.ok ? reply.value : NO_MCP;
     } catch {
-      mcp.current = NO_MCP;
+      return NO_MCP;
     }
+  };
+
+  const loadMcp = async (): Promise<void> => {
+    const epoch = connectionEpoch.current;
+    const info = await readMcp();
+    if (sameConnection(epoch)) mcp.current = info;
   };
 
   const loadTtsInstall = async (): Promise<void> => {
@@ -239,10 +343,22 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     }
   };
 
+  const loadConnection = async (): Promise<void> => {
+    const read = await platform.loadConnection().catch(() => CONNECTION_READ_THREW);
+    connectionConfig.current = read.ok ? read.value : null;
+    connectionReadFailure.current = read.ok ? null : read.code;
+  };
+
+  const connectionFailure = (): ConnectionFailure | null => {
+    const localFailed = connectionConfig.current?.mode === "local" && connection.current === "not-configured";
+    return connectionSaveFailure.current ?? connectionReadFailure.current ?? (localFailed ? "local-relay-failed" : null);
+  };
+
   const refreshNews = async (): Promise<void> => {
+    const epoch = connectionEpoch.current;
     try {
       const feeds = await api.newsRaw();
-      const items = feeds.ok ? feeds.value.flatMap((feed) => parseFeed(feed)) : [];
+      const items = feeds.ok && sameConnection(epoch) ? feeds.value.flatMap((feed) => parseFeed(feed)) : [];
       if (items.length > 0) mutate({ op: "news.ingest-rss", items });
     } catch {
       return;
@@ -251,11 +367,22 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
 
   const openOrca = async (): Promise<void> => {
     try {
-      const reply = await api.orcaOpen();
+      const reply = await platform.openOrcaApp(store.current.settings.orca.appPath);
       if (!reply.ok) announce(LABELS.orcaMissing);
     } catch {
       return;
     }
+  };
+
+  const sendChat = async (chatId: string, text: string): Promise<boolean> => {
+    sendingChats.current = new Set([...sendingChats.current, chatId]);
+    refreshChatBar();
+    const sent = await deliveredOnce(`chat:${chatId}`, () => api.orcaSendChat({ chatId, text }), UI_MESSAGES.chatSendFailed);
+    sendingChats.current = new Set([...sendingChats.current].filter((id) => id !== chatId));
+    staleDrafts.current = sent ? new Set([...staleDrafts.current, UI_MARKS.chatPaneInput]) : staleDrafts.current;
+    refreshChatBar();
+    redrawChat();
+    return sent;
   };
 
   const prepare = (panel: PanelId): Promise<void> => {
@@ -270,7 +397,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     const wanted = shell.openedPanel() === "chat" ? selectedChat.current : null;
     if (wanted === watchedChat.current) return;
     watchedChat.current = wanted;
-    void api.orcaWatchChat({ chatId: wanted }).catch(() => undefined);
+    api.sendWatch(wanted);
   };
   shell.onPanelClosed(syncWatch);
 
@@ -280,15 +407,16 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
       deliveredOnce(`todo:${request.todoId}`, () => api.orcaSendTodo(request), UI_MESSAGES.todoSendFailed),
     requestSpeech,
     regenerateToken: async () => {
+      const epoch = connectionEpoch.current;
       const renewed = await api.mcpRegenerateToken();
-      mcp.current = renewed;
-      return renewed;
+      mcp.current = renewed.ok && sameConnection(epoch) ? renewed.value : mcp.current;
+      return mcp.current;
     },
     copyText: (text) => {
-      void navigator.clipboard.writeText(text);
+      void platform.copyText(text);
     },
     hideWindow: () => {
-      void api.windowHide();
+      presence.close();
     },
     lookupPostal: (input) => {
       void lookupPostal(input);
@@ -315,16 +443,30 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
       });
     },
     reloadModels: () => {
-      void session.apply(store.current.settings.display.model, true);
+      if (liveStarted.current) void session.apply(store.current.settings.display.model, true);
     },
     openModelFolder: () => {
-      void delivered(api.modelOpenFolder(), UI_MESSAGES.modelFolderFailed);
+      void delivered(platform.openModelsFolder(), UI_MESSAGES.modelFolderFailed);
+    },
+    selectNews: (id) => {
+      selectedNews.current = id ?? selectedNews.current;
+      newsDetailOpen.current = id !== null && isNarrow();
+      redrawOpenPanel();
+    },
+    reactNews: (id) => {
+      requestSpeech({ kind: "news-reaction", newsId: id });
+    },
+    openNewsLink: (url) => {
+      void delivered(platform.openExternal(url), UI_MESSAGES.newsOpenFailed);
     },
     selectSettingsTab: (tab) => {
       settingsTab.current = tab;
     },
     testVoice: (voice) => {
       void testVoice(voice);
+    },
+    saveConnection: (config) => {
+      void saveConnection(config);
     },
   };
 
@@ -339,11 +481,36 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
       syncWatch();
       redrawOpenPanel();
     },
+    sendChat,
+    selectNotice: (id) => {
+      selectedNotice.current = id;
+      noticeDetailOpen.current = id !== null && isNarrow();
+      redrawOpenPanel();
+    },
+    closeDetail: () => {
+      noticeDetailOpen.current = false;
+      redrawOpenPanel();
+    },
   };
 
   const contentOf = (panel: PanelId): LocalPanelContent =>
     isOrcaPanel(panel)
-      ? { heading: null, body: renderOrcaPanel(panel, { store: store.current, selectedChatId: selectedChat.current }, orcaActions) }
+      ? {
+          heading: null,
+          body: renderOrcaPanel(
+            panel,
+            {
+              store: store.current,
+              selectedChatId: selectedChat.current,
+              narrow: isNarrow(),
+              selectedNoticeId: selectedNotice.current,
+              noticeDetailOpen: noticeDetailOpen.current,
+              canOpenOrca: platform.capabilities().openOrcaApp,
+              sendingChatIds: sendingChats.current,
+            },
+            orcaActions,
+          ),
+        }
       : renderLocalPanel(
           panel,
           {
@@ -355,8 +522,19 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
             ttsConsent: ttsConsent.current,
             postal: postal.current,
             models: { catalog: session.catalog(), active: session.active(), reloading: session.reloading() },
+            canOpenModelsFolder: platform.capabilities().openModelsFolder,
+            canHideWindow: platform.capabilities().windowControl,
+            narrow: isNarrow(),
+            selectedNewsId: selectedNews.current,
+            newsDetailOpen: newsDetailOpen.current,
             settingsTab: settingsTab.current,
             voiceTest: voiceTest.current,
+            connection: {
+              config: connectionConfig.current,
+              state: connection.current,
+              localSupported: platform.capabilities().localRelay,
+              error: connectionFailure(),
+            },
           },
           localActions,
         );
@@ -400,6 +578,10 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
 
   const redrawSettings = (): void => {
     if (shell.openedPanel() === "settings") void redrawForStore(false);
+  };
+
+  const redrawChat = (): void => {
+    if (shell.openedPanel() === "chat") void redrawForStore(false);
   };
 
   const showPostal = (next: PostalSearch): void => {
@@ -486,7 +668,22 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     if (outcome.save !== null) void savePlace(outcome.save);
   };
 
-  const canOpen = (panel: PanelId): boolean => !isOrcaPanel(panel) || link.current === "connected";
+  const saveConnection = async (config: ConnectionConfig): Promise<void> => {
+    const saved = await platform.saveConnection(config).catch(() => CONNECTION_SAVE_THREW);
+    connectionSaveFailure.current = saved.ok ? null : saved.code;
+    if (saved.ok) {
+      await loadConnection();
+      connectionEpoch.current += 1;
+      rereadOnOpen.current = true;
+      resetPostal();
+      await deps.reconnect().catch(() => undefined);
+    }
+    redrawSettings();
+  };
+
+  const locked = (): boolean => LOCKED_CONNECTIONS.includes(connection.current);
+
+  const canOpen = (panel: PanelId): boolean => !locked() && (!isOrcaPanel(panel) || link.current === "connected");
 
   const openFromLauncher = async (panel: PanelId): Promise<void> => {
     if (!canOpen(panel)) return;
@@ -500,6 +697,9 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     if (mine !== openTicket.current || !canOpen(panel)) return;
     widget.closePopover();
     ttsConsent.current = false;
+    newsDetailOpen.current = false;
+    noticeDetailOpen.current = false;
+    connectionSaveFailure.current = null;
     resetPostal();
     resetVoiceTest();
     draw(panel, null);
@@ -535,7 +735,12 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const barResize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => applyInsets());
 
   const refreshChatBar = (): void => {
-    chatBar.update({ connected: link.current === "connected", chats: store.current.orca.chats, selectedChatId: selectedChat.current });
+    chatBar.update({
+      connected: link.current === "connected" && isNarrow(),
+      chats: store.current.orca.chats,
+      selectedChatId: selectedChat.current,
+      sendingChatIds: sendingChats.current,
+    });
     const bar = deps.hudRoot.querySelector(`[${UI_ATTRIBUTE}="${UI_MARKS.chatBar}"]`);
     if (bar !== null && !chatBarObserved.current) {
       barResize?.observe(bar);
@@ -555,18 +760,20 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     if (before.enabled && !after.enabled) character.current?.stopSpeech();
     weatherSession.setPlace(next.settings.weather);
     stage.current?.setFraming(next.settings.display.framing);
-    if (!sameModel(previous.settings.display.model, next.settings.display.model)) {
+    if (liveStarted.current && !sameModel(previous.settings.display.model, next.settings.display.model)) {
       void session.apply(next.settings.display.model, false);
     }
     refreshChatBar();
     itemStack.render(next.orca, link.current);
     launcher.setBadge(unreadNotices(next));
+    presence.updateTray(next, link.current);
     void redrawForStore(mcpSettingsChanged(previous, next));
   };
 
   const applyLink = (state: OrcaLinkState): void => {
     link.current = state;
     if (state === "disconnected") selectedChat.current = null;
+    presence.updateTray(store.current, state);
     launcher.setLink(state);
     refreshChatBar();
     itemStack.render(store.current.orca, state);
@@ -587,14 +794,103 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     syncWeatherVisibility();
   };
 
+  const banner = deps.hudRoot.ownerDocument.createElement("div");
+  banner.setAttribute(UI_ATTRIBUTE, UI_MARKS.relayBanner);
+  banner.setAttribute("role", "status");
+
+  const syncBanner = (): void => {
+    const state = connection.current;
+    if (state === "open") {
+      banner.remove();
+      return;
+    }
+    const message = state === "unauthorized" ? UI_MESSAGES.relayUnauthorized : UI_MESSAGES.relayDisconnected;
+    banner.replaceChildren(banner.ownerDocument.createTextNode(message));
+    if (!banner.isConnected) deps.hudRoot.prepend(banner);
+  };
+
+  const holdConnectionTab = (): void => {
+    if (!locked()) return;
+    launcher.close();
+    widget.closePopover();
+    settingsTab.current = "connection";
+    draw("settings", null);
+  };
+
+  const rereadOpenPanel = (): Promise<void> => {
+    switch (shell.openedPanel()) {
+      case "settings":
+        return redrawForStore(true);
+      case "news":
+        return refreshNews();
+      default:
+        return Promise.resolve();
+    }
+  };
+
+  const sendClientReady = async (): Promise<OrcaLinkState | null> => {
+    const epoch = connectionEpoch.current;
+    const ready = await api.clientReady().catch(() => null);
+    if (!sameConnection(epoch)) return null;
+    return ready !== null && ready.ok ? ready.value.link : pushedLink.current;
+  };
+
+  const goLive = async (): Promise<void> => {
+    if (liveStarted.current) return;
+    liveStarted.current = true;
+    rereadOnOpen.current = false;
+    void rereadOpenPanel();
+    const started = await session.apply(store.current.settings.display.model, false);
+    currentRuntime();
+    if (started === "failed") {
+      deps.canvas.setAttribute(STAGE_STATE.attribute, STAGE_STATE.failed);
+      shell.setBubble(UI_MESSAGES.sceneFailed, false);
+    }
+    applyLink((await sendClientReady()) ?? pushedLink.current);
+    applyPresence(presence.current());
+    const runtime = currentRuntime();
+    runtime.start();
+    live.current = true;
+    pushModelNotice();
+    for (const payload of earlyPushes.current) runtime.pushSpeech(payload);
+    earlyPushes.current = [];
+  };
+
+  const rereadAfterSave = async (): Promise<void> => {
+    rereadOnOpen.current = false;
+    void rereadOpenPanel();
+    await session.refresh(store.current.settings.display.model);
+    const ready = await sendClientReady();
+    if (ready !== null) applyLink(ready);
+  };
+
+  const applyOpen = (): Promise<void> => {
+    if (!liveStarted.current) return goLive();
+    return rereadOnOpen.current && connection.current === "open" ? rereadAfterSave() : Promise.resolve();
+  };
+
+  const applyConnection = (): Promise<void> => {
+    holdConnectionTab();
+    if (!locked()) redrawSettings();
+    return openSeen.current ? applyOpen() : Promise.resolve();
+  };
+
+  api.onConnectionChanged((state) => {
+    connection.current = state;
+    if (state === "open") openSeen.current = true;
+    syncBanner();
+    if (hudReady.current) void applyConnection();
+  });
   api.onLinkChanged((state) => {
+    pushedLink.current = state;
     if (live.current) applyLink(state);
   });
-  api.onPresenceChanged((notice) => {
-    if (live.current) applyPresence(notice);
-  });
   api.onStoreChanged((next) => {
-    if (hudReady.current) applyStore(next);
+    if (hudReady.current) {
+      applyStore(next);
+      return;
+    }
+    pushedStore.current = next;
   });
   api.onSpeechPush((payload) => {
     if (live.current) {
@@ -609,27 +905,37 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     if (frame !== null && shell.openedPanel() === "settings") refreshTtsInstall(frame, status, ttsConsent.current, localActions);
   });
 
-  const [snapshot] = await Promise.all([api.storeSnapshot(), loadTtsInstall()]);
-  store.current = snapshot;
+  const [snapshot] = await Promise.all([api.storeSnapshot(), loadTtsInstall(), loadConnection()]);
+  store.current = pushedStore.current ?? (snapshot.ok ? snapshot.value : EMPTY_STORE);
 
   const launcher = createLauncher(deps.hudRoot, {
     onSelect: (panel) => {
       void openFromLauncher(panel);
     },
-    onOpen: () => widget.closePopover(),
+    onOpen: () => {
+      widget.closePopover();
+      if (locked()) launcher.close();
+    },
   });
+  shell.onPanelClosed(holdConnectionTab);
 
   const chatBar = createChatBar(deps.hudRoot, {
-    onSend: (chatId, text) => delivered(api.orcaSendChat({ chatId, text }), UI_MESSAGES.chatSendFailed),
+    onSend: orcaActions.sendChat,
     onOpenChat: () => {
       if (shell.openedPanel() !== "chat") void openFromLauncher("chat");
     },
+  });
+  narrowQuery?.addEventListener("change", () => {
+    refreshChatBar();
+    applyInsets();
+    redrawOpenPanel();
   });
 
   const itemStack = createItemStack(deps.hudRoot, {
     answer: (questionId, selected, freeText) =>
       deliveredOnce(`question:${questionId}`, () => api.orcaAnswer({ questionId, selected, freeText }), UI_MESSAGES.answerFailed),
     openOrca: orcaActions.openOrca,
+    canOpenOrca: platform.capabilities().openOrcaApp,
     onHeight: (px) => {
       stackHeight.current = px;
       applyInsets();
@@ -660,28 +966,16 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const session = createModelSession({
     listModels: () => api.modelList(),
     load: loadModelSource,
-    setBackground: (url) => deps.setBackground(url),
+    setBackground: (path) => {
+      void showBackground(path);
+    },
     notify: notifyModel,
     onChange: redrawSettings,
+    onRecovered: clearSceneFailed,
   });
 
   deps.hudRoot.ownerDocument.addEventListener("visibilitychange", syncWeatherVisibility);
   hudReady.current = true;
   applyStore(store.current);
-
-  const started = await session.apply(store.current.settings.display.model, false);
-  const runtime = character.current ?? mountRuntime(null);
-  if (started === "failed") {
-    deps.canvas.setAttribute(STAGE_STATE.attribute, STAGE_STATE.failed);
-    shell.setBubble(UI_MESSAGES.sceneFailed, false);
-  }
-
-  const ready = await api.rendererReady();
-  applyLink(ready.link);
-  applyPresence(ready.presence);
-  runtime.start();
-  live.current = true;
-  pushModelNotice();
-  for (const payload of earlyPushes.current) runtime.pushSpeech(payload);
-  earlyPushes.current = [];
+  await applyConnection();
 };

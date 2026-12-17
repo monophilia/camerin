@@ -183,7 +183,7 @@ type TabLayout = {
   readonly close: { readonly inside: boolean; readonly rightOfTabs: boolean; readonly width: number } | null;
 };
 
-test("te-settings-tabs: 幅 1280 と最小の 480×560 で、設定のパネルの見出しに 6 つのタブがスクロールせずに収まって閉じるボタンと並び、閉じるボタンは縮まずにタブの右のパネルの中に在る。天気のタブでは保存のボタンが無く、音声のタブでは保存とお部屋を閉じるのボタンが見える", async ({
+test("te-settings-tabs: 幅 1280 と最小の 480×560 で、設定のパネルの見出しに 7 つのタブがスクロールせずに収まって閉じるボタンと並び、閉じるボタンは縮まずにタブの右のパネルの中に在る。天気のタブでは保存のボタンが無く、音声のタブでは保存とお部屋を閉じるのボタンが見える", async ({
   launchRoom,
 }) => {
   const room = await launchRoom();
@@ -219,7 +219,11 @@ test("te-settings-tabs: 幅 1280 と最小の 480×560 で、設定のパネル�
     voice: await panel.locator('input[name="voice-enabled"]').isVisible(),
   };
 
-  const expected = { labels: ["天気", "音声", "表示", "ニュース", "MCP", "Orca"], fits: true, close: { inside: true, rightOfTabs: true, width: CLOSE_BUTTON_PX } };
+  const expected = {
+    labels: ["天気", "音声", "表示", "ニュース", "MCP", "Orca", UI_MESSAGES.connectionTab],
+    fits: true,
+    close: { inside: true, rightOfTabs: true, width: CLOSE_BUTTON_PX },
+  };
   expect({ layouts, onWeather, onVoice, problems }).toEqual({
     layouts: TAB_SIZES.map((size) => ({ width: size.width, ...expected })),
     onWeather: { save: false, hide: true, place: true },

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { EMPTY_ORCA, EMPTY_STORE, FIELD_CHAR_LIMITS, ORCA_ONLY_UI, UI_ATTRIBUTE, UI_MESSAGES } from "../../../src/contract/types";
+import { EMPTY_ORCA, EMPTY_STORE, FIELD_CHAR_LIMITS, ORCA_ONLY_UI, UI_ATTRIBUTE, UI_MARKS, UI_MESSAGES } from "../../../src/contract/types";
 import type {
   ChatMessage,
   ItemStatus,
@@ -17,6 +17,7 @@ import type {
   StoreMutation,
   TaskState,
 } from "../../../src/contract/types";
+import { CHAT_SENDING_ATTRIBUTE } from "../../../src/renderer/hud/chat-send";
 import { createItemStack } from "../../../src/renderer/hud/item-stack";
 import { renderOrcaPanel } from "../../../src/renderer/hud/panels-orca";
 import type { OrcaPanelActions, OrcaPanelView } from "../../../src/renderer/hud/panels-orca";
@@ -117,8 +118,19 @@ const control = <T extends HTMLElement = HTMLInputElement>(scope: ParentNode, na
 const textsOf = (scope: ParentNode, selector: string): readonly (string | null)[] =>
   Array.from(scope.querySelectorAll(selector), (element) => element.textContent);
 
-const mountPanel = (panel: PanelId, orca: Partial<OrcaData> = {}, options: { readonly selectedChatId?: string | null } = {}) => {
+type MountOptions = {
+  readonly selectedChatId?: string | null;
+  readonly narrow?: boolean;
+  readonly selectedNoticeId?: string | null;
+  readonly noticeDetailOpen?: boolean;
+  readonly sendResult?: boolean;
+  readonly canOpenOrca?: boolean;
+  readonly sendingChatIds?: ReadonlySet<string>;
+};
+
+const mountPanel = (panel: PanelId, orca: Partial<OrcaData> = {}, options: MountOptions = {}) => {
   const mutations: StoreMutation[] = [];
+  const sent: (readonly [string, string])[] = [];
   const openOrca = vi.fn<() => void>();
   const host = document.createElement("div");
   document.body.replaceChildren(host);
@@ -126,6 +138,11 @@ const mountPanel = (panel: PanelId, orca: Partial<OrcaData> = {}, options: { rea
     view: {
       store: { ...EMPTY_STORE, orca: { ...EMPTY_ORCA, ...orca } },
       selectedChatId: options.selectedChatId ?? null,
+      narrow: options.narrow ?? true,
+      selectedNoticeId: options.selectedNoticeId ?? null,
+      noticeDetailOpen: options.noticeDetailOpen ?? false,
+      canOpenOrca: options.canOpenOrca ?? true,
+      sendingChatIds: options.sendingChatIds ?? new Set(),
     },
   };
   const draw = (): void => {
@@ -140,12 +157,24 @@ const mountPanel = (panel: PanelId, orca: Partial<OrcaData> = {}, options: { rea
       state.view = { ...state.view, selectedChatId: chatId };
       draw();
     },
+    sendChat: (chatId, text) => {
+      sent.push([chatId, text]);
+      return Promise.resolve(options.sendResult ?? true);
+    },
+    selectNotice: (id) => {
+      state.view = { ...state.view, selectedNoticeId: id, noticeDetailOpen: id !== null };
+      draw();
+    },
+    closeDetail: () => {
+      state.view = { ...state.view, noticeDetailOpen: false };
+      draw();
+    },
   };
   draw();
-  return { host, mutations, openOrca };
+  return { host, mutations, openOrca, sent };
 };
 
-const mountStack = (orca: Partial<OrcaData> = {}, link: OrcaLinkState = "connected") => {
+const mountStack = (orca: Partial<OrcaData> = {}, link: OrcaLinkState = "connected", canOpenOrca = true) => {
   const root = document.createElement("div");
   document.body.replaceChildren(root);
   const answers: (readonly [string, readonly number[], string | null])[] = [];
@@ -156,6 +185,7 @@ const mountStack = (orca: Partial<OrcaData> = {}, link: OrcaLinkState = "connect
       return Promise.resolve(true);
     },
     openOrca,
+    canOpenOrca,
   });
   const render = (next: Partial<OrcaData>, state: OrcaLinkState = "connected"): void => {
     stack.render({ ...EMPTY_ORCA, ...next }, state);
@@ -302,6 +332,151 @@ describe("チャットのパネル", () => {
   });
 });
 
+describe("2 ペインのチャットと通知", () => {
+  const ui = (host: ParentNode, mark: string): HTMLElement | null => host.querySelector<HTMLElement>(selectorOf(mark));
+  const chats = [chat("c1", "調査", false), chat("home", "Home", true)];
+  const messages = [message("m1", "home", "bot", "おはよう"), message("m2", "c1", "bot", "こんにちは")];
+  const paneInput = (host: ParentNode): HTMLInputElement | null => ui(host, UI_MARKS.chatPaneInput) as HTMLInputElement | null;
+  const pressEnter = (input: HTMLInputElement | null): void => {
+    input?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  };
+
+  it("th-split-chat: 幅が広いと split-list にチャットの一覧（ホームが先頭）、split-detail に選んだチャットの履歴と送信のフォームが出て、Enter で選んだチャットへ前後の空白を除いた本文を 1 回送り、成功で入力が空になる", async () => {
+    const { host, sent } = mountPanel("chat", { chats, messages }, { narrow: false, selectedChatId: "c1" });
+    const list = ui(host, UI_MARKS.splitList);
+    const detail = ui(host, UI_MARKS.splitDetail);
+    const form = ui(host, UI_MARKS.chatPaneForm);
+    fill(paneInput(host), " やあ ");
+    pressEnter(paneInput(host));
+    await settled();
+    expect({
+      split: host.querySelector(".split > .split-list") === list && host.querySelector(".split > .split-detail") === detail,
+      list: textsOf(list ?? host, ".chat-title"),
+      history: textsOf(detail ?? host, ".chat-message-text"),
+      formInDetail: detail?.contains(form) ?? false,
+      sent,
+      input: paneInput(host)?.value,
+    }).toEqual({
+      split: true,
+      list: ["Home", "調査"],
+      history: ["こんにちは"],
+      formInDetail: true,
+      sent: [["c1", "やあ"]],
+      input: "",
+    });
+  });
+
+  it("th-split-chat: 送信に失敗すると本文が残り、空白だけの本文は送らない。送信のボタンでも送れる", async () => {
+    const failed = mountPanel("chat", { chats, messages }, { narrow: false, sendResult: false });
+    fill(paneInput(failed.host), "やあ");
+    ui(failed.host, UI_MARKS.chatPaneSend)?.click();
+    await settled();
+    const blank = mountPanel("chat", { chats, messages }, { narrow: false });
+    fill(paneInput(blank.host), "   ");
+    pressEnter(paneInput(blank.host));
+    await settled();
+    expect({ failedSent: failed.sent, kept: paneInput(failed.host)?.value, blankSent: blank.sent }).toEqual({
+      failedSent: [["home", "やあ"]],
+      kept: "やあ",
+      blankSent: [],
+    });
+  });
+
+  it("th-split-chat: 送信中のチャットの送信のフォームは data-sending を付け、入力と送信のボタンを押せない形で描き、押しても送らない。送信中でないチャットのフォームは押せる", async () => {
+    const formState = (host: ParentNode) => ({
+      sending: ui(host, UI_MARKS.chatPaneForm)?.getAttribute(CHAT_SENDING_ATTRIBUTE) ?? null,
+      input: paneInput(host)?.disabled,
+      send: (ui(host, UI_MARKS.chatPaneSend) as HTMLButtonElement | null)?.disabled,
+    });
+    const sending = mountPanel("chat", { chats, messages }, { narrow: false, selectedChatId: "c1", sendingChatIds: new Set(["c1"]) });
+    const whileSending = formState(sending.host);
+    fill(paneInput(sending.host), "やあ");
+    pressEnter(paneInput(sending.host));
+    ui(sending.host, UI_MARKS.chatPaneSend)?.click();
+    await settled();
+    const other = mountPanel("chat", { chats, messages }, { narrow: false, selectedChatId: "home", sendingChatIds: new Set(["c1"]) });
+    expect({ whileSending, sent: sending.sent, other: formState(other.host) }).toEqual({
+      whileSending: { sending: "true", input: true, send: true },
+      sent: [],
+      other: { sending: null, input: false, send: false },
+    });
+  });
+
+  it("th-split-chat-narrow: 幅が狭いと一覧と履歴を縦に積み、送信のフォームは無い", () => {
+    const { host } = mountPanel("chat", { chats, messages }, { narrow: true });
+    expect({
+      form: ui(host, UI_MARKS.chatPaneForm),
+      split: host.querySelector(".split"),
+      list: host.querySelectorAll('[name="chat-select"]').length,
+      view: host.querySelector(selectorOf(CHAT_VIEW)) !== null,
+    }).toEqual({ form: null, split: null, list: 2, view: true });
+  });
+
+  const notices: readonly OrcaNotice[] = [
+    { ...notice("n1", "古い", true, "done"), createdAt: "2026-12-14T01:02:00.000Z" },
+    { ...notice("n2", "新しい", false, "error"), body: "詳細の本文", itemNumber: 12 },
+  ];
+  const pressedIds = (host: ParentNode): readonly (string | null)[] =>
+    Array.from(host.querySelectorAll(".notice-select"), (row) => (row.getAttribute("aria-pressed") === "true" ? row.getAttribute("data-notice-id") : null));
+
+  it("th-split-notices: 幅が広いと split-list に通知が新しい順に並び、先頭が選ばれて split-detail の notice-detail に題・種類・本文・日時・item の番号が出る。行を押すと選びなおす", () => {
+    const { host } = mountPanel("notices", { notices }, { narrow: false });
+    const detail = ui(host, UI_MARKS.noticeDetail);
+    const first = {
+      order: Array.from(host.querySelectorAll(".notice-select"), (row) => row.getAttribute("data-notice-id")),
+      pressed: pressedIds(host),
+      detail: ui(host, UI_MARKS.splitDetail)?.contains(detail) ?? false,
+      text: detail?.textContent ?? "",
+    };
+    host.querySelector<HTMLElement>('.notice-select[data-notice-id="n1"]')?.click();
+    expect(first.order).toEqual(["n2", "n1"]);
+    expect(first.pressed).toEqual(["n2", null]);
+    expect(first.detail).toBe(true);
+    expect(first.text).toContain("新しい");
+    expect(first.text).toContain("詳細の本文");
+    expect(first.text).toContain("item #12");
+    expect(pressedIds(host)).toEqual([null, "n1"]);
+    expect(ui(host, UI_MARKS.noticeDetail)?.textContent).toContain("古い");
+  });
+
+  it("th-split-notices: 詳細の日時は端末の時刻で 年/月/日 時:分 にし、月・日・時は 2 桁、秒は出さない", () => {
+    const createdAt = new Date(2026, 0, 5, 9, 7, 30).toISOString();
+    const { host } = mountPanel("notices", { notices: [{ ...notice("n1", "完了", false), createdAt }] }, { narrow: false });
+    expect(ui(host, UI_MARKS.noticeDetail)?.querySelector("time")?.textContent).toBe("2026/01/05 09:07");
+  });
+
+  it("th-split-notices: 選んだ通知が一覧から消えると先頭が選ばれ、一覧が空なら右ペインは UI_MESSAGES.splitEmpty だけ", () => {
+    const gone = mountPanel("notices", { notices }, { narrow: false, selectedNoticeId: "gone" });
+    const none = mountPanel("notices", { notices: [] }, { narrow: false });
+    expect({
+      pressed: pressedIds(gone.host),
+      emptyDetail: ui(none.host, UI_MARKS.splitDetail)?.textContent,
+      noticeDetail: ui(none.host, UI_MARKS.noticeDetail),
+    }).toEqual({ pressed: ["n2", null], emptyDetail: UI_MESSAGES.splitEmpty, noticeDetail: null });
+  });
+
+  it("th-split-notices: 幅が狭いと一覧だけを出し、行を押すと詳細に替わって先頭に split-back が付き、押すと一覧へ戻る", () => {
+    const { host } = mountPanel("notices", { notices }, { narrow: true });
+    const listOnly = [ui(host, UI_MARKS.splitList) !== null, ui(host, UI_MARKS.noticeDetail), ui(host, UI_MARKS.splitBack)];
+    host.querySelector<HTMLElement>('.notice-select[data-notice-id="n2"]')?.click();
+    const detail = ui(host, UI_MARKS.splitDetail);
+    const back = ui(host, UI_MARKS.splitBack);
+    const opened = {
+      backFirst: detail?.firstElementChild === back,
+      backText: back?.textContent,
+      text: ui(host, UI_MARKS.noticeDetail)?.textContent ?? "",
+      list: ui(host, UI_MARKS.splitList),
+    };
+    back?.click();
+    expect(listOnly).toEqual([true, null, null]);
+    expect(opened.backFirst).toBe(true);
+    expect(opened.backText).toBe(UI_MESSAGES.splitBack);
+    expect(opened.text).toContain("item #12");
+    expect(opened.list).toBe(null);
+    expect([ui(host, UI_MARKS.splitList) !== null, ui(host, UI_MARKS.noticeDetail)]).toEqual([true, null]);
+  });
+});
+
 describe("「Orca を開く」ボタン", () => {
   it.each<PanelId>(["tasks", "chat", "notices"])("%s のパネルのボタンを押すと、開く操作が呼ばれる", (panel) => {
     const { host, openOrca } = mountPanel(panel);
@@ -314,6 +489,25 @@ describe("「Orca を開く」ボタン", () => {
     const { root, openOrca } = mountStack({ items: [item(1, "確認", "needs-you")] });
     root.querySelector<HTMLElement>(selectorOf(OPEN_BUTTON))?.click();
     expect(openOrca.mock.calls.length).toBe(1);
+  });
+
+  it.each<readonly [PanelId, boolean]>([
+    ["tasks", true],
+    ["chat", true],
+    ["chat", false],
+    ["notices", true],
+    ["notices", false],
+  ])("canOpenOrca が false の時、%s のパネル（狭い幅 %s）にボタンを置かない", (panel, narrow) => {
+    const { host } = mountPanel(panel, { chats: [], notices: [] }, { narrow, canOpenOrca: false });
+    expect(host.querySelector(selectorOf(OPEN_BUTTON))).toBe(null);
+  });
+
+  it("canOpenOrca が false の時、item スタックのカードにボタンを置かない", () => {
+    const { root } = mountStack({ items: [item(1, "確認", "needs-you"), item(2, "作業", "in-progress")] }, "connected", false);
+    expect({ cards: root.querySelectorAll('[data-card="item"]').length, buttons: root.querySelectorAll(selectorOf(OPEN_BUTTON)).length }).toEqual({
+      cards: 2,
+      buttons: 0,
+    });
   });
 });
 

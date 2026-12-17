@@ -1,19 +1,27 @@
 import type { Locator } from "@playwright/test";
-import { LAUNCHER_ITEMS, UI_MARKS } from "../../../src/contract/types";
+import { LAUNCHER_ITEMS, UI_MARKS, WINDOW } from "../../../src/contract/types";
 import type { PanelId, SettingsTabId } from "../../../src/contract/types";
 import { expect, ui } from "./room";
 import type { Room } from "./room";
 
 export const LINK_WAIT_MS = 30000;
 
+export const CHAT_BAR_WIDTH_PX = 600;
+
 const FULLY_TRANSPARENT = "0";
 
 export const showRoom = async (room: Room): Promise<void> => {
+  const before = await room.windowCalls();
   await room.openManually();
-  await expect.poll(room.windowVisible).toBe(true);
+  await expect.poll(room.windowCalls).toEqual({ showWindow: [...before.showWindow, { focus: true }], hideWindow: before.hideWindow });
 };
 
-export const waitForLink = (room: Room): Promise<void> => expect(room.page.locator(ui(UI_MARKS.chatBar))).toBeVisible({ timeout: LINK_WAIT_MS });
+export const waitForLink = async (room: Room): Promise<void> => {
+  const { width, height } = room.page.viewportSize() ?? { width: WINDOW.widthPx, height: WINDOW.heightPx };
+  await room.resize(CHAT_BAR_WIDTH_PX, height);
+  await expect(room.page.locator(ui(UI_MARKS.chatBar))).toBeVisible({ timeout: LINK_WAIT_MS });
+  await room.resize(width, height);
+};
 
 export const openPanel = async (room: Room, id: PanelId): Promise<Locator> => {
   const { page } = room;

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { HUD_LAYOUT, LAUNCHER, UI_ATTRIBUTE, UI_MARKS } from "../../../src/contract/types";
+import { HUD_LAYOUT, LAUNCHER, LIST_GLASS, UI_ATTRIBUTE, UI_MARKS } from "../../../src/contract/types";
 
 const CSS_PATH = resolve(dirname(fileURLToPath(import.meta.url)), "../../../src/renderer/hud/hud.css");
 
@@ -22,6 +22,11 @@ const ITEM_STACK = `[${UI_ATTRIBUTE}="item-stack"]`;
 const MENU = `[${UI_ATTRIBUTE}="${UI_MARKS.launcherMenu}"]`;
 const PANEL = `[${UI_ATTRIBUTE}="${UI_MARKS.panel}"]`;
 const PANEL_BACKDROP = `[${UI_ATTRIBUTE}="${UI_MARKS.panelBackdrop}"]`;
+const LAUNCHER_BACKDROP = `[${UI_ATTRIBUTE}="${UI_MARKS.launcherBackdrop}"]`;
+const BUBBLE_BOTTOM_MAX = "22vh";
+const ERROR_LABEL = '.task-row[data-state="failed"] .task-state, .notice-row[data-kind="error"] .notice-kind';
+const WIDE_QUERY = `(min-width: ${HUD_LAYOUT.narrowBelowPx}px)`;
+const LIST_ROWS = ".news-item, .chat-select, .notice-select, .task-row, .schedule-row, .todo-row";
 const FAB_DESKTOP_BOTTOM_PX = 18;
 const FAB_NARROW_BOTTOM_PX = 16;
 const STACK_EDGE_PX = 16;
@@ -151,9 +156,24 @@ describe("hud css", () => {
 
   it("th-css-bubble-above-head: 吹き出しの高さは、画面の高さの 22% から行の下端までに収まる（頭の上端は 22.7% より下）", () => {
     expect([declaration(BUBBLE, "max-height"), declaration(BUBBLE, "overflow-y")]).toEqual([
-      "calc(22vh - var(--top-edge) - var(--top-h) - var(--bubble-gap))",
+      `calc(${BUBBLE_BOTTOM_MAX} - var(--top-edge) - var(--top-h) - var(--bubble-gap))`,
       "auto",
     ]);
+  });
+
+  it("th-css-bubble-order: 吹き出しの重なりの順とポインターは吹き出しの基本の規則だけが決め、2 ペインのパネルを開いた時も幅によらず、吹き出しはパネル・天気の詳細・メニューの幕より後ろでポインターを受ける", () => {
+    const z = (selector: string): number => Number.parseInt(declaration(selector, "z-index") ?? "", 10);
+    const overriding = rules
+      .filter((rule) => rule.selector.includes(BUBBLE) && !(rule.selector === BUBBLE && rule.media === null))
+      .filter((rule) => "z-index" in rule.declarations || "pointer-events" in rule.declarations)
+      .map((rule) => `${rule.media ?? ""} ${rule.selector}`);
+    expect({
+      overriding,
+      behindPanel: z(BUBBLE) < z(PANEL),
+      behindPopover: z(BUBBLE) < z(POPOVER),
+      behindLauncherBackdrop: z(BUBBLE) < z(LAUNCHER_BACKDROP),
+      pointer: declaration(BUBBLE, "pointer-events"),
+    }).toEqual({ overriding: [], behindPanel: true, behindPopover: true, behindLauncherBackdrop: true, pointer: null });
   });
 
   it("th-css-settings-tabs: 設定のタブの行は折り返さず横にだけ流れてスクロールバーを出さず、閉じるボタンは縮まない。カードの枠の規則は無く、パネルの中の hidden は出さない", () => {
@@ -202,15 +222,15 @@ describe("hud css", () => {
     expect([declaration(HANDLE, "height"), declaration(HANDLE, "border-radius")]).toEqual([`${HUD_LAYOUT.fab.desktopSizePx}px`, "50%"]);
   });
 
-  it("th-css-bottom: チャット欄は高さ 44px、768px 以上で幅 min(640px, 100vw - 192px)、未満で left 10px・right 76px で HUD_LAYOUT.chatBar と合い、item スタックの bottom は --bar-inset を使う", () => {
-    const { heightPx, maxWidthPx, sideRailPx, narrowLeftPx, narrowRightPx, bottomPx } = HUD_LAYOUT.chatBar;
+  it("th-css-bottom: チャット欄は高さ 44px、768px 未満で left 10px・right 76px で HUD_LAYOUT.chatBar と合い、768px 以上の規則（中央・幅）は無く、item スタックの bottom は --bar-inset を使う", () => {
+    const { heightPx, narrowLeftPx, narrowRightPx, bottomPx } = HUD_LAYOUT.chatBar;
     const height = declaration(CHAT_BAR, "height");
-    const wide = declaration(CHAT_BAR, "width");
+    const wide = ["left", "width", "transform"].map((property) => declaration(CHAT_BAR, property));
     const narrow = [declaration(CHAT_BAR, "left", NARROW_QUERY), declaration(CHAT_BAR, "right", NARROW_QUERY)];
     const stackUsesBar = declaration(ITEM_STACK, "bottom")?.includes("var(--bar-inset)") === true;
     expect({ height, wide, narrow, stackUsesBar }).toEqual({
       height: `${heightPx}px`,
-      wide: `min(${maxWidthPx}px, 100vw - ${2 * sideRailPx}px)`,
+      wide: [null, null, null],
       narrow: [`${narrowLeftPx}px`, `${narrowRightPx}px`],
       stackUsesBar: true,
     });
@@ -314,6 +334,139 @@ describe("hud css", () => {
     }).toEqual({
       barLeavesFab: true,
       fabBottom: `calc(max(${FAB_NARROW_BOTTOM_PX}px, env(safe-area-inset-bottom)) + var(--fab-lift))`,
+    });
+  });
+
+  it("th-split-css: 768px 以上で [data-split] の枠は右 20px・下 86px で幅 min(960px, 100vw - 40px)・高さ min(640px, 100dvh - 86px - max(84px, 吹き出しの下端の最大値 22vh + 吹き出しの間))、.split は 320px と 1fr の 2 列でペインは縦に流れる。チャットの右ペインは縦の flex で、会話の履歴が残りの高さを使って流れ、送信のフォームは下で縮まない。767px 以下では詳細を出していない時 .split-detail を隠し、会話の履歴は 200px で切る", () => {
+    const { maxWidthPx, maxHeightPx, listWidthPx, bottomPx, rightPx, topClearancePx } = HUD_LAYOUT.splitPanel;
+    const wide = (selector: string, property: string): string | null => declaration(selector, property, WIDE_QUERY);
+    const wideOf = (selector: string, properties: readonly string[]): readonly (string | null)[] => properties.map((property) => wide(selector, property));
+    expect({
+      frame: ["right", "bottom", "width", "height"].map((property) => wide("[data-split]", property)),
+      columns: [wide(".split", "display"), wide(".split", "grid-template-columns")],
+      scroll: wide(".split-list, .split-detail", "overflow-y"),
+      chatPane: {
+        pane: wideOf('[data-split][data-panel="chat"] .split-detail', ["display", "flex-direction"]),
+        view: wideOf("[data-split] .chat-view", ["display", "flex", "flex-direction", "min-height"]),
+        messages: wideOf("[data-split] .chat-messages", ["flex", "min-height", "max-height"]),
+        form: wide("[data-split] .chat-pane-form", "flex-shrink"),
+      },
+      narrowChatMessages: [
+        declaration(".chat-messages", "max-height"),
+        rules.filter((rule) => rule.media === NARROW_QUERY && rule.selector.includes(".chat-messages")).length,
+      ],
+      hiddenDetail: declaration('.split[data-detail="false"] .split-detail', "display", NARROW_QUERY),
+      barRules: rules.filter((rule) => rule.selector === CHAT_BAR && rule.media === WIDE_QUERY).length,
+    }).toEqual({
+      frame: [
+        `${rightPx}px`,
+        `${bottomPx}px`,
+        `min(${maxWidthPx}px, calc(100vw - ${2 * rightPx}px))`,
+        `min(${maxHeightPx}px, calc(100dvh - ${bottomPx}px - max(${topClearancePx}px, ${BUBBLE_BOTTOM_MAX} + var(--bubble-gap))))`,
+      ],
+      columns: ["grid", `${listWidthPx}px 1fr`],
+      scroll: "auto",
+      chatPane: {
+        pane: ["flex", "column"],
+        view: ["flex", "1", "column", "0"],
+        messages: ["1", "0", "none"],
+        form: "0",
+      },
+      narrowChatMessages: ["200px", 0],
+      hiddenDetail: "none",
+      barRules: 0,
+    });
+  });
+
+  it("th-split-css: 分割のパネルの枠は item スタックより手前、右下のボタンより後ろで、右下のボタンの上端より上に収まる", () => {
+    const z = (selector: string): number => Number.parseInt(declaration(selector, "z-index") ?? "", 10);
+    const bottom = Number.parseFloat(declaration(PANEL, "bottom") ?? "");
+    expect({
+      aboveStack: z(PANEL) > z(ITEM_STACK),
+      belowFab: z(PANEL) < z(HANDLE),
+      clearOfFab: bottom >= FAB_DESKTOP_BOTTOM_PX + HUD_LAYOUT.fab.desktopSizePx,
+    }).toEqual({ aboveStack: true, belowFab: true, clearOfFab: true });
+  });
+
+  it("th-css-detail-gap: ニュースと通知の詳細は、題・要約・反応の文・本文をそれぞれ 1 行に置き、タグ・種類・日時・item の番号を間を空けて並べる。通知の行の種類と題も間を空けて並べる", () => {
+    const detail = ".news-detail, .notice-detail";
+    const fullRows = ".news-detail-title, .notice-detail-title, .news-summary, .news-reaction-text";
+    const row = ".notice-select";
+    const columnGap = (selector: string): number => Number.parseFloat((declaration(selector, "gap") ?? "").split(" ").at(-1) ?? "");
+    expect({
+      detail: [declaration(detail, "display"), declaration(detail, "flex-wrap"), columnGap(detail) > 0],
+      fullRows: declaration(fullRows, "flex-basis"),
+      noticeBody: declaration(".notice-body", "flex-basis"),
+      row: [declaration(row, "display"), columnGap(row) > 0],
+    }).toEqual({ detail: ["flex", "wrap", true], fullRows: "100%", noticeBody: "100%", row: ["flex", true] });
+  });
+
+  const listGlassOverBlack = LIST_GLASS.panelRgb.map((value) => value * LIST_GLASS.panelAlpha);
+  const channel = (value: number): number => {
+    const unit = value / 255;
+    return unit <= 0.03928 ? unit / 12.92 : ((unit + 0.055) / 1.055) ** 2.4;
+  };
+  const luminanceOf = (rgb: readonly number[]): number => 0.2126 * channel(rgb[0] ?? 0) + 0.7152 * channel(rgb[1] ?? 0) + 0.0722 * channel(rgb[2] ?? 0);
+  const contrastOf = (a: readonly number[], b: readonly number[]): number =>
+    (Math.max(luminanceOf(a), luminanceOf(b)) + 0.05) / (Math.min(luminanceOf(a), luminanceOf(b)) + 0.05);
+  const listValue = (name: string): string | null => declaration("[data-list]", name) ?? declaration(":root", name);
+  const resolved = (value: string | null, depth = 0): string | null => {
+    const reference = value?.match(/^var\((--[\w-]+)\)$/)?.[1];
+    return reference === undefined || depth > 4 ? value : resolved(listValue(reference), depth + 1);
+  };
+  const rgbaOf = (value: string | null): readonly number[] | null => {
+    const hex = value?.match(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
+    if (hex) return [...hex.slice(1, 4).map((part) => Number.parseInt(part, 16)), 1];
+    const parts = value?.match(/^rgba?\(([^)]+)\)$/)?.[1]?.split(",").map((part) => Number.parseFloat(part));
+    return parts === undefined ? null : [parts[0] ?? 0, parts[1] ?? 0, parts[2] ?? 0, parts[3] ?? 1];
+  };
+  const blendOver = (color: readonly number[], under: readonly number[]): readonly number[] =>
+    [0, 1, 2].map((index) => (color[index] ?? 0) * (color[3] ?? 1) + (under[index] ?? 0) * (1 - (color[3] ?? 1)));
+
+  it("th-list-glass: [data-list] の中で副次の文字に効く --ink-muted も、黒の上に重ねたパネルの背景とのコントラスト比が minContrastOverBlack 以上", () => {
+    const muted = rgbaOf(resolved(listValue("--ink-muted")));
+    expect(muted).not.toBeNull();
+    expect(contrastOf(blendOver(muted ?? [], listGlassOverBlack), listGlassOverBlack)).toBeGreaterThanOrEqual(LIST_GLASS.minContrastOverBlack);
+  });
+
+  it("th-list-glass: 失敗のタスクの状態とエラーの通知の種類は、#c0392b の文字を白に近いピルの背景に載せ、黒の上に重ねたパネルの上のピルとのコントラスト比が minContrastOverBlack 以上", () => {
+    const pill = rgbaOf(resolved(declaration(ERROR_LABEL, "background")));
+    expect({ color: declaration(ERROR_LABEL, "color"), pill: pill !== null, rounded: declaration(ERROR_LABEL, "border-radius") !== null }).toEqual({
+      color: "#c0392b",
+      pill: true,
+      rounded: true,
+    });
+    expect(contrastOf(rgbaOf(declaration(ERROR_LABEL, "color")) ?? [], blendOver(pill ?? [], listGlassOverBlack))).toBeGreaterThanOrEqual(LIST_GLASS.minContrastOverBlack);
+  });
+
+  it("th-list-glass: --list-* の 4 つが LIST_GLASS の値で、[data-list] の背景は透過・blur 16px、行と選んだ行はその色、文字は --list-ink。settings のパネルは --glass-strong のまま", () => {
+    const { panelRgb, panelAlpha, rowAlpha, selectedRgb, selectedAlpha, blurPx, inkRgb, previousPanelAlpha, minContrastOverBlack } = LIST_GLASS;
+    const channel = (value: number): number => {
+      const unit = value / 255;
+      return unit <= 0.03928 ? unit / 12.92 : ((unit + 0.055) / 1.055) ** 2.4;
+    };
+    const luminance = (rgb: readonly number[], alpha: number): number =>
+      0.2126 * channel((rgb[0] ?? 0) * alpha) + 0.7152 * channel((rgb[1] ?? 0) * alpha) + 0.0722 * channel((rgb[2] ?? 0) * alpha);
+    const contrast = (luminance(panelRgb, panelAlpha) + 0.05) / (luminance(inkRgb, 1) + 0.05);
+    const rgba = (rgb: readonly number[], alpha: number): string => `rgba(${rgb.join(", ")}, ${alpha})`;
+    const rows = LIST_ROWS.split(", ").map((row) => `[data-list] ${row}`).join(", ");
+    const selected = LIST_ROWS.split(", ").map((row) => `[data-list] ${row}[aria-pressed="true"]`).join(", ");
+    expect({
+      variables: ["--list-glass-bg", "--list-row-bg", "--list-selected-bg", "--list-ink"].map((name) => declaration(":root", name)),
+      list: [declaration("[data-list]", "background"), declaration("[data-list]", "backdrop-filter"), declaration("[data-list]", "color")],
+      rows: declaration(rows, "background"),
+      selected: declaration(selected, "background"),
+      settings: declaration(PANEL, "background"),
+      lighter: panelAlpha < previousPanelAlpha,
+      readable: contrast >= minContrastOverBlack,
+    }).toEqual({
+      variables: [rgba(panelRgb, panelAlpha), rgba([255, 255, 255], rowAlpha), rgba(selectedRgb, selectedAlpha), `rgb(${inkRgb.join(", ")})`],
+      list: ["var(--list-glass-bg)", `blur(${blurPx}px)`, "var(--list-ink)"],
+      rows: "var(--list-row-bg)",
+      selected: "var(--list-selected-bg)",
+      settings: "var(--glass-strong)",
+      lighter: true,
+      readable: true,
     });
   });
 

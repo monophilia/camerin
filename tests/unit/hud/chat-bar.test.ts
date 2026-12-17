@@ -3,6 +3,7 @@ import { FIELD_CHAR_LIMITS, UI_ATTRIBUTE, UI_MARKS, UI_MESSAGES } from "../../..
 import type { OrcaChat } from "../../../src/contract/types";
 import { createChatBar } from "../../../src/renderer/hud/chat-bar";
 import type { ChatBarView } from "../../../src/renderer/hud/chat-bar";
+import { CHAT_SENDING_ATTRIBUTE } from "../../../src/renderer/hud/chat-send";
 
 const BAR_MARKS = [UI_MARKS.chatBar, UI_MARKS.chatTarget, UI_MARKS.chatInput, UI_MARKS.chatSend];
 
@@ -46,7 +47,7 @@ const mount = (send: (chatId: string, text: string) => Promise<boolean> = () => 
     },
   });
   const show = (view: Partial<ChatBarView> = {}): void => {
-    bar.update({ connected: true, chats: [HOME, C1], selectedChatId: null, ...view });
+    bar.update({ connected: true, chats: [HOME, C1], selectedChatId: null, sendingChatIds: new Set(), ...view });
   };
   const query = <T extends HTMLElement>(mark: string): T | null => root.querySelector<T>(selectorOf(mark));
   return {
@@ -75,12 +76,12 @@ describe("チャット欄", () => {
   it("th-chat-bar-hidden: 未接続の間はチャット欄が DOM に無く height は 0、接続すると DOM に在り、未接続に戻ると要素がすべて消える", () => {
     const { root, bar, show } = mount();
     const before = root.querySelector(selectorOf(UI_MARKS.chatBar));
-    bar.update({ connected: false, chats: [HOME], selectedChatId: null });
+    bar.update({ connected: false, chats: [HOME], selectedChatId: null, sendingChatIds: new Set() });
     const afterDisconnectedUpdate = root.querySelector(selectorOf(UI_MARKS.chatBar));
     show();
     const after = root.querySelector(selectorOf(UI_MARKS.chatBar)) instanceof HTMLElement;
     const marksWhileConnected = BAR_MARKS.filter((mark) => root.querySelector(selectorOf(mark)) !== null);
-    bar.update({ connected: false, chats: [HOME], selectedChatId: null });
+    bar.update({ connected: false, chats: [HOME], selectedChatId: null, sendingChatIds: new Set() });
     const marksAfterDisconnect = BAR_MARKS.filter((mark) => root.querySelector(selectorOf(mark)) !== null);
     expect([before, afterDisconnectedUpdate, bar.height(), after]).toEqual([null, null, 0, true]);
     expect([marksWhileConnected, marksAfterDisconnect]).toEqual([BAR_MARKS, []]);
@@ -136,6 +137,44 @@ describe("チャット欄", () => {
       disabledWhileSending: true,
     });
     expect(enabledAfter).toEqual([false, false]);
+  });
+
+  it("th-chat-bar-send: 送り先のチャットが送信中の間は、data-sending を付けて入力と送信を押せない形にし、押しても送らない。送信中のチャットが送り先でなければ押せる", async () => {
+    const { root, input, send, show, sent } = mount();
+    const state = () => ({
+      sending: root.querySelector(selectorOf(UI_MARKS.chatBar))?.hasAttribute(CHAT_SENDING_ATTRIBUTE),
+      input: input()?.disabled,
+      send: send()?.disabled,
+    });
+    show({ sendingChatIds: new Set(["home"]) });
+    const whileSending = state();
+    typeInto(input(), "待って");
+    pressEnter(input());
+    send()?.click();
+    await settled();
+    show({ sendingChatIds: new Set(["c1"]) });
+    expect({ whileSending, sent, other: state() }).toEqual({
+      whileSending: { sending: true, input: true, send: true },
+      sent: [],
+      other: { sending: false, input: false, send: false },
+    });
+  });
+
+  it("th-chat-bar-send: 送っている間に画面を更新して送り先が替わっても、送り終わるまで入力と送信は押せない", async () => {
+    const pending = deferred();
+    const { input, send, show, sent } = mount(() => pending.promise);
+    show();
+    typeInto(input(), "こんにちは");
+    pressEnter(input());
+    show({ selectedChatId: "c1" });
+    const whileSending = [input()?.disabled, send()?.disabled];
+    pending.resolve(true);
+    await settled();
+    expect({ whileSending, after: [input()?.disabled, send()?.disabled], sent }).toEqual({
+      whileSending: [true, true],
+      after: [false, false],
+      sent: [["home", "こんにちは"]],
+    });
   });
 
   it("th-chat-bar-send: 選んだチャットへ送る。入力欄の案内は chatPlaceholder、入力は 1 行で上限は FIELD_CHAR_LIMITS.text", () => {

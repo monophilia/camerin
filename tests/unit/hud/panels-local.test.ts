@@ -9,6 +9,7 @@ import {
   NEWS_FEED,
   PANEL_IDS,
   POSTAL,
+  SETTINGS_TAB_IDS,
   STORE_LIMITS,
   TTS_FAILURE_MESSAGES,
   TTS_PHASE_MESSAGES,
@@ -18,6 +19,8 @@ import {
 } from "../../../src/contract/types";
 import type {
   ActiveModel,
+  ConnectionConfig,
+  ConnectionFailure,
   McpInfo,
   ModelCatalog,
   ModelEntry,
@@ -27,6 +30,7 @@ import type {
   PanelId,
   PlaceCandidate,
   RawFeed,
+  RelayConnectionState,
   ScheduleItem,
   Settings,
   SettingsTabId,
@@ -163,6 +167,13 @@ const storeWith = (patch: Partial<StoreData>): StoreData => ({ ...EMPTY_STORE, .
 
 const ABSENT: TtsInstallStatus = { phase: "absent", receivedBytes: 0, totalBytes: 0, failure: null, installedPaths: null };
 
+const LOCAL_CONNECTION: LocalPanelView["connection"] = {
+  config: { mode: "local", url: "", token: "" },
+  state: "open",
+  localSupported: true,
+  error: null,
+};
+
 const installStatus = (patch: Partial<TtsInstallStatus>): TtsInstallStatus => ({ ...ABSENT, ...patch });
 
 const mount = (panel: PanelId, patch: Partial<LocalPanelView> = {}, override: Partial<LocalPanelActions> = {}) => {
@@ -180,8 +191,12 @@ const mount = (panel: PanelId, patch: Partial<LocalPanelView> = {}, override: Pa
   const selectModel = vi.fn();
   const reloadModels = vi.fn();
   const openModelFolder = vi.fn();
+  const selectNews = vi.fn<(id: string | null) => void>();
+  const reactNews = vi.fn<(id: string) => void>();
+  const openNewsLink = vi.fn<(url: string) => void>();
   const selectSettingsTab = vi.fn<(tab: SettingsTabId) => void>();
   const testVoice = vi.fn<(voice: Settings["voice"]) => void>();
+  const saveConnection = vi.fn<(config: ConnectionConfig) => void>();
   const actions: LocalPanelActions = {
     mutate: (mutation) => {
       mutations.push(mutation);
@@ -211,8 +226,12 @@ const mount = (panel: PanelId, patch: Partial<LocalPanelView> = {}, override: Pa
     selectModel,
     reloadModels,
     openModelFolder,
+    selectNews,
+    reactNews,
+    openNewsLink,
     selectSettingsTab,
     testVoice,
+    saveConnection,
     ...override,
   };
   const view: LocalPanelView = {
@@ -224,8 +243,14 @@ const mount = (panel: PanelId, patch: Partial<LocalPanelView> = {}, override: Pa
     ttsConsent: false,
     postal: { phase: "idle" },
     models: { catalog: null, active: null, reloading: false },
+    canOpenModelsFolder: true,
+    canHideWindow: true,
+    narrow: false,
+    selectedNewsId: null,
+    newsDetailOpen: false,
     settingsTab: "weather",
     voiceTest: { phase: "idle" },
+    connection: LOCAL_CONNECTION,
     ...patch,
   };
   const host = document.createElement("div");
@@ -236,6 +261,7 @@ const mount = (panel: PanelId, patch: Partial<LocalPanelView> = {}, override: Pa
     heading,
     selectSettingsTab,
     testVoice,
+    saveConnection,
     host,
     actions,
     mutations,
@@ -252,6 +278,9 @@ const mount = (panel: PanelId, patch: Partial<LocalPanelView> = {}, override: Pa
     selectModel,
     reloadModels,
     openModelFolder,
+    selectNews,
+    reactNews,
+    openNewsLink,
   };
 };
 
@@ -343,10 +372,63 @@ describe("予定のパネル", () => {
 });
 
 describe("ニュースのパネル", () => {
-  it("項目を押すと、そのニュースへの反応のセリフを要求する", () => {
-    const { host, speeches } = mount("news", { store: storeWith({ news: [newsItem("n1", "記事A")] }) });
-    control(host, "news-item")?.click();
-    expect(speeches).toEqual([{ kind: "news-reaction", newsId: "n1" }]);
+  it("th-split-news: 一覧は新しい順、詳細は題・タグ・日時・要約・反応の文（null は出さない）、https の時だけ元の記事を開くボタン、ボタンは reactNews・openNewsLink を呼ぶ", () => {
+    const full: NewsItem = { ...newsItem("n2", "記事B"), summary: "要約B", reactionText: "反応B" };
+    const bare: NewsItem = { ...newsItem("n1", "記事A"), url: "http://example.com/n1" };
+    const { host, reactNews, openNewsLink } = mount("news", { store: storeWith({ news: [bare, full] }), selectedNewsId: "n2" });
+    const rows = Array.from(host.querySelectorAll<HTMLElement>("button.news-item"));
+    const detail = mark(host, UI_MARKS.newsDetail);
+    mark(host, UI_MARKS.newsReact)?.click();
+    mark(host, UI_MARKS.newsOpenLink)?.click();
+    expect({
+      ids: rows.map((row) => row.getAttribute("data-news-id")),
+      pressed: rows.map((row) => row.getAttribute("aria-pressed")),
+      detail: ["記事B", "サンプル", "要約B", "反応B"].map((part) => detail?.textContent?.includes(part)),
+      react: reactNews.mock.calls,
+      open: openNewsLink.mock.calls,
+    }).toEqual({
+      ids: ["n2", "n1"],
+      pressed: ["true", "false"],
+      detail: [true, true, true, true],
+      react: [["n2"]],
+      open: [["https://example.com/n2"]],
+    });
+    const second = mount("news", { store: storeWith({ news: [bare, full] }), selectedNewsId: "n1" });
+    expect(mark(second.host, UI_MARKS.newsOpenLink)).toBe(null);
+  });
+
+  it("th-split-news: 選んでいない時は先頭を選び、行を押すと selectNews(id) を呼ぶ", () => {
+    const { host, selectNews } = mount("news", { store: storeWith({ news: [newsItem("n1", "記事A"), newsItem("n2", "記事B")] }) });
+    const rows = Array.from(host.querySelectorAll<HTMLElement>("button.news-item"));
+    rows[1]?.click();
+    expect({ pressed: rows.map((row) => row.getAttribute("aria-pressed")), calls: selectNews.mock.calls }).toEqual({
+      pressed: ["true", "false"],
+      calls: [["n1"]],
+    });
+  });
+
+  it("th-split-news-narrow: 狭い幅では一覧だけを出し、詳細を開くと news-detail と split-back に替わり、split-back で selectNews(null) を呼ぶ", () => {
+    const store = storeWith({ news: [newsItem("n1", "記事A")] });
+    const list = mount("news", { store, narrow: true });
+    const listing = [mark(list.host, UI_MARKS.newsDetail), mark(list.host, UI_MARKS.splitBack), list.host.querySelectorAll("button.news-item").length];
+    const opened = mount("news", { store, narrow: true, selectedNewsId: "n1", newsDetailOpen: true });
+    const openedMarks = [
+      mark(opened.host, UI_MARKS.newsDetail) === null,
+      mark(opened.host, UI_MARKS.splitBack) === null,
+      opened.host.querySelectorAll("button.news-item").length,
+    ];
+    mark(opened.host, UI_MARKS.splitBack)?.click();
+    expect({ listing, openedMarks, back: opened.selectNews.mock.calls }).toEqual({
+      listing: [null, null, 1],
+      openedMarks: [false, false, 0],
+      back: [[null]],
+    });
+  });
+
+  it("th-split-news: 詳細の日時は端末の時刻で 年/月/日 時:分 にし、月・日・時は 2 桁、秒は出さない", () => {
+    const publishedAt = new Date(2026, 0, 5, 9, 7, 30).toISOString();
+    const { host } = mount("news", { store: storeWith({ news: [{ ...newsItem("n1", "記事A"), publishedAt }] }) });
+    expect(mark(host, UI_MARKS.newsDetail)?.querySelector("time")?.textContent).toBe("2026/01/05 09:07");
   });
 
   it("ニュースが無い時は、無い旨の文言を出す", () => {
@@ -425,6 +507,11 @@ describe("設定のパネル", () => {
     ]);
   });
 
+  it("canHideWindow が false の時、どのタブでもお部屋を閉じるのボタンを置かない", () => {
+    const placed = SETTINGS_TAB_IDS.map((tab) => mark(mount("settings", { canHideWindow: false, settingsTab: tab }).host, UI_MARKS.windowHide));
+    expect(placed).toEqual(SETTINGS_TAB_IDS.map(() => null));
+  });
+
   it("表示の操作をするまでトークンを画面に出さない", () => {
     const { host } = mount("settings");
     const textBefore = host.textContent ?? "";
@@ -465,7 +552,7 @@ describe("設定のパネル", () => {
     expect(saved).toEqual(
       expect.objectContaining({
         voice: expect.objectContaining({ enabled: false }),
-        mcp: { enabled: true, port: 47821 },
+        mcp: { enabled: true },
       }),
     );
     expect([saved?.news.feedUrls, saved?.orca.appPath]).toEqual([["https://example.com/feed.xml"], "/Applications/Orca2.app"]);
@@ -552,7 +639,7 @@ const selectedTabs = (host: ParentNode): readonly (string | null)[] =>
   Array.from(host.querySelectorAll('[role="tab"][aria-selected="true"]'), (tab) => tab.getAttribute(UI_ATTRIBUTE));
 
 describe("設定のパネル: タブ", () => {
-  it("th-settings-tabs: 見出しは 天気・音声・表示・ニュース・MCP・Orca の 6 つのタブで、各タブは aria-controls で tabpanel を指し、tabpanel は aria-labelledby でタブを指す", () => {
+  it("th-settings-tabs: 見出しは 天気・音声・表示・ニュース・MCP・Orca・接続 の 7 つのタブで、各タブは aria-controls で tabpanel を指し、tabpanel は aria-labelledby でタブを指す", () => {
     const { host, heading } = mount("settings");
     const tabs = Array.from(heading?.querySelectorAll('[role="tab"]') ?? []);
     const links = tabs.map((tab) => {
@@ -568,9 +655,9 @@ describe("設定のパネル: タブ", () => {
       links,
       fieldsets: host.querySelectorAll("fieldset, legend, .panel-fieldset").length,
     }).toEqual({
-      labels: ["天気", "音声", "表示", "ニュース", "MCP", "Orca"],
-      marks: TAB_ORDER.map((tab) => `${UI_MARKS.settingsTabPrefix}${tab}`),
-      links: TAB_ORDER.map(() => ({ role: "tabpanel", back: true })),
+      labels: ["天気", "音声", "表示", "ニュース", "MCP", "Orca", "接続"],
+      marks: SETTINGS_TAB_IDS.map((tab) => `${UI_MARKS.settingsTabPrefix}${tab}`),
+      links: SETTINGS_TAB_IDS.map(() => ({ role: "tabpanel", back: true })),
       fieldsets: 0,
     });
   });
@@ -641,17 +728,17 @@ describe("設定のパネル: タブ", () => {
     tabOf(host, "weather")?.focus();
     pressTabKey(tabOf(host, "weather"), "ArrowLeft");
     const wrapped = focused();
-    pressTabKey(tabOf(host, "orca"), "ArrowRight");
+    pressTabKey(tabOf(host, "connection"), "ArrowRight");
     const forward = focused();
     pressTabKey(tabOf(host, "weather"), "End");
     const end = focused();
-    pressTabKey(tabOf(host, "orca"), "Home");
+    pressTabKey(tabOf(host, "connection"), "Home");
     expect({ wrapped, forward, end, home: focused(), calls: selectSettingsTab.mock.calls.map(([tab]) => tab), shown: shownTabpanels(host) }).toEqual({
-      wrapped: `${UI_MARKS.settingsTabPrefix}orca`,
+      wrapped: `${UI_MARKS.settingsTabPrefix}connection`,
       forward: `${UI_MARKS.settingsTabPrefix}weather`,
-      end: `${UI_MARKS.settingsTabPrefix}orca`,
+      end: `${UI_MARKS.settingsTabPrefix}connection`,
       home: `${UI_MARKS.settingsTabPrefix}weather`,
-      calls: ["orca", "weather", "orca", "weather"],
+      calls: ["connection", "weather", "connection", "weather"],
       shown: [`${UI_MARKS.settingsTabpanelPrefix}weather`],
     });
   });
@@ -675,17 +762,103 @@ describe("設定のパネル: タブ", () => {
       reason: "https の URL を入れてください。",
     });
   });
+});
 
-  it("th-settings-invalid-tab: ポートが範囲の外のまま別のタブで保存すると、MCP のタブへ移り、保存しない", () => {
-    const { host, mutations } = mount("settings", { store: storeWith({ settings: DEFAULT_SETTINGS }), settingsTab: "mcp" });
-    fill(control(host, "mcp-port"), "70000");
-    tabOf(host, "orca")?.click();
-    control(host, "save")?.click();
-    expect({ shown: shownTabpanels(host), saves: settingsUpdates(mutations).length, valid: control(host, "mcp-port")?.validity.valid }).toEqual({
-      shown: [`${UI_MARKS.settingsTabpanelPrefix}mcp`],
-      saves: 0,
-      valid: false,
+const CLIENT_TOKEN = "q7Vt2Lm9Xc4Rb8Np1Kd6Hs3Fw0Jy5Gz-Ua_Te2Ok8Bi";
+const SAVED_TOKEN = "Zr4Wq8Ys2Tn6Mk0Pj3Hg7Fd1Cb5Xv9Lu-Ea_Ri4Oo2N";
+const LAN_URL = "http://192.168.0.120:47821";
+
+const connectionWith = (patch: Partial<LocalPanelView["connection"]>): LocalPanelView["connection"] => ({ ...LOCAL_CONNECTION, ...patch });
+
+const remoteFieldsHidden = (host: ParentNode) => ({
+  url: isHidden(mark(host, UI_MARKS.connectionUrl)?.closest("label")),
+  token: isHidden(mark(host, UI_MARKS.connectionToken)?.closest("label")),
+});
+
+const modeOptions = (host: ParentNode): readonly (readonly [string, string | null])[] =>
+  Array.from(mark<HTMLSelectElement>(host, UI_MARKS.connectionMode)?.options ?? [], (option) => [option.value, option.textContent] as const);
+
+describe("設定のパネル: 接続のタブ", () => {
+  it("th-connection-tab: localSupported が true なら connection-mode は local と remote で、remote を選ぶと connection-url と password の connection-token が出る。false なら remote だけ。接続の form は設定の form と別で、設定の保存のボタンは隠れる", () => {
+    const { host } = mount("settings", { settingsTab: "connection" });
+    const form = mark(host, UI_MARKS.connectionForm);
+    const desktop = {
+      options: modeOptions(host),
+      local: remoteFieldsHidden(host),
+      separate: form?.tagName === "FORM" && host.querySelector(".settings-form")?.contains(form) === false,
+      inTab: tabpanelOf(host, "connection")?.contains(form),
+      settingsSave: isHidden(control(host, "save")),
+    };
+    fill(mark<HTMLSelectElement>(host, UI_MARKS.connectionMode), "remote");
+    const remote = { fields: remoteFieldsHidden(host), tokenType: mark<HTMLInputElement>(host, UI_MARKS.connectionToken)?.type };
+    const mobile = mount("settings", { settingsTab: "connection", connection: connectionWith({ config: null, localSupported: false }) });
+    expect({ desktop, remote, mobile: { options: modeOptions(mobile.host).map(([value]) => value), fields: remoteFieldsHidden(mobile.host) } }).toEqual({
+      desktop: {
+        options: [
+          ["local", UI_MESSAGES.connectionLocal],
+          ["remote", UI_MESSAGES.connectionRemote],
+        ],
+        local: { url: true, token: true },
+        separate: true,
+        inTab: true,
+        settingsSave: true,
+      },
+      remote: { fields: { url: false, token: false }, tokenType: "password" },
+      mobile: { options: ["remote"], fields: { url: false, token: false } },
     });
+  });
+
+  it("th-connection-tab: 保存で saveConnection({ mode, url, token }) を呼び、local では url と token を空で渡す。設定の保存はしない。トークンの値は textContent に出ない", () => {
+    const { host, saveConnection, mutations } = mount("settings", {
+      settingsTab: "connection",
+      connection: connectionWith({ config: { mode: "remote", url: "http://192.168.0.10:47821", token: SAVED_TOKEN } }),
+    });
+    const token = mark<HTMLInputElement>(host, UI_MARKS.connectionToken);
+    const prefilled = { mode: mark<HTMLSelectElement>(host, UI_MARKS.connectionMode)?.value, token: token?.value };
+    fill(mark<HTMLInputElement>(host, UI_MARKS.connectionUrl), LAN_URL);
+    fill(token, CLIENT_TOKEN);
+    mark(host, UI_MARKS.connectionSave)?.click();
+    const saved = saveConnection.mock.calls.map(([config]) => config);
+    expect(saved).toEqual([{ mode: "remote", url: LAN_URL, token: CLIENT_TOKEN }]);
+    fill(mark<HTMLSelectElement>(host, UI_MARKS.connectionMode), "local");
+    mark(host, UI_MARKS.connectionSave)?.click();
+    expect({
+      prefilled,
+      last: saveConnection.mock.calls.at(-1)?.[0],
+      settingsSaves: settingsUpdates(mutations).length,
+      shownTokens: [SAVED_TOKEN, CLIENT_TOKEN].map((value) => host.textContent?.includes(value)),
+    }).toEqual({
+      prefilled: { mode: "remote", token: SAVED_TOKEN },
+      last: { mode: "local", url: "", token: "" },
+      settingsSaves: 0,
+      shownTokens: [false, false],
+    });
+  });
+
+  const STATE_TEXTS: readonly (readonly [RelayConnectionState, string])[] = [
+    ["connecting", UI_MESSAGES.connectionStateConnecting],
+    ["open", UI_MESSAGES.connectionStateOpen],
+    ["reconnecting", UI_MESSAGES.connectionStateReconnecting],
+    ["unauthorized", UI_MESSAGES.connectionStateUnauthorized],
+    ["not-configured", UI_MESSAGES.connectionStateNotConfigured],
+  ];
+
+  it.each(STATE_TEXTS)("th-connection-tab: 失敗が無く接続の状態が %s の時、connection-status はその状態の文", (state, expected) => {
+    const { host } = mount("settings", { settingsTab: "connection", connection: connectionWith({ state }) });
+    expect(textOf(host, UI_MARKS.connectionStatus)).toBe(expected);
+  });
+
+  const FAILURE_TEXTS: readonly (readonly [ConnectionFailure, string])[] = [
+    ["connection-invalid-url", UI_MESSAGES.connectionInvalidUrl],
+    ["connection-invalid-token", UI_MESSAGES.connectionInvalidToken],
+    ["connection-local-unsupported", UI_MESSAGES.connectionLocalUnsupported],
+    ["connection-io", UI_MESSAGES.connectionIo],
+    ["local-relay-failed", UI_MESSAGES.connectionLocalFailed],
+  ];
+
+  it.each(FAILURE_TEXTS)("th-connection-tab: 失敗が %s の時、connection-status は接続の状態でなく失敗の文", (error, expected) => {
+    const { host } = mount("settings", { settingsTab: "connection", connection: connectionWith({ state: "not-configured", error }) });
+    expect(textOf(host, UI_MARKS.connectionStatus)).toBe(expected);
   });
 });
 
@@ -852,11 +1025,11 @@ describe("郵便番号の検索結果の判定", () => {
   it("th-place-postal-errors: 失敗はそのコードの failed 状態になり、候補が 0 件なら postal-not-found になる。どれも保存しない", () => {
     expect({
       timeout: settlePostal({ ok: false, code: "postal-timeout" }),
-      forbidden: settlePostal({ ok: false, code: "ipc-forbidden-sender" }),
+      forbidden: settlePostal({ ok: false, code: "relay-unauthorized" }),
       none: settlePostal({ ok: true, value: [] }),
     }).toEqual({
       timeout: { search: { phase: "failed", code: "postal-timeout" }, save: null },
-      forbidden: { search: { phase: "failed", code: "ipc-forbidden-sender" }, save: null },
+      forbidden: { search: { phase: "failed", code: "relay-unauthorized" }, save: null },
       none: { search: { phase: "failed", code: "postal-not-found" }, save: null },
     });
   });
@@ -945,8 +1118,8 @@ describe("設定のパネル: 天気の地点", () => {
     ["postal-timeout", UI_MESSAGES.postalFailed],
     ["postal-too-large", UI_MESSAGES.postalFailed],
     ["postal-bad-response", UI_MESSAGES.postalFailed],
-    ["ipc-invalid-payload", UI_MESSAGES.postalFailed],
-    ["ipc-forbidden-sender", UI_MESSAGES.postalFailed],
+    ["relay-invalid-payload", UI_MESSAGES.postalFailed],
+    ["relay-unauthorized", UI_MESSAGES.postalFailed],
   ] as const)("th-place-postal-errors: 失敗の状態 %s は、コードごとの文を出し、設定を変えない。出典の文は常に在る", (code, message) => {
     const { host, places, mutations } = mount("settings", { store: SEARCH_STORE, postal: { phase: "failed", code } });
     expect({

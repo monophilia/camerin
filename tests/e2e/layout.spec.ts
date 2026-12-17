@@ -1,14 +1,15 @@
-import { readdir, stat } from "node:fs/promises";
-import { basename } from "node:path";
-import type { ElectronApplication, Page } from "@playwright/test";
-import { DEFAULT_MODEL_LAYOUT, HUD_LAYOUT, RIG_LAYOUT, STAGE_STATE, UI_MARKS, WINDOW } from "../../src/contract/types";
-import type { ScheduleItem } from "../../src/contract/types";
+import { readFile, readdir, stat } from "node:fs/promises";
+import { basename, join } from "node:path";
+import type { Page } from "@playwright/test";
+import { DEFAULT_MODEL_LAYOUT, HUD_LAYOUT, RIG_LAYOUT, SPLIT_PANEL_IDS, STAGE_STATE, UI_MARKS, WINDOW } from "../../src/contract/types";
+import type { PanelId, ScheduleItem } from "../../src/contract/types";
 import { STACK_TOGGLE, closePanel, expandItemStack, openPanel, openTodoPanel, showRoom, waitForLink } from "./helpers/flow";
 import { clipTo, outsideViewport, overlapsAmong, overlapsWith, rectOf, rectsOf, settled } from "./helpers/layout-probe";
 import type { Named, Rect } from "./helpers/layout-probe";
-import { captureLayouts, shotDirectory, shotNames } from "./helpers/layout-shots";
-import { STUB_FORECAST, expect, test, ui } from "./helpers/room";
+import { captureLayouts, shotDirectory, shotNames, speechOf } from "./helpers/layout-shots";
+import { SEED_SETTINGS, STUB_FORECAST, expect, test, ui } from "./helpers/room";
 import type { LaunchOptions } from "./helpers/room";
+import { SPLIT_OVERFLOW_SPEECH, SPLIT_STORE } from "./helpers/split-fixture";
 
 type Size = { readonly width: number; readonly height: number };
 
@@ -32,7 +33,7 @@ const BOTTOM_SIZES: readonly Size[] = [
 const STAGE_WAIT_MS = 20000;
 const SPEECH_WAIT_MS = 15000;
 const SHOTS_TIMEOUT_MS = 300000;
-const SHRINK_PROBE_PX = 200;
+const TAURI_CONFIG = join(import.meta.dirname, "..", "..", "src-tauri", "tauri.conf.json");
 const CHARACTER_BODY_X_RATIO = 0.5;
 const CHARACTER_BODY_Y_RATIO = 0.6;
 const LINE_HEIGHT_NORMAL_RATIO = 1.2;
@@ -107,19 +108,14 @@ const rowViolations = (width: number, probe: TopBarProbe): readonly string[] => 
   return [...missing, ...misaligned, ...heights, ...clipped, ...gap, ...voiceRound, ...overlapsAmong(where, parts)];
 };
 
-const minimumSizeViolations = async (electronApp: ElectronApplication): Promise<readonly string[]> => {
+type TauriWindowConfig = { readonly minWidth?: number; readonly minHeight?: number };
+
+const minimumSizeViolations = async (): Promise<readonly string[]> => {
   const minimum = [WINDOW.minWidthPx, WINDOW.minHeightPx];
-  await electronApp.evaluate(({ BrowserWindow }, probePx) => {
-    BrowserWindow.getAllWindows()[0]?.setSize(probePx, probePx);
-  }, SHRINK_PROBE_PX);
-  const read = (): Promise<{ readonly minimum: readonly number[]; readonly size: readonly number[] }> =>
-    electronApp.evaluate(({ BrowserWindow }) => {
-      const window = BrowserWindow.getAllWindows()[0];
-      return { minimum: window?.getMinimumSize() ?? [], size: window?.getSize() ?? [] };
-    });
-  await expect.poll(async () => (await read()).size).toEqual(minimum);
-  const found = await read();
-  return found.minimum.join("x") === minimum.join("x") ? [] : [`最小の大きさが ${found.minimum.join("x")}（期待 ${minimum.join("x")}）`];
+  const config: { readonly app: { readonly windows: readonly TauriWindowConfig[] } } = JSON.parse(await readFile(TAURI_CONFIG, "utf8"));
+  const window = config.app.windows[0];
+  const found = [window?.minWidth, window?.minHeight];
+  return found.join("x") === minimum.join("x") ? [] : [`最小の大きさが ${found.join("x")}（期待 ${minimum.join("x")}）`];
 };
 
 const headTopAt = ({ width, height }: Size): number => {
@@ -143,7 +139,7 @@ test("te-top-bar-row: 幅 1280・900・600 と最小の 480×560 で、時刻の
     await room.resize(size.width, size.height);
     violations.push(...rowViolations(size.width, await settled(page, () => topBarProbe(page))));
   }
-  violations.push(...(await minimumSizeViolations(room.electronApp)));
+  violations.push(...(await minimumSizeViolations()));
 
   expect(violations).toEqual([]);
 });
@@ -203,7 +199,7 @@ const bottomParts = async (page: Page): Promise<BottomParts> => ({
 });
 
 const insetViolations = (where: string, { bar, stack, insets }: BottomParts): readonly string[] => {
-  const barInset = (bar?.height ?? 0) + HUD_LAYOUT.chatBar.bottomPx + HUD_LAYOUT.chatBar.gapPx;
+  const barInset = bar === null ? 0 : bar.height + HUD_LAYOUT.chatBar.bottomPx + HUD_LAYOUT.chatBar.gapPx;
   const lift = barInset + (stack?.height ?? 0);
   return [
     ...(Math.abs(insets.bar - barInset) > 1 ? [`${where}: --bar-inset が ${insets.bar}（期待 ${barInset}）`] : []),
@@ -237,7 +233,7 @@ const coveredBar = (page: Page): Promise<boolean> =>
     return top?.closest('[data-ui="chat-bar"]') === null;
   });
 
-const panelViolations = async (page: Page, size: Size, label: string, parts: BottomParts): Promise<readonly string[]> => {
+const panelViolations = async (page: Page, size: Size, id: PanelId, label: string, parts: BottomParts): Promise<readonly string[]> => {
   const where = `幅 ${size.width} ${label}のパネル`;
   const panel = await settled(page, () => rectOf(page, ui(UI_MARKS.panel)));
   const named: readonly Named[] = [
@@ -246,14 +242,16 @@ const panelViolations = async (page: Page, size: Size, label: string, parts: Bot
     ["右下のボタン", parts.fab],
   ];
   const wide = size.width >= HUD_LAYOUT.narrowBelowPx;
+  const split = wide && SPLIT_PANEL_IDS.some((splitId) => splitId === id);
+  const others = split ? named.filter(([name]) => name !== "item スタック") : wide ? named : named.slice(0, 1);
   const clearance =
-    wide && panel !== null && parts.stack !== null && panel.left - parts.stack.right < HUD_LAYOUT.panel.clearancePx - 0.5
+    wide && !split && panel !== null && parts.stack !== null && panel.left - parts.stack.right < HUD_LAYOUT.panel.clearancePx - 0.5
       ? [`${where}: スタックの右端とパネルの左端の間が ${panel.left - parts.stack.right}px`]
       : [];
   return [
     ...(panel === null ? [`${where}: パネルが無い`] : []),
     ...outsideViewport(where, [["パネル", panel]], size.width, size.height),
-    ...overlapsWith(where, ["パネル", panel], wide ? named : named.slice(0, 1)),
+    ...overlapsWith(where, ["パネル", panel], others),
     ...clearance,
     ...(!wide && (await coveredBar(page)) ? [`${where}: チャット欄が幕に覆われる`] : []),
   ];
@@ -281,10 +279,10 @@ test("te-bottom-no-overlap: 接続中で item スタックが出ている時、�
       ...(await menuViolations(page, where, parts)),
     );
     await openPanel(room, "chat");
-    overlapping.push(...(await panelViolations(page, size, "チャット", parts)));
+    overlapping.push(...(await panelViolations(page, size, "chat", "チャット", parts)));
     await closePanel(room);
     await openTodoPanel(room);
-    overlapping.push(...(await panelViolations(page, size, "Todo", parts)));
+    overlapping.push(...(await panelViolations(page, size, "todo", "Todo", parts)));
     await closePanel(room);
 
     await expandItemStack(room);
@@ -321,27 +319,30 @@ test("te-schedule-title: 幅 1280 で、予定「朝のスタンドアップ」�
   expect(titleLines).toBeLessThanOrEqual(2);
 });
 
-type Scene = { readonly name: string; readonly connected: boolean; readonly options: LaunchOptions };
+type Scene = { readonly name: string; readonly connected: boolean; readonly split: boolean; readonly options: LaunchOptions };
 
 const SCENES: readonly Scene[] = [
-  { name: "layout-local", connected: false, options: {} },
-  { name: "layout-orca", connected: true, options: { orca: { question: true } } },
+  { name: "layout-local", connected: false, split: false, options: {} },
+  { name: "layout-orca", connected: true, split: true, options: { orca: { question: true, longHistory: true }, store: { ...SPLIT_STORE, settings: { ...SEED_SETTINGS, mcp: { enabled: true } } } } },
 ];
 
-test("te-shots: CHARACTER_ROOM_E2E_SHOTS が在る時、幅 1280・900・600 で、基本・メニュー・天気・予定・Todo・チャット・設定の画面をそのフォルダへ撮る（無い時は撮らない）", async ({
+test("te-shots: CHARACTER_ROOM_E2E_SHOTS が在る時、幅 1280・900・600 で、基本・メニュー・天気・予定・Todo・チャット・設定の画面と、接続中の 2 ペインのニュース・通知（幅 600 はその詳細）を、幅 1280・1440・1728 では 5 行以上のセリフを出した 2 ペインのニュース・通知を、そのフォルダへ撮る（無い時は撮らない）", async ({
   launchRoom,
+  connectBot,
 }) => {
   test.setTimeout(SHOTS_TIMEOUT_MS);
   const directory = shotDirectory();
   const scenes = directory === null ? SCENES.slice(0, 1) : SCENES;
-  const expectedShots = directory === null ? [] : scenes.flatMap((scene) => shotNames(scene.name, scene.connected));
+  const expectedShots = directory === null ? [] : scenes.flatMap((scene) => shotNames(scene.name, scene.connected, scene.split));
 
   const written: string[] = [];
   for (const scene of scenes) {
     const room = await launchRoom(scene.options);
     await showRoom(room);
     if (scene.connected) await waitForLink(room);
-    written.push(...(await captureLayouts(room, scene.name, scene.connected)));
+    const bot = scene.split && directory !== null ? await connectBot(room.relayPort, await room.readToken()) : null;
+    const speech = bot === null ? null : speechOf(bot, SPLIT_OVERFLOW_SPEECH);
+    written.push(...(await captureLayouts(room, scene.name, scene.connected, scene.split, speech)));
     await room.close();
   }
 

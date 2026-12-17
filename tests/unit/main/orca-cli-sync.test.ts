@@ -1,6 +1,6 @@
 import { setImmediate as macrotask } from "node:timers/promises";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { EMPTY_ORCA, EMPTY_STORE, ORCA_CLI } from "../../../src/contract/types";
+import { EMPTY_ORCA, EMPTY_STORE, ORCA_CLI, RELAY } from "../../../src/contract/types";
 import type {
   Clock,
   OrcaChat,
@@ -241,6 +241,7 @@ const setup = async (options: Options = {}) => {
     chatReplied: (chatId: string) => announce.calls.push(`chat-replied:${chatId}`),
   };
   const presence: { current: PresenceMode } = { current: options.mode ?? "manual" };
+  const watched: { current: readonly string[] } = { current: [] };
   const botName = { current: options.botName ?? "" };
   const mirrors: OrcaMirror[] = [];
   const mirrorSpy = {
@@ -261,12 +262,13 @@ const setup = async (options: Options = {}) => {
       link.events.push("changed");
     },
     mode: () => presence.current,
+    watchedChats: () => watched.current,
     settings: () => ({ appPath: "/Applications/Orca.app", botName: botName.current }),
   });
   onTestFinished(() => {
     sync.stop();
   });
-  return { time, world, cli, store, writes, link, announce, presence, botName, mirrors, sync, settle: () => macrotask() };
+  return { time, world, cli, store, writes, link, announce, presence, watched, botName, mirrors, sync, settle: () => macrotask() };
 };
 
 const callsDuring = async (rig: Awaited<ReturnType<typeof setup>>, run: () => Promise<unknown>): Promise<readonly string[]> => {
@@ -426,6 +428,7 @@ describe("createOrcaCliSync", () => {
         scheduler: rig.time.scheduler,
         linkChanged: () => undefined,
         mode: () => "manual",
+        watchedChats: () => [],
         settings: () => ({ appPath: "/Applications/Orca.app", botName: "" }),
       });
       onTestFinished(() => {
@@ -632,7 +635,7 @@ describe("createOrcaCliSync", () => {
       await rig.time.advance(ORCA_CLI.replyPollMs);
       rig.world.transcripts.a = transcript("done", entry("user", "質問"), entry("assistant", "答え"));
       await rig.time.advance(ORCA_CLI.replyPollMs);
-      rig.sync.watchChat("a");
+      rig.watched.current = ["a"];
       await rig.sync.syncOnce();
       expect({ announced: rig.announce.calls, messages: rig.store.snapshot().orca.messages.filter((message) => message.chatId === "a").map((message) => message.role) }).toEqual({
         announced: ["chat-replied:a"],
@@ -676,25 +679,34 @@ describe("createOrcaCliSync", () => {
     });
   });
 
-  it("tm-sync-watch: 画面が見ているチャットを伝えると、次の同期からそのチャットの会話も読み、null を伝えるとホームだけに戻る", async () => {
+  it("tm-sync-watch: 1 回の同期で、ホームと、開いている接続が見ているチャットの和集合を読む。和集合が空になるとホームだけに戻る", async () => {
     const rig = await setup();
     rig.world.transcripts.c2 = transcript("done", entry("user", "別の話"));
+    rig.world.transcripts.a = transcript("done", entry("user", "a の話"));
     const readsOf = (calls: readonly string[]) => calls.filter((call) => call.startsWith("readChat:")).map((call) => call.slice("readChat:".length));
     const first = readsOf(await callsDuring(rig, () => rig.sync.syncOnce()));
-    rig.sync.watchChat("c2");
+    rig.watched.current = ["c2", "a"];
     const second = readsOf(await callsDuring(rig, () => rig.sync.syncOnce()));
-    rig.sync.watchChat(null);
+    rig.watched.current = [];
     const third = readsOf(await callsDuring(rig, () => rig.sync.syncOnce()));
     const readsPerSync = [first, second, third];
-    expect(readsPerSync).toEqual([["home"], ["home", "c2"], ["home"]]);
-    expect(rig.store.snapshot().orca.messages.some((message) => message.chatId === "c2")).toBe(true);
+    expect(readsPerSync).toEqual([["home"], ["home", "c2", "a"], ["home"]]);
+    expect(["c2", "a"].map((chatId) => rig.store.snapshot().orca.messages.some((message) => message.chatId === chatId))).toEqual([true, true]);
   });
 
-  it("tm-sync-watch: ホームを見ているなら、ホームの会話は 1 回だけ読む", async () => {
+  it("tm-sync-watch: ホームを見ている接続があっても、ホームの会話は 1 回だけ読む", async () => {
     const rig = await setup();
-    rig.sync.watchChat("home");
+    rig.watched.current = ["home", "c2"];
     await rig.sync.syncOnce();
-    expect(rig.cli.reads.map((read) => read.chatId)).toEqual(["home"]);
+    expect(rig.cli.reads.map((read) => read.chatId)).toEqual(["home", "c2"]);
+  });
+
+  it("tm-sync-watch: 接続の上限（RELAY.maxClients）の数の接続が別々のチャットを見ると、ホームと合わせてその数 + 1 のチャットを読む", async () => {
+    const watched = Array.from({ length: RELAY.maxClients }, (_, index) => `w${index}`);
+    const rig = await setup();
+    rig.watched.current = watched;
+    await rig.sync.syncOnce();
+    expect(rig.cli.reads.map((read) => read.chatId)).toEqual(["home", ...watched]);
   });
 
   it("tm-sync-serial: 前の同期が終わる前に次の時刻が来ても、同期は重ならない", async () => {

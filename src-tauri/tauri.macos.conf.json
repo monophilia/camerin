@@ -1,0 +1,16 @@
+{
+  "build": {
+    "beforeBuildCommand": "pnpm build:web && pnpm build:sidecar"
+  },
+  "bundle": {
+    "externalBin": ["binaries/camerin-relay"],
+    "macOS": {
+      "minimumSystemVersion": "14.0"
+    },
+    "resources": {
+      "../assets/models": "assets/models",
+      "../assets/background": "assets/background",
+      "../assets/voice": "assets/voice"
+    }
+  }
+}

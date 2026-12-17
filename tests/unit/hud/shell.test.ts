@@ -239,6 +239,26 @@ describe("hud shell", () => {
     shell.setBubble("<img src=x onerror=1>", true);
     expect([root.querySelectorAll("img").length, textOf(root, UI_MARKS.bubble)]).toEqual([0, "<img src=x onerror=1>"]);
   });
+
+  it("th-split-frame: パネルの枠に data-panel が付き、チャットは data-list と data-split、設定はどちらも無く、予定は data-list だけ", () => {
+    const root = newRoot();
+    const shell = createHudShell(root, () => new Date());
+    const frameOf = (panel: PanelId): readonly (string | null)[] => {
+      shell.openPanel(panel, [paragraph("本文")]);
+      const frame = root.querySelector(selectorOf(UI_MARKS.panel));
+      return [frame?.getAttribute("data-panel") ?? null, frame?.getAttribute("data-list") ?? null, frame?.getAttribute("data-split") ?? null];
+    };
+    const chat = frameOf("chat");
+    const settings = frameOf("settings");
+    const schedule = frameOf("schedule");
+    const structure = Array.from(root.querySelector(selectorOf(UI_MARKS.panel))?.children ?? [], (child) => child.className);
+    expect({ chat, settings, schedule, structure }).toEqual({
+      chat: ["chat", "true", "true"],
+      settings: ["settings", null, null],
+      schedule: ["schedule", "true", null],
+      structure: ["panel-header", "panel-body"],
+    });
+  });
 });
 
 describe("hud launcher", () => {

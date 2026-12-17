@@ -3,7 +3,7 @@ import { DEFAULT_MODEL } from "../../../src/contract/types";
 import type { ModelCatalog, ModelEntry, ModelRef } from "../../../src/contract/types";
 import { resolveActiveModel } from "../../../src/shared/model/active";
 
-const defaultBackgroundUrl = "app://room/assets/background/room_bg.jpg";
+const defaultBackgroundUrl = "/assets/background/room_bg.jpg";
 
 const miniRef: ModelRef = { source: "user", id: "mini-costume" };
 const brokenRef: ModelRef = { source: "user", id: "broken-costume" };
@@ -14,7 +14,7 @@ const defaultEntry: ModelEntry = {
   displayName: "Violet Gothic",
   state: "ready",
   problem: null,
-  rootUrl: "app://room/models/builtin/violet-gothic/",
+  rootUrl: "/assets/models/builtin/violet-gothic/",
   backgroundUrl: defaultBackgroundUrl,
 };
 
@@ -23,8 +23,8 @@ const miniEntry: ModelEntry = {
   displayName: "Mini Costume",
   state: "ready",
   problem: null,
-  rootUrl: "app://room/models/user/mini-costume/",
-  backgroundUrl: "app://room/models/user/mini-costume/room_bg.jpg",
+  rootUrl: "/assets/models/user/mini-costume/",
+  backgroundUrl: "/assets/models/user/mini-costume/room_bg.jpg",
 };
 
 const brokenEntry: ModelEntry = {
@@ -32,7 +32,7 @@ const brokenEntry: ModelEntry = {
   displayName: "Broken Costume",
   state: "invalid",
   problem: "clip-chain",
-  rootUrl: "app://room/models/user/broken-costume/",
+  rootUrl: "/assets/models/user/broken-costume/",
   backgroundUrl: defaultBackgroundUrl,
 };
 
@@ -50,7 +50,7 @@ describe("resolveActiveModel", () => {
     const missing = resolveActiveModel(catalog, absentRef);
     const none = resolveActiveModel(null, miniRef);
 
-    expect([invalid.problem, missing.problem, none.entry.rootUrl]).toEqual(["clip-chain", "model-not-found", "app://room/models/builtin/violet-gothic/"]);
+    expect([invalid.problem, missing.problem, none.entry.rootUrl]).toEqual(["clip-chain", "model-not-found", "/assets/models/builtin/violet-gothic/"]);
 
     expect([invalid.entry, missing.entry]).toEqual([defaultEntry, defaultEntry]);
     expect([invalid.requested, missing.requested, none.requested]).toEqual([brokenRef, absentRef, miniRef]);
@@ -60,7 +60,7 @@ describe("resolveActiveModel", () => {
       displayName: DEFAULT_MODEL.id,
       state: "ready",
       problem: null,
-      rootUrl: "app://room/models/builtin/violet-gothic/",
+      rootUrl: "/assets/models/builtin/violet-gothic/",
       backgroundUrl: defaultBackgroundUrl,
     });
     expect(none.problem).toBe("model-not-found");
