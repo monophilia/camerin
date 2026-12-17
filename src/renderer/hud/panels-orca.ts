@@ -1,5 +1,6 @@
 import { FIELD_CHAR_LIMITS, UI_ATTRIBUTE, UI_MARKS, UI_MESSAGES } from "../../contract/types";
 import { bindChatSend, CHAT_SENDING_ATTRIBUTE } from "./chat-send";
+import { dateTimeText } from "./date-time";
 import type {
   ChatMessage,
   ChatState,
@@ -128,13 +129,6 @@ const noticeRow = (entry: OrcaNotice, selected: OrcaNotice, actions: OrcaPanelAc
   return make("li", { class: "notice-row", "data-read": String(entry.read), "data-kind": entry.kind }, [select]);
 };
 
-const dateTimeText = (at: string): string => {
-  const date = new Date(at);
-  return Number.isNaN(date.getTime())
-    ? at
-    : `${date.getFullYear()}/${pad2(date.getMonth() + 1)}/${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
-};
-
 const noticeDetail = (entry: OrcaNotice, actions: OrcaPanelActions, withBack: boolean): readonly HTMLElement[] => {
   const back = make("button", { type: "button", class: "split-back", [UI_ATTRIBUTE]: UI_MARKS.splitBack }, [UI_MESSAGES.splitBack]);
   back.addEventListener("click", () => actions.closeDetail());
@@ -142,7 +136,7 @@ const noticeDetail = (entry: OrcaNotice, actions: OrcaPanelActions, withBack: bo
     make("h3", { class: "notice-detail-title" }, [entry.title]),
     make("span", { class: "notice-kind" }, [NOTICE_KIND_LABELS[entry.kind]]),
     ...(entry.body === null ? [] : [make("p", { class: "notice-body" }, [entry.body])]),
-    make("time", { class: "notice-time", datetime: entry.createdAt }, [dateTimeText(entry.createdAt)]),
+    make("time", { class: "notice-time", datetime: entry.createdAt }, [dateTimeText(entry.createdAt) ?? entry.createdAt]),
     ...(entry.itemNumber === null ? [] : [make("span", { class: "notice-item" }, [`${UI_MESSAGES.noticeItemPrefix}${entry.itemNumber}`])]),
   ]);
   return withBack ? [back, detail] : [detail];

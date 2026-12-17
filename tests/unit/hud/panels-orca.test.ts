@@ -439,6 +439,12 @@ describe("2 ペインのチャットと通知", () => {
     expect(ui(host, UI_MARKS.noticeDetail)?.textContent).toContain("古い");
   });
 
+  it("th-split-notices: 詳細の日時は端末の時刻で 年/月/日 時:分 にし、月・日・時は 2 桁、秒は出さない", () => {
+    const createdAt = new Date(2026, 0, 5, 9, 7, 30).toISOString();
+    const { host } = mountPanel("notices", { notices: [{ ...notice("n1", "完了", false), createdAt }] }, { narrow: false });
+    expect(ui(host, UI_MARKS.noticeDetail)?.querySelector("time")?.textContent).toBe("2026/01/05 09:07");
+  });
+
   it("th-split-notices: 選んだ通知が一覧から消えると先頭が選ばれ、一覧が空なら右ペインは UI_MESSAGES.splitEmpty だけ", () => {
     const gone = mountPanel("notices", { notices }, { narrow: false, selectedNoticeId: "gone" });
     const none = mountPanel("notices", { notices: [] }, { narrow: false });

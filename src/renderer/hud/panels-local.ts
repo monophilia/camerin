@@ -18,6 +18,7 @@ import {
 import { isHttpsUrl } from "../../shared/https-url";
 import { type Bounds, isWithinBounds, STYLE_BOUNDS, VOLUME_BOUNDS } from "../../shared/settings-bounds";
 import { prefectureOf } from "../../shared/weather-place";
+import { dateTimeText } from "./date-time";
 import { todoPanel } from "./panel-todo";
 import type {
   ActiveModel,
@@ -374,8 +375,8 @@ const newsRow = (item: NewsItem, selected: NewsItem, actions: LocalPanelActions)
 };
 
 const publishedText = (publishedAt: string): readonly string[] => {
-  const date = new Date(publishedAt);
-  return Number.isNaN(date.getTime()) ? [] : [date.toLocaleString("ja-JP")];
+  const text = dateTimeText(publishedAt);
+  return text === null ? [] : [text];
 };
 
 const newsDetail = (item: NewsItem, actions: LocalPanelActions, withBack: boolean): readonly HTMLElement[] => {

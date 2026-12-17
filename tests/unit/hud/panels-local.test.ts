@@ -425,6 +425,12 @@ describe("ニュースのパネル", () => {
     });
   });
 
+  it("th-split-news: 詳細の日時は端末の時刻で 年/月/日 時:分 にし、月・日・時は 2 桁、秒は出さない", () => {
+    const publishedAt = new Date(2026, 0, 5, 9, 7, 30).toISOString();
+    const { host } = mount("news", { store: storeWith({ news: [{ ...newsItem("n1", "記事A"), publishedAt }] }) });
+    expect(mark(host, UI_MARKS.newsDetail)?.querySelector("time")?.textContent).toBe("2026/01/05 09:07");
+  });
+
   it("ニュースが無い時は、無い旨の文言を出す", () => {
     const { host } = mount("news");
     expect(host.textContent).toContain(UI_MESSAGES.newsEmpty);
