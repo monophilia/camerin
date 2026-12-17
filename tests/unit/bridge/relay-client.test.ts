@@ -514,6 +514,43 @@ describe("tb-events", () => {
     expect(fake.sockets[0]?.sent).toEqual([presence("auto"), presence("manual")]);
     expect(fake.sockets[1]?.sent).toEqual([presence("hidden")]);
   });
+
+  it("開き直して hello を受けると、最後に頼んだ watch-chat を送り直す。頼んでいなければ送らない", async () => {
+    const watches = (fake: FakePlatform) => fake.requests.filter((request) => request.url.endsWith("/api/v1/orca/watch-chat")).map((request) => request.body);
+    const untouched = await start(ENDPOINT);
+    untouched.fake.sockets[0]?.receive(HELLO);
+    untouched.fake.sockets[0]?.drop();
+    await settle();
+    await untouched.clock.advance(RELAY_CLIENT.reconnectInitialMs);
+    untouched.fake.sockets[1]?.receive(HELLO);
+    await settle();
+
+    const { fake, clock, api } = await start(ENDPOINT);
+    fake.sockets[0]?.receive(HELLO);
+    await api.orcaWatchChat({ chatId: "c1" });
+    await api.orcaWatchChat({ chatId: "c2" });
+    fake.sockets[0]?.drop();
+    await settle();
+    await clock.advance(RELAY_CLIENT.reconnectInitialMs);
+    const beforeHello = watches(fake).length;
+    fake.sockets[1]?.receive(HELLO);
+    await settle();
+    const afterReconnect = watches(fake);
+    await api.orcaWatchChat({ chatId: null });
+    fake.sockets[1]?.drop();
+    await settle();
+    await clock.advance(RELAY_CLIENT.reconnectInitialMs);
+    fake.sockets[2]?.receive(HELLO);
+    await settle();
+
+    const [c1, c2, none] = [{ chatId: "c1" }, { chatId: "c2" }, { chatId: null }].map((body) => JSON.stringify(body));
+    expect({ untouched: watches(untouched.fake), beforeHello, afterReconnect, all: watches(fake) }).toEqual({
+      untouched: [],
+      beforeHello: 2,
+      afterReconnect: [c1, c2, c2],
+      all: [c1, c2, c2, none, none],
+    });
+  });
 });
 
 describe("tb-reconnect-endpoint", () => {

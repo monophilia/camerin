@@ -556,6 +556,7 @@ const createApi = (
     chatReply: replyRef(SENT),
     answerReply: replyRef(SENT),
     todoReply: replyRef(SENT),
+    watchReply: { current: { ok: true, value: true } as Result<true, RelayFailure> },
   };
   const postal: {
     readonly lookups: PostalLookupRequest[];
@@ -656,7 +657,7 @@ const createApi = (
     },
     orcaWatchChat: async (request) => {
       orca.watched.push(request);
-      return { ok: true, value: true };
+      return orca.watchReply.current;
     },
     placeLookupPostal: async (request) => {
       postal.lookups.push(request);
@@ -1768,6 +1769,22 @@ describe("renderer の組み立て: チャット欄", () => {
     click("launcher:tasks");
     await flush();
     expect(api.orca.watched).toEqual([{ chatId: "c2" }, { chatId: null }, { chatId: "c2" }, { chatId: null }]);
+  });
+
+  it("th-boot-watch: orcaWatchChat が失敗を返した後に同じチャットを選び直すと、もう一度 orcaWatchChat を送る。成功の後は送り直さない", async () => {
+    const { api } = await boot({ store: HOME_AND_C2, link: "connected" });
+    const select = (): void => document.querySelector<HTMLElement>('[name="chat-select"][data-chat-id="c2"]')?.click();
+    click("launcher:chat");
+    await flush();
+    api.orca.watchReply.current = { ok: false, code: "relay-unreachable" };
+    select();
+    await flush();
+    api.orca.watchReply.current = { ok: true, value: true };
+    select();
+    await flush();
+    select();
+    await flush();
+    expect(api.orca.watched).toEqual([{ chatId: "c2" }, { chatId: "c2" }]);
   });
 
   it("th-boot-watch: 未接続になると、選んだチャットを外して null を伝え、チャット欄の送り先はホームチャットに戻る", async () => {

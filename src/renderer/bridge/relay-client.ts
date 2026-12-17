@@ -211,6 +211,7 @@ export const createRelayClient = async (deps: { platform: PlatformPort; timers: 
   const delayRef: { current: number } = { current: RELAY_CLIENT.reconnectInitialMs };
   const stateRef: { current: RelayConnectionState } = { current: "connecting" };
   const presenceRef: { current: PresenceMode | null } = { current: null };
+  const watchRef: { current: Parameters<RoomApi["orcaWatchChat"]>[0] | null } = { current: null };
   const speechChain: { current: Promise<void> } = { current: Promise.resolve() };
 
   const connectionListeners = new Set<(state: RelayConnectionState) => void>();
@@ -296,6 +297,9 @@ export const createRelayClient = async (deps: { platform: PlatformPort; timers: 
       .catch(() => undefined);
   };
 
+  const watchChat = (request: Parameters<RoomApi["orcaWatchChat"]>[0]) =>
+    call((rpc) => rpc.api.v1.orca["watch-chat"].$post({ json: request }), DONE_RESULT);
+
   const welcome = (hello: Hello): void => {
     emit(storeListeners, hello.store);
     emit(linkListeners, hello.link);
@@ -303,6 +307,8 @@ export const createRelayClient = async (deps: { platform: PlatformPort; timers: 
     delayRef.current = RELAY_CLIENT.reconnectInitialMs;
     setState("open");
     const presence = presenceRef.current;
+    const watch = watchRef.current;
+    void (watch === null ? undefined : watchChat(watch));
     return presence === null ? undefined : socketRef.current?.send(presenceText(presence));
   };
 
@@ -391,7 +397,10 @@ export const createRelayClient = async (deps: { platform: PlatformPort; timers: 
     orcaSendChat: (request) => call((rpc) => rpc.api.v1.orca["send-chat"].$post({ json: request }), ORCA_RESULT),
     orcaAnswer: (request) => call((rpc) => rpc.api.v1.orca.answer.$post({ json: request }), ORCA_RESULT),
     orcaSendTodo: (request) => call((rpc) => rpc.api.v1.orca["send-todo"].$post({ json: request }), ORCA_RESULT),
-    orcaWatchChat: (request) => call((rpc) => rpc.api.v1.orca["watch-chat"].$post({ json: request }), DONE_RESULT),
+    orcaWatchChat: (request) => {
+      watchRef.current = request;
+      return watchChat(request);
+    },
     placeLookupPostal: (request) =>
       call((rpc) => rpc.api.v1.place.postal.$get({ query: { postal: request.postal } }), POSTAL_RESULT),
     ttsInstallStatus: () => call((rpc) => rpc.api.v1.tts.install.$get(), TTS_STATUS_RESULT),
