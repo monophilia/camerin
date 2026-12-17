@@ -14,6 +14,7 @@ export const showRoom = async (room: Room): Promise<void> => {
   const before = await room.windowCalls();
   await room.openManually();
   await expect.poll(room.windowCalls).toEqual({ showWindow: [...before.showWindow, { focus: true }], hideWindow: before.hideWindow });
+  await expect(room.page.locator(ui(UI_MARKS.bubble))).not.toHaveText("", { timeout: LINK_WAIT_MS });
 };
 
 export const waitForLink = async (room: Room): Promise<void> => {
