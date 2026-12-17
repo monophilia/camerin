@@ -36,6 +36,7 @@ const startRelay = async () => {
     mcpToken: () => "M".repeat(43),
     tokenMatches,
     secretEquals,
+    logger: { info: () => undefined, error: () => undefined },
   });
   app.use(RELAY.eventsPath, guards.clientSocket);
   let ids = 0;

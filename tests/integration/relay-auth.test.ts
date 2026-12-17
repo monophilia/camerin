@@ -1,20 +1,41 @@
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import { RELAY } from "../../src/contract/types";
+import type { LogFields, Logger } from "../../src/contract/types";
 import { secretEquals, tokenMatches } from "../../src/main/adapters/mcp-token";
 import { createAuthGuards } from "../../src/main/http/auth";
+
+type LogRecord = { readonly level: "info" | "error"; readonly event: string; readonly fields: LogFields };
 
 const CLIENT_TOKEN = "C".repeat(43);
 const MCP_TOKEN = "M".repeat(43);
 const HOST = "localhost:47821";
+const SECRET_BODY = "秘密の本文";
+const SILENT: Logger = { info: () => undefined, error: () => undefined };
 
-const buildApp = () => {
+const makeLogger = (): { readonly logger: Logger; readonly logged: LogRecord[] } => {
+  const logged: LogRecord[] = [];
+  return {
+    logged,
+    logger: {
+      info: (event, fields) => {
+        logged.push({ level: "info", event, fields });
+      },
+      error: (event, fields) => {
+        logged.push({ level: "error", event, fields });
+      },
+    },
+  };
+};
+
+const buildApp = (logger: Logger = SILENT) => {
   const guards = createAuthGuards({
     allowedHosts: [HOST, "127.0.0.1:47821"],
     clientToken: () => CLIENT_TOKEN,
     mcpToken: () => MCP_TOKEN,
     tokenMatches,
     secretEquals,
+    logger,
   });
   const app = new Hono();
   app.use("*", guards.host);
@@ -78,5 +99,31 @@ describe("relay auth: bearer", () => {
     });
 
     expect(res.status).toBe(200);
+  });
+});
+
+describe("relay auth: mcp の拒否のログ", () => {
+  it("tr-auth-mcp-rejected: mcp の guard が止めた時だけ mcp-rejected（code: mcp-unauthorized）を error で書き、ログにトークンと本文を含めない", async () => {
+    const { logger, logged } = makeLogger();
+    const app = buildApp(logger);
+    const post = (path: string, headers: Record<string, string>) =>
+      app.request(`http://${HOST}${path}`, { method: "POST", headers: { host: HOST, ...headers }, body: SECRET_BODY });
+
+    const withoutToken = await post("/mcp/x", {});
+    const withClientToken = await post("/mcp/x", { authorization: `Bearer ${CLIENT_TOKEN}` });
+    const withMcpToken = await post("/mcp/x", { authorization: `Bearer ${MCP_TOKEN}` });
+    const clientRejected = await post("/client/x", { authorization: `Bearer ${MCP_TOKEN}` });
+    const socketRejected = await post("/ws/events", { "sec-websocket-protocol": `${RELAY.wsProtocol}, ${RELAY.wsTokenProtocolPrefix}${MCP_TOKEN}` });
+    const hostRejected = await post("/mcp/x", { host: "evil.example:47821", authorization: `Bearer ${CLIENT_TOKEN}` });
+    const serialized = JSON.stringify(logged);
+
+    expect([withoutToken, withClientToken, withMcpToken, clientRejected, socketRejected, hostRejected].map((res) => res.status)).toEqual([
+      401, 401, 200, 401, 401, 403,
+    ]);
+    expect(logged).toEqual([
+      { level: "error", event: "mcp-rejected", fields: { code: "mcp-unauthorized" } },
+      { level: "error", event: "mcp-rejected", fields: { code: "mcp-unauthorized" } },
+    ]);
+    expect([CLIENT_TOKEN, MCP_TOKEN, SECRET_BODY].filter((secret) => serialized.includes(secret))).toEqual([]);
   });
 });

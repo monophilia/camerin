@@ -297,6 +297,7 @@ export const startRelay = async (config: RelayConfig): Promise<{ stop(): Promise
         mcpToken: () => mcpTokenRef.current,
         tokenMatches,
         secretEquals,
+        logger,
       },
       api: {
         store,

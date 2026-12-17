@@ -28,6 +28,7 @@ const build = (enabled: boolean) => {
     mcpToken: () => MCP_TOKEN,
     tokenMatches,
     secretEquals,
+    logger: { info: () => undefined, error: () => undefined },
   });
   const app = new Hono();
   app.use(RELAY.mcpPath, guards.mcp);

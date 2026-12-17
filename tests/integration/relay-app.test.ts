@@ -8,6 +8,7 @@ import { createNodeWebSocket } from "@hono/node-ws";
 import { Hono } from "hono";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { MCP, MODEL_CATALOG, RELAY, RELAY_ROUTES } from "../../src/contract/types";
+import type { Logger } from "../../src/contract/types";
 import { createAssetFiles } from "../../src/main/adapters/asset-files";
 import { createFileStore } from "../../src/main/adapters/file-store";
 import { createMcpHandler } from "../../src/main/adapters/mcp-server";
@@ -21,6 +22,7 @@ const HOST = "127.0.0.1:47821";
 const CLIENT_TOKEN = "C".repeat(43);
 const MCP_TOKEN = "M".repeat(43);
 const MODEL_NAME = "mini";
+const SILENT: Logger = { info: () => undefined, error: () => undefined };
 
 const buildApp = async () => {
   const root = await mkdtemp(join(tmpdir(), "relay-app-"));
@@ -35,6 +37,7 @@ const buildApp = async () => {
       mcpToken: () => "M".repeat(43),
       tokenMatches,
       secretEquals,
+      logger: SILENT,
     },
     api: {} as RelayApiDeps,
     events: { upgradeWebSocket, hub: createClientHub(), hello: () => ({ type: "link-changed", link: "disconnected" }), newId: () => "id" },
@@ -101,7 +104,7 @@ const startRelayServer = async (): Promise<number> => {
   root.route(
     "/",
     createRelayApp({
-      auth: { allowedHosts: [HOST], clientToken: () => CLIENT_TOKEN, mcpToken: () => MCP_TOKEN, tokenMatches, secretEquals },
+      auth: { allowedHosts: [HOST], clientToken: () => CLIENT_TOKEN, mcpToken: () => MCP_TOKEN, tokenMatches, secretEquals, logger: SILENT },
       api: storeOnlyApi(store),
       events: { upgradeWebSocket, hub: createClientHub(), hello: () => ({ type: "link-changed", link: "disconnected" }), newId: () => "id" },
       assets: { model: files.model, background: files.background },
@@ -111,7 +114,7 @@ const startRelayServer = async (): Promise<number> => {
           handlers: {} as Parameters<typeof createMcpHandler>[0]["handlers"],
           onAuthorized: () => undefined,
           clock: { now: () => 0 },
-          logger: { info: () => undefined, error: () => undefined },
+          logger: SILENT,
           limits: { maxCallsPerMinute: MCP.maxCallsPerMinute, maxBodyBytes: MCP.maxBodyBytes },
         }),
       },
