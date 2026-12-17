@@ -113,6 +113,10 @@ fn build_env(app: &AppHandle) -> Result<Vec<(String, String)>, ConnectionFailure
     ))
 }
 
+fn still_started(started: bool, running: bool) -> bool {
+    started && running
+}
+
 fn sidecar_state(app: &AppHandle) -> Result<State<'_, SidecarState>, ConnectionFailure> {
     app.try_state::<SidecarState>()
         .ok_or(ConnectionFailure::LocalRelayFailed)
@@ -201,6 +205,14 @@ pub fn ensure_started(app: &AppHandle) -> Result<RelayEndpoint, ConnectionFailur
     })
 }
 
+pub fn rearm(app: &AppHandle) {
+    let Ok(state) = sidecar_state(app) else {
+        return;
+    };
+    let mut inner = state.lock();
+    inner.started = still_started(inner.started, inner.child.is_some());
+}
+
 pub fn stop(app: &AppHandle) {
     let Ok(state) = sidecar_state(app) else {
         return;
@@ -265,6 +277,22 @@ mod tests {
             .map_err(|_| std::io::Error::other("relay stand-in thread"))??;
         assert!(healthy);
         Ok(())
+    }
+
+    #[test]
+    fn rearm_lets_only_a_sidecar_that_is_not_running_start_again() {
+        let cases = [
+            ((true, false), false),
+            ((true, true), true),
+            ((false, false), false),
+        ];
+        for ((started, running), expected) in cases {
+            assert_eq!(
+                still_started(started, running),
+                expected,
+                "started={started} running={running}"
+            );
+        }
     }
 
     fn overrides(pairs: &[(&str, &str)]) -> HashMap<String, String> {

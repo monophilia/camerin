@@ -200,6 +200,30 @@ fn plan_endpoint(
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum SidecarFollow {
+    Stop,
+    Rearm,
+}
+
+fn sidecar_follow(mode: ConnectionMode) -> SidecarFollow {
+    match mode {
+        ConnectionMode::Remote => SidecarFollow::Stop,
+        ConnectionMode::Local => SidecarFollow::Rearm,
+    }
+}
+
+#[cfg(desktop)]
+fn follow_sidecar(app: &AppHandle, follow: SidecarFollow) {
+    match follow {
+        SidecarFollow::Stop => crate::sidecar::stop(app),
+        SidecarFollow::Rearm => crate::sidecar::rearm(app),
+    }
+}
+
+#[cfg(not(desktop))]
+fn follow_sidecar(_app: &AppHandle, _follow: SidecarFollow) {}
+
 #[cfg(desktop)]
 fn start_local(app: &AppHandle) -> Result<RelayEndpoint, ConnectionFailure> {
     crate::sidecar::ensure_started(app)
@@ -216,12 +240,18 @@ pub fn load_connection(app: AppHandle) -> Result<Option<ConnectionConfig>, Strin
 }
 
 #[tauri::command]
-pub fn save_connection(app: AppHandle, config: ConnectionConfig) -> Result<(), String> {
-    let save = || {
+pub async fn save_connection(app: AppHandle, config: ConnectionConfig) -> Result<(), String> {
+    let save = move || -> Result<(), ConnectionFailure> {
         let valid = validate_connection(&config, local_supported())?;
-        write_connection(&connection_path(&app)?, &valid)
+        write_connection(&connection_path(&app)?, &valid)?;
+        follow_sidecar(&app, sidecar_follow(valid.mode));
+        Ok(())
     };
-    save().map_err(|failure| failure.code().to_owned())
+    tauri::async_runtime::spawn_blocking(save)
+        .await
+        .map_err(io_failure)
+        .and_then(|result| result)
+        .map_err(|failure| failure.code().to_owned())
 }
 
 #[tauri::command]
@@ -364,6 +394,12 @@ mod tests {
             plan_endpoint(Some(default_config()), false),
             Err(ConnectionFailure::LocalUnsupported)
         );
+    }
+
+    #[test]
+    fn saving_remote_stops_sidecar_and_saving_local_rearms_it() {
+        assert_eq!(sidecar_follow(ConnectionMode::Remote), SidecarFollow::Stop);
+        assert_eq!(sidecar_follow(ConnectionMode::Local), SidecarFollow::Rearm);
     }
 
     fn mode_of(path: &Path) -> std::io::Result<u32> {
