@@ -7,9 +7,9 @@ import { STACK_TOGGLE, closePanel, expandItemStack, openPanel, openTodoPanel, sh
 import { clipTo, outsideViewport, overlapsAmong, overlapsWith, rectOf, rectsOf, settled } from "./helpers/layout-probe";
 import type { Named, Rect } from "./helpers/layout-probe";
 import { captureLayouts, shotDirectory, shotNames } from "./helpers/layout-shots";
-import { STUB_FORECAST, expect, test, ui } from "./helpers/room";
+import { SEED_SETTINGS, STUB_FORECAST, expect, test, ui } from "./helpers/room";
 import type { LaunchOptions } from "./helpers/room";
-import { SPLIT_STORE } from "./helpers/split-fixture";
+import { SPLIT_SPEECH, SPLIT_STORE } from "./helpers/split-fixture";
 
 type Size = { readonly width: number; readonly height: number };
 
@@ -323,11 +323,12 @@ type Scene = { readonly name: string; readonly connected: boolean; readonly spli
 
 const SCENES: readonly Scene[] = [
   { name: "layout-local", connected: false, split: false, options: {} },
-  { name: "layout-orca", connected: true, split: true, options: { orca: { question: true }, store: SPLIT_STORE } },
+  { name: "layout-orca", connected: true, split: true, options: { orca: { question: true }, store: { ...SPLIT_STORE, settings: { ...SEED_SETTINGS, mcp: { enabled: true } } } } },
 ];
 
-test("te-shots: CHARACTER_ROOM_E2E_SHOTS が在る時、幅 1280・900・600 で、基本・メニュー・天気・予定・Todo・チャット・設定の画面と、接続中の 2 ペインのニュース・通知（幅 600 はその詳細）をそのフォルダへ撮る（無い時は撮らない）", async ({
+test("te-shots: CHARACTER_ROOM_E2E_SHOTS が在る時、幅 1280・900・600 で、基本・メニュー・天気・予定・Todo・チャット・設定の画面と、接続中の 2 ペインのニュース・通知（幅 600 はその詳細）を、幅 1440・1728 では 2 行以上のセリフを出した 2 ペインのニュース・通知を、そのフォルダへ撮る（無い時は撮らない）", async ({
   launchRoom,
+  connectBot,
 }) => {
   test.setTimeout(SHOTS_TIMEOUT_MS);
   const directory = shotDirectory();
@@ -339,7 +340,9 @@ test("te-shots: CHARACTER_ROOM_E2E_SHOTS が在る時、幅 1280・900・600 で
     const room = await launchRoom(scene.options);
     await showRoom(room);
     if (scene.connected) await waitForLink(room);
-    written.push(...(await captureLayouts(room, scene.name, scene.connected, scene.split)));
+    const bot = scene.split && directory !== null ? await connectBot(room.relayPort, await room.readToken()) : null;
+    const speech = bot === null ? null : { text: SPLIT_SPEECH, say: async (text: string) => void (await bot.call("speak", { text, expression: "happy" })) };
+    written.push(...(await captureLayouts(room, scene.name, scene.connected, scene.split, speech)));
     await room.close();
   }
 

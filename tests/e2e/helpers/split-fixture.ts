@@ -46,3 +46,5 @@ export const SPLIT_NOTICES: readonly OrcaNotice[] = [
 ];
 
 export const SPLIT_STORE: Pick<StoreData, "news" | "orca"> = { news: SPLIT_NEWS, orca: { ...EMPTY_ORCA, notices: SPLIT_NOTICES } };
+
+export const SPLIT_SPEECH = "今日の最新ニュースと Orca からのお知らせを、順番に読み上げながらお伝えしますね。気になる項目があれば選んでください。";

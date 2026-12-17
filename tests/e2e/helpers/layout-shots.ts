@@ -1,6 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { HUD_LAYOUT, UI_MARKS } from "../../../src/contract/types";
+import type { Page } from "@playwright/test";
+import { FIXED_LINES, HUD_LAYOUT, UI_MARKS } from "../../../src/contract/types";
 import type { PanelId } from "../../../src/contract/types";
 import { closePanel, openPanel, openTodoPanel } from "./flow";
 import { expect, ui } from "./room";
@@ -10,6 +11,13 @@ export const SHOTS_ENV = "CHARACTER_ROOM_E2E_SHOTS";
 
 export const SHOT_WIDTHS_PX = [1280, 900, 600] as const;
 
+export const WIDE_SPLIT_WIDTHS_PX = [1440, 1728] as const;
+
+const MIN_SPEECH_LINES = 2;
+const SPEECH_WAIT_MS = 60000;
+
+export type Speech = { readonly text: string; readonly say: (text: string) => Promise<void> };
+
 const HEIGHT_PX = 800;
 const RESTORE_WIDTH_PX = SHOT_WIDTHS_PX[0];
 const FULLY_OPAQUE = "1";
@@ -18,11 +26,11 @@ const FULLY_TRANSPARENT = "0";
 const LOCAL_VIEWS = ["base", "menu", "weather", "panel", "todo", "settings", "settings-voice"] as const;
 const CONNECTED_VIEWS = ["base", "menu", "weather", "panel", "todo", "chat", "settings", "settings-voice"] as const;
 
-type SplitShot = { readonly panel: PanelId; readonly row: string; readonly detail: string };
+type SplitShot = { readonly panel: PanelId; readonly row: string; readonly detail: string; readonly openLine: string };
 
 const SPLIT_SHOTS: readonly SplitShot[] = [
-  { panel: "news", row: ".news-item", detail: UI_MARKS.newsDetail },
-  { panel: "notices", row: ui(UI_MARKS.noticeSelect), detail: UI_MARKS.noticeDetail },
+  { panel: "news", row: ".news-item", detail: UI_MARKS.newsDetail, openLine: FIXED_LINES["open-news"].text },
+  { panel: "notices", row: ui(UI_MARKS.noticeSelect), detail: UI_MARKS.noticeDetail, openLine: FIXED_LINES["open-notices"].text },
 ];
 
 const isWide = (width: number): boolean => width >= HUD_LAYOUT.narrowBelowPx;
@@ -34,14 +42,31 @@ export const shotDirectory = (): string | null => {
   return directory === undefined || directory === "" ? null : directory;
 };
 
-export const shotNames = (name: string, connected: boolean, split = false): readonly string[] =>
-  SHOT_WIDTHS_PX.flatMap((width) =>
+export const shotNames = (name: string, connected: boolean, split = false): readonly string[] => [
+  ...SHOT_WIDTHS_PX.flatMap((width) =>
     [...(connected ? CONNECTED_VIEWS : LOCAL_VIEWS), ...(split ? SPLIT_SHOTS.map((target) => splitViewOf(width, target)) : [])].map(
       (view) => `${name}-${width}-${view}.png`,
     ),
-  );
+  ),
+  ...(split ? WIDE_SPLIT_WIDTHS_PX.flatMap((width) => SPLIT_SHOTS.map((target) => `${name}-${width}-${splitViewOf(width, target)}.png`)) : []),
+];
 
-export const captureLayouts = async (room: Room, name: string, connected = false, split = false): Promise<readonly string[]> => {
+const bubbleLineCount = (page: Page): Promise<number> =>
+  page.evaluate((selector) => {
+    const bubble = document.querySelector(selector);
+    if (bubble === null) return 0;
+    const range = document.createRange();
+    range.selectNodeContents(bubble);
+    return new Set(Array.from(range.getClientRects(), (rect) => Math.round(rect.top))).size;
+  }, ui(UI_MARKS.bubble));
+
+export const captureLayouts = async (
+  room: Room,
+  name: string,
+  connected = false,
+  split = false,
+  speech: Speech | null = null,
+): Promise<readonly string[]> => {
   const directory = shotDirectory();
   if (directory === null) return [];
   await mkdir(directory, { recursive: true });
@@ -57,11 +82,17 @@ export const captureLayouts = async (room: Room, name: string, connected = false
     written.push(path);
   };
 
-  const splitShot = async (width: number, target: SplitShot): Promise<void> => {
+  const splitShot = async (width: number, target: SplitShot, speech: Speech | null = null): Promise<void> => {
     const panel = await openPanel(room, target.panel);
     const back = panel.locator(ui(UI_MARKS.splitBack));
     if (!isWide(width)) await panel.locator(target.row).first().click();
     await expect(panel.locator(ui(target.detail))).toBeVisible();
+    if (speech !== null) {
+      await expect(page.locator(ui(UI_MARKS.bubble))).toHaveText(target.openLine, { timeout: SPEECH_WAIT_MS });
+      await speech.say(speech.text);
+      await expect(page.locator(ui(UI_MARKS.bubble))).toHaveText(speech.text, { timeout: SPEECH_WAIT_MS });
+      expect(await bubbleLineCount(page)).toBeGreaterThanOrEqual(MIN_SPEECH_LINES);
+    }
     await shot(width, splitViewOf(width, target));
     if (!isWide(width)) await back.click();
     await closePanel(room);
@@ -106,6 +137,12 @@ export const captureLayouts = async (room: Room, name: string, connected = false
 
     if (split) {
       for (const target of SPLIT_SHOTS) await splitShot(width, target);
+    }
+  }
+  if (split && speech !== null) {
+    for (const width of WIDE_SPLIT_WIDTHS_PX) {
+      await room.resize(width, HEIGHT_PX);
+      for (const target of SPLIT_SHOTS) await splitShot(width, target, speech);
     }
   }
   await room.resize(RESTORE_WIDTH_PX, HEIGHT_PX);
