@@ -4,7 +4,7 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
@@ -18,8 +18,10 @@ const HEALTH_PATH: &str = "/health";
 const SHUTDOWN_GRACE: Duration = Duration::from_millis(5000);
 const STOP_POLL: Duration = Duration::from_millis(50);
 const HEALTH_POLL: Duration = Duration::from_millis(200);
-const HEALTH_ATTEMPTS: u32 = 50;
-const HEALTH_CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
+const HEALTH_DEADLINE: Duration = Duration::from_secs(10);
+const HEALTH_PROBE_TIMEOUT: Duration = Duration::from_millis(500);
+const HEALTH_HEAD_LIMIT: usize = 8192;
+const HEAD_END: &[u8] = b"\r\n\r\n";
 const ENV_DATA_DIR: &str = "CAMERIN_DATA_DIR";
 const ENV_ASSET_ROOT: &str = "CAMERIN_ASSET_ROOT";
 const ENV_HOST: &str = "CAMERIN_HOST";
@@ -159,34 +161,76 @@ fn is_running(app: &AppHandle) -> bool {
     sidecar_state(app).is_ok_and(|state| state.lock().child.is_some())
 }
 
-fn health_ok(port: u16) -> bool {
+fn time_left(until: Instant) -> Option<Duration> {
+    Some(until.saturating_duration_since(Instant::now())).filter(|left| !left.is_zero())
+}
+
+fn has_head_end(bytes: &[u8]) -> bool {
+    bytes
+        .windows(HEAD_END.len())
+        .any(|window| window == HEAD_END)
+}
+
+fn read_head(stream: &mut TcpStream, until: Instant) -> Option<String> {
+    let mut head = Vec::new();
+    let mut chunk = [0_u8; 1024];
+    while !has_head_end(&head) {
+        if head.len() > HEALTH_HEAD_LIMIT {
+            return None;
+        }
+        stream.set_read_timeout(Some(time_left(until)?)).ok()?;
+        let read = stream.read(&mut chunk).ok().filter(|read| *read > 0)?;
+        head.extend_from_slice(chunk.get(..read)?);
+    }
+    String::from_utf8(head).ok()
+}
+
+fn status_is_ok(head: &str) -> bool {
+    head.lines()
+        .next()
+        .is_some_and(|line| line.split_whitespace().nth(1) == Some("200"))
+}
+
+fn health_ok(port: u16, deadline: Instant) -> bool {
+    let until = Instant::now()
+        .checked_add(HEALTH_PROBE_TIMEOUT)
+        .map_or(deadline, |end| end.min(deadline));
     let address = SocketAddr::from(([127, 0, 0, 1], port));
-    let Ok(mut stream) = TcpStream::connect_timeout(&address, HEALTH_CONNECT_TIMEOUT) else {
+    let Some(Ok(mut stream)) =
+        time_left(until).map(|left| TcpStream::connect_timeout(&address, left))
+    else {
         return false;
     };
-    let timeout = Some(HEALTH_CONNECT_TIMEOUT);
     let request = format!(
         "GET {HEALTH_PATH} HTTP/1.1\r\nHost: {DEFAULT_HOST}:{port}\r\nConnection: close\r\n\r\n"
     );
-    let mut head = [0_u8; 12];
-    stream.set_read_timeout(timeout).is_ok()
-        && stream.set_write_timeout(timeout).is_ok()
+    time_left(until).is_some_and(|left| stream.set_write_timeout(Some(left)).is_ok())
         && stream.write_all(request.as_bytes()).is_ok()
-        && stream.read_exact(&mut head).is_ok()
-        && &head == b"HTTP/1.1 200"
+        && read_head(&mut stream, until).is_some_and(|head| status_is_ok(&head))
+}
+
+fn wait_until_healthy(
+    port: u16,
+    alive: impl Fn() -> bool,
+    deadline: Instant,
+) -> Result<(), ConnectionFailure> {
+    loop {
+        if health_ok(port, deadline) {
+            return Ok(());
+        }
+        if !alive() {
+            return Err(ConnectionFailure::LocalRelayFailed);
+        }
+        let left = time_left(deadline).ok_or(ConnectionFailure::LocalRelayFailed)?;
+        std::thread::sleep(HEALTH_POLL.min(left));
+    }
 }
 
 fn wait_healthy(app: &AppHandle, port: u16) -> Result<(), ConnectionFailure> {
-    for _ in 0..HEALTH_ATTEMPTS {
-        if health_ok(port) {
-            return Ok(());
-        }
-        if !is_running(app) {
-            return Err(ConnectionFailure::LocalRelayFailed);
-        }
-        std::thread::sleep(HEALTH_POLL);
-    }
-    Err(ConnectionFailure::LocalRelayFailed)
+    let deadline = Instant::now()
+        .checked_add(HEALTH_DEADLINE)
+        .ok_or(ConnectionFailure::LocalRelayFailed)?;
+    wait_until_healthy(port, || is_running(app), deadline)
 }
 
 pub fn ensure_started(app: &AppHandle) -> Result<RelayEndpoint, ConnectionFailure> {
@@ -271,11 +315,30 @@ mod tests {
         let listener = TcpListener::bind((DEFAULT_HOST, 0))?;
         let port = listener.local_addr()?.port();
         let server = std::thread::spawn(move || answer_like_relay_host_guard(&listener, port));
-        let healthy = health_ok(port);
+        let healthy = health_ok(port, Instant::now() + TEST_DEADLINE);
         server
             .join()
             .map_err(|_| std::io::Error::other("relay stand-in thread"))??;
         assert!(healthy);
+        Ok(())
+    }
+
+    const TEST_DEADLINE: Duration = Duration::from_millis(1000);
+    const DEADLINE_SLACK: Duration = Duration::from_millis(300);
+
+    #[test]
+    fn health_wait_gives_up_at_the_wall_clock_deadline() -> std::io::Result<()> {
+        let silent = TcpListener::bind((DEFAULT_HOST, 0))?;
+        let port = silent.local_addr()?.port();
+        let started = Instant::now();
+        let result = wait_until_healthy(port, || true, started + TEST_DEADLINE);
+        let elapsed = started.elapsed();
+        drop(silent);
+        assert_eq!(result, Err(ConnectionFailure::LocalRelayFailed));
+        assert!(
+            elapsed >= TEST_DEADLINE && elapsed < TEST_DEADLINE + DEADLINE_SLACK,
+            "{elapsed:?}"
+        );
         Ok(())
     }
 
