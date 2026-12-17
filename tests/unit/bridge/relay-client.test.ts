@@ -574,6 +574,50 @@ describe("tb-events", () => {
     expect(fake.sockets[1]?.sent).toEqual([presence("hidden")]);
   });
 
+  it("sendWatch は open の間だけ { type: watch, chatId } を WebSocket で送り、hello を受けるたびに最後の watch を送り直す。送っていなければ送らない。HTTP は使わない", async () => {
+    const watch = (chatId: string | null) => JSON.stringify({ type: "watch", chatId });
+    const untouched = await start(ENDPOINT);
+    untouched.fake.sockets[0]?.receive(HELLO);
+    untouched.fake.sockets[0]?.drop();
+    await settle();
+    await untouched.clock.advance(RELAY_CLIENT.reconnectInitialMs);
+    untouched.fake.sockets[1]?.receive(HELLO);
+    await settle();
+
+    const { fake, clock, api } = await start(ENDPOINT);
+    api.sendWatch("c0");
+    const beforeOpen = [...(fake.sockets[0]?.sent ?? [])];
+    fake.sockets[0]?.receive(HELLO);
+    api.sendWatch("c1");
+    api.sendWatch("c2");
+    fake.sockets[0]?.drop();
+    await settle();
+    api.sendWatch("c3");
+    await clock.advance(RELAY_CLIENT.reconnectInitialMs);
+    const beforeHello = [...(fake.sockets[1]?.sent ?? [])];
+    fake.sockets[1]?.receive(HELLO);
+    api.sendWatch(null);
+    fake.sockets[1]?.drop();
+    await settle();
+    await clock.advance(RELAY_CLIENT.reconnectInitialMs);
+    fake.sockets[2]?.receive(HELLO);
+    await settle();
+
+    expect({
+      untouched: untouched.fake.sockets.map((socket) => socket.sent),
+      beforeOpen,
+      beforeHello,
+      sent: fake.sockets.map((socket) => socket.sent),
+      http: fake.requests.filter((request) => request.url.includes("/orca/")).length,
+    }).toEqual({
+      untouched: [[], []],
+      beforeOpen: [],
+      beforeHello: [],
+      sent: [[watch("c0"), watch("c1"), watch("c2")], [watch("c3"), watch(null)], [watch(null)]],
+      http: 0,
+    });
+  });
+
   it("開き直して hello を受けると、最後に頼んだ watch-chat を送り直す。頼んでいなければ送らない", async () => {
     const watches = (fake: FakePlatform) => fake.requests.filter((request) => request.url.endsWith("/api/v1/orca/watch-chat")).map((request) => request.body);
     const untouched = await start(ENDPOINT);

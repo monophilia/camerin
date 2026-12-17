@@ -185,6 +185,8 @@ const socketUrl = (baseUrl: string): string => `${trimBase(baseUrl).replace(/^ht
 
 const presenceText = (mode: PresenceMode): string => JSON.stringify({ type: "presence", mode } satisfies RelayClientEvent);
 
+const watchText = (chatId: string | null): string => JSON.stringify({ type: "watch", chatId } satisfies RelayClientEvent);
+
 const emit = <T>(listeners: ReadonlySet<(value: T) => void>, value: T): void => {
   for (const listener of listeners) {
     listener(value);
@@ -211,7 +213,8 @@ export const createRelayClient = async (deps: { platform: PlatformPort; timers: 
   const delayRef: { current: number } = { current: RELAY_CLIENT.reconnectInitialMs };
   const stateRef: { current: RelayConnectionState } = { current: "connecting" };
   const presenceRef: { current: PresenceMode | null } = { current: null };
-  const watchRef: { current: Parameters<RoomApi["orcaWatchChat"]>[0] | null } = { current: null };
+  const watchRef: { current: { readonly chatId: string | null } | null } = { current: null };
+  const watchRequestRef: { current: Parameters<RoomApi["orcaWatchChat"]>[0] | null } = { current: null };
   const speechChain: { current: Promise<void> } = { current: Promise.resolve() };
 
   const connectionListeners = new Set<(state: RelayConnectionState) => void>();
@@ -308,8 +311,10 @@ export const createRelayClient = async (deps: { platform: PlatformPort; timers: 
     setState("open");
     const presence = presenceRef.current;
     const watch = watchRef.current;
-    void (watch === null ? undefined : watchChat(watch));
-    return presence === null ? undefined : socketRef.current?.send(presenceText(presence));
+    const watchRequest = watchRequestRef.current;
+    void (watchRequest === null ? undefined : watchChat(watchRequest));
+    void (presence === null ? undefined : socketRef.current?.send(presenceText(presence)));
+    return watch === null ? undefined : socketRef.current?.send(watchText(watch.chatId));
   };
 
   const receive = (generation: number, text: string): void => {
@@ -401,7 +406,7 @@ export const createRelayClient = async (deps: { platform: PlatformPort; timers: 
     orcaAnswer: (request) => call((rpc) => rpc.api.v1.orca.answer.$post({ json: request }), ORCA_RESULT),
     orcaSendTodo: (request) => call((rpc) => rpc.api.v1.orca["send-todo"].$post({ json: request }), ORCA_RESULT),
     orcaWatchChat: (request) => {
-      watchRef.current = request;
+      watchRequestRef.current = request;
       return watchChat(request);
     },
     placeLookupPostal: (request) =>
@@ -415,6 +420,10 @@ export const createRelayClient = async (deps: { platform: PlatformPort; timers: 
     sendPresence: (mode) => {
       presenceRef.current = mode;
       return stateRef.current === "open" ? socketRef.current?.send(presenceText(mode)) : undefined;
+    },
+    sendWatch: (chatId) => {
+      watchRef.current = { chatId };
+      return stateRef.current === "open" ? socketRef.current?.send(watchText(chatId)) : undefined;
     },
     onConnectionChanged: (listener) => {
       connectionListeners.add(listener);

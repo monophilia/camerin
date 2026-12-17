@@ -1497,6 +1497,7 @@ export interface RoomApi {
   modelList(): Promise<Result<ModelCatalog, RelayFailure>>;
   fetchAsset(path: string): Promise<Result<Blob, RelayFailure>>;
   sendPresence(mode: PresenceMode): void;
+  sendWatch(chatId: string | null): void;
   onConnectionChanged(listener: (state: RelayConnectionState) => void): void;
   onTtsInstallChanged(listener: (status: TtsInstallStatus) => void): () => void;
   onLinkChanged(listener: (state: OrcaLinkState) => void): void;

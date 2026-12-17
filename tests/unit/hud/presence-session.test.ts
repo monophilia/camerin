@@ -125,6 +125,7 @@ const createHarness = (capabilities: PlatformCapabilities) => {
       sent.push(mode);
       calls.push(`presence:${mode}`);
     },
+    sendWatch: () => undefined,
     onConnectionChanged: () => undefined,
     onTtsInstallChanged: () => () => undefined,
     onLinkChanged: () => undefined,

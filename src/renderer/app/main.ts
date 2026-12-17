@@ -353,14 +353,8 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const syncWatch = (): void => {
     const wanted = shell.openedPanel() === "chat" ? selectedChat.current : null;
     if (wanted === watchedChat.current) return;
-    const previous = watchedChat.current;
     watchedChat.current = wanted;
-    void api
-      .orcaWatchChat({ chatId: wanted })
-      .then((reply) => {
-        if (!reply.ok && watchedChat.current === wanted) watchedChat.current = previous;
-      })
-      .catch(() => undefined);
+    api.sendWatch(wanted);
   };
   shell.onPanelClosed(syncWatch);
 
