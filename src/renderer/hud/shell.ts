@@ -18,7 +18,7 @@ const shortDateText = (now: Date): string => `${now.getMonth() + 1}/${now.getDat
 
 const dateText = (now: Date, width: number): string => (width < HUD_LAYOUT.narrowBelowPx ? shortDateText(now) : longDateText(now));
 
-const markedElement = (doc: Document, tag: string, mark: string): HTMLElement => {
+export const markedElement = (doc: Document, tag: string, mark: string): HTMLElement => {
   const element = doc.createElement(tag);
   element.setAttribute(UI_ATTRIBUTE, mark);
   return element;
@@ -36,7 +36,7 @@ const setText = (element: HTMLElement, text: string): void => {
 
 const isListedIn = (ids: readonly PanelId[], panel: PanelId): boolean => ids.includes(panel);
 
-type OpenedPanel = { readonly panel: PanelId; readonly frame: HTMLElement; readonly backdrop: HTMLElement };
+type OpenedPanel = { readonly panel: PanelId; readonly frame: HTMLElement; readonly backdrop: HTMLElement | null };
 
 export const createHudShell = (root: HTMLElement, clock: () => Date) => {
   const doc = root.ownerDocument;
@@ -94,7 +94,7 @@ export const createHudShell = (root: HTMLElement, clock: () => Date) => {
 
   const removeOpened = (current: OpenedPanel): void => {
     current.frame.remove();
-    current.backdrop.remove();
+    current.backdrop?.remove();
   };
 
   const closePanel = (): void => {
@@ -112,10 +112,11 @@ export const createHudShell = (root: HTMLElement, clock: () => Date) => {
     return heading;
   };
 
-  const createFrame = (panel: PanelId, content: readonly HTMLElement[], custom: HTMLElement | null): HTMLElement => {
+  const createFrame = (panel: PanelId, content: readonly HTMLElement[], custom: HTMLElement | null, docked: boolean): HTMLElement => {
     const { title } = LAUNCHER_ITEMS[panel];
     const frame = markedElement(doc, "section", UI_MARKS.panel);
-    frame.setAttribute("role", "dialog");
+    frame.setAttribute("role", docked ? "region" : "dialog");
+    if (docked) frame.setAttribute("data-docked", "true");
     frame.setAttribute("aria-label", title);
     frame.setAttribute("data-panel", panel);
     if (isListedIn(LIST_PANEL_IDS, panel)) frame.setAttribute("data-list", "true");
@@ -129,7 +130,7 @@ export const createHudShell = (root: HTMLElement, clock: () => Date) => {
     closeButton.addEventListener("click", closePanel);
     const header = doc.createElement("header");
     header.classList.add("panel-header");
-    header.append(heading, closeButton);
+    header.append(heading, ...(docked ? [] : [closeButton]));
 
     const body = doc.createElement("div");
     body.classList.add("panel-body");
@@ -139,8 +140,15 @@ export const createHudShell = (root: HTMLElement, clock: () => Date) => {
     return frame;
   };
 
+  const createBackdrop = (): HTMLElement => {
+    const backdrop = markedElement(doc, "div", UI_MARKS.panelBackdrop);
+    backdrop.setAttribute("aria-hidden", "true");
+    backdrop.addEventListener("click", closePanel);
+    return backdrop;
+  };
+
   doc.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !event.isComposing) closePanel();
+    if (event.key === "Escape" && !event.isComposing && opened.current?.backdrop !== null) closePanel();
   });
   setInterval(tick, CLOCK_REFRESH_MS);
   root.append(topBar, bubble);
@@ -164,13 +172,12 @@ export const createHudShell = (root: HTMLElement, clock: () => Date) => {
       setText(bubble, text);
       bubble.setAttribute("data-speaking", String(speaking));
     },
-    openPanel(panel: PanelId, content: readonly HTMLElement[], heading: HTMLElement | null = null): void {
+    openPanel(panel: PanelId, content: readonly HTMLElement[], heading: HTMLElement | null = null, dock: HTMLElement | null = null): void {
       if (opened.current !== null) removeOpened(opened.current);
-      const frame = createFrame(panel, content, heading);
-      const backdrop = markedElement(doc, "div", UI_MARKS.panelBackdrop);
-      backdrop.setAttribute("aria-hidden", "true");
-      backdrop.addEventListener("click", closePanel);
-      root.append(backdrop, frame);
+      const frame = createFrame(panel, content, heading, dock !== null);
+      const backdrop = dock === null ? createBackdrop() : null;
+      root.append(...(backdrop === null ? [] : [backdrop, frame]));
+      dock?.replaceChildren(frame);
       opened.current = { panel, frame, backdrop };
       syncTodoPressed();
     },
