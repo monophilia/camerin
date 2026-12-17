@@ -49,8 +49,8 @@ struct TraySpec {
 
 const TRAY_SPEC: TraySpec = TraySpec {
     title: TRAY_SHORT_LABEL,
-    tooltip: None,
-    has_icon: true,
+    tooltip: Some("character-room"),
+    has_icon: false,
 };
 
 const TRAY_ENTRIES: &[Entry] = &[
@@ -296,8 +296,8 @@ mod tests {
             TRAY_SPEC,
             TraySpec {
                 title: "部屋",
-                tooltip: None,
-                has_icon: true,
+                tooltip: Some("character-room"),
+                has_icon: false,
             }
         );
     }
