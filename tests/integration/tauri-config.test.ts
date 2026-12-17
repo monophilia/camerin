@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { APP_ID, RELAY, TAURI_CONTENT_SECURITY_POLICY, WINDOW } from "../../src/contract/types";
+import { APP_ID, RELAY, RELAY_ENV, TAURI_CONTENT_SECURITY_POLICY, WINDOW } from "../../src/contract/types";
 import viteConfig from "../../vite.config";
 
 const VITE_DEFAULT_ASSETS_DIR = "assets";
@@ -110,6 +110,35 @@ describe("デスクトップの設定", () => {
         "websocket:default",
       ]),
     );
+  });
+});
+
+const RUST_IDENTIFIER = /^[A-Z_][A-Z0-9_]*$/;
+const RUST_STRING_LITERAL = /^"([^"\\]*)"$/;
+const RELAY_ENV_KEYS_DECLARATION = /\bconst RELAY_ENV_KEYS: \[&str; \d+\] = \[([^\]]*)\];/;
+
+const rustStrConst = (source: string, name: string): string | null =>
+  RUST_IDENTIFIER.test(name) ? (new RegExp(`\\bconst ${name}: &str = "([^"\\\\]*)";`).exec(source)?.[1] ?? null) : null;
+
+const rustKeyOf = (source: string, item: string): string | null =>
+  RUST_STRING_LITERAL.exec(item)?.[1] ?? rustStrConst(source, item);
+
+const rustRelayEnvKeys = (source: string): readonly (string | null)[] => {
+  const items = (RELAY_ENV_KEYS_DECLARATION.exec(source)?.[1] ?? "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter((item) => item !== "");
+  return [...items.map((item) => rustKeyOf(source, item)), rustStrConst(source, "ENV_SIDECAR_NONCE")];
+};
+
+describe("sidecar.rs", () => {
+  it("子に渡す環境から除く鍵の一覧（RELAY_ENV_KEYS と ENV_SIDECAR_NONCE）は、RELAY_ENV の値と過不足なく同じ", () => {
+    const rustKeys = rustRelayEnvKeys(readTauriFile("src/sidecar.rs"));
+    const relayKeys: readonly (string | null)[] = Object.values(RELAY_ENV);
+    expect({
+      missingInRust: relayKeys.filter((key) => !rustKeys.includes(key)),
+      onlyInRust: rustKeys.filter((key) => !relayKeys.includes(key)),
+    }).toEqual({ missingInRust: [], onlyInRust: [] });
   });
 });
 
