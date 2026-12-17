@@ -19,7 +19,7 @@ import type {
   Result,
   TrayCommand,
 } from "../../contract/types";
-import { type Guard, isBoolean, isFiniteNumber, isText, nullable, oneOf, shape } from "../../shared/guards/primitives";
+import { type Guard, isBoolean, isFiniteNumber, isText, literal, nullable, oneOf, shape } from "../../shared/guards/primitives";
 
 type Called<T> = Result<T, string>;
 
@@ -34,6 +34,8 @@ const isShownTrayCommand: Guard<Exclude<TrayCommand, "quit">> = oneOf(["open", "
 const isNull = (value: unknown): value is null => value === null;
 const isNullableConfig = nullable(isConnectionConfig);
 const isNullableEndpoint = nullable(isRelayEndpoint);
+const isTextFrame = shape<{ readonly type: "Text"; readonly data: string }>({ type: literal("Text"), data: isText });
+const isIgnoredFrame = shape<{ readonly type: "Binary" | "Ping" | "Pong" }>({ type: oneOf(["Binary", "Ping", "Pong"]) });
 
 const DESKTOP_CAPABILITIES: PlatformCapabilities = {
   presence: true,
@@ -76,7 +78,7 @@ const attachSocket = (socket: WebSocket, handlers: PlatformSocketHandlers): Plat
     return first ? handlers.onClose() : undefined;
   };
   socket.addListener((message) =>
-    message.type === "Text" ? handlers.onMessage(message.data) : message.type === "Close" ? notifyClosed() : undefined,
+    isTextFrame(message) ? handlers.onMessage(message.data) : isIgnoredFrame(message) ? undefined : notifyClosed(),
   );
   handlers.onOpen();
   return {
