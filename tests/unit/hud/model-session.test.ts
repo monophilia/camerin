@@ -481,10 +481,12 @@ describe("th-session-boot-failure: 起動の状態", () => {
     return { h, result, phase: h.session.phase() };
   };
 
-  const bootFailed = async () => {
+  const bootFailed = async (retryLoad: (source: StageModelSource) => Promise<boolean> = () => Promise.resolve(true)) => {
     const miniLoad = gate<boolean>();
     const defaultLoad = gate<boolean>();
-    const h = mount({ load: (source) => (source.ref.id === "mini-costume" ? miniLoad.promise : defaultLoad.promise) });
+    const booted = { current: false };
+    const bootLoad = (source: StageModelSource): Promise<boolean> => (source.ref.id === "mini-costume" ? miniLoad.promise : defaultLoad.promise);
+    const h = mount({ load: (source) => (booted.current ? retryLoad(source) : bootLoad(source)) });
     const bootApply = h.session.apply(miniRef, false);
     await h.reached("load:mini-costume");
     const deferredResult = await h.session.apply(entryB.ref, false);
@@ -492,30 +494,65 @@ describe("th-session-boot-failure: 起動の状態", () => {
     await h.reached("load:violet-gothic");
     defaultLoad.resolve(false);
     const result = await bootApply;
+    booted.current = true;
     const loadedIds = h.loadedIds();
-    const afterFailed = h.session.apply(entryX.ref, true);
-    return { h, result, phase: h.session.phase(), loadedIds, deferredResult, afterFailed };
+    const notices = [...h.notices];
+    return { h, result, phase: h.session.phase(), loadedIds, deferredResult, notices };
   };
 
-  it("起動の戻しで読めれば ok で running。両方読めなければ failed で boot-failed になり、覚えた apply を捨て、その後の apply は load を呼ばずに failed", async () => {
+  it("起動の戻しで読めれば ok で running。両方読めなければ failed で boot-failed になり、覚えた apply を捨てる。その後の apply は一覧を取り直して起動をやり直し、読めれば ok で running", async () => {
     const fallback = await bootFallback();
     const failed = await bootFailed();
+    const atFailure = { active: failed.h.session.active(), notices: failed.notices };
 
-    expect([fallback.result, fallback.phase, failed.result, failed.phase, failed.loadedIds, await failed.afterFailed]).toEqual([
+    const retried = await failed.h.session.apply(entryX.ref, true);
+
+    expect([fallback.result, fallback.phase, failed.result, failed.phase, failed.loadedIds, retried, failed.h.session.phase()]).toEqual([
       "ok",
       "running",
       "failed",
       "boot-failed",
       ["mini-costume", "violet-gothic"],
-      "failed",
+      "ok",
+      "running",
     ]);
     expect([fallback.h.session.active()?.problem, fallback.h.notices]).toEqual(["model-load-failed", [UI_MESSAGES.modelFallback]]);
-    expect([failed.deferredResult, failed.h.loadedIds(), failed.h.session.active(), failed.h.notices]).toEqual([
-      "deferred",
-      ["mini-costume", "violet-gothic"],
-      null,
+    expect([failed.deferredResult, atFailure]).toEqual(["deferred", { active: null, notices: [] }]);
+    expect([failed.h.loadedIds(), failed.h.listCalls(), failed.h.activeId(), failed.h.lastBackground(), failed.h.notices]).toEqual([
+      ["mini-costume", "violet-gothic", "x"],
+      2,
+      "x",
+      entryX.backgroundUrl,
       [],
     ]);
+  });
+
+  it("起動のやり直しも読めなければ failed を返し、押すたびに sceneFailed を出し、boot-failed のまま", async () => {
+    const failed = await bootFailed(() => Promise.resolve(false));
+
+    const first = await failed.h.session.apply(entryX.ref, true);
+    const second = await failed.h.session.apply(entryX.ref, true);
+
+    expect([first, second, failed.h.session.phase(), failed.h.session.active()]).toEqual(["failed", "failed", "boot-failed", null]);
+    expect([failed.h.loadedIds().slice(2), failed.h.notices]).toEqual([
+      ["x", "violet-gothic", "x", "violet-gothic"],
+      [UI_MESSAGES.sceneFailed, UI_MESSAGES.sceneFailed],
+    ]);
+  });
+
+  it("起動のやり直しの途中に次のやり直しが来たら後のものだけを使い、先のものは superseded で描かない。再読込でやり直している間は reloading() が true", async () => {
+    const lateX = gate<boolean>();
+    const failed = await bootFailed((source) => (source.ref.id === "x" ? lateX.promise : Promise.resolve(true)));
+
+    const first = failed.h.session.apply(entryX.ref, true);
+    await failed.h.reached("load:x");
+    const reloadingDuring = failed.h.session.reloading();
+    const second = await failed.h.session.apply(entryB.ref, false);
+    lateX.resolve(true);
+    const firstResult = await first;
+
+    expect([firstResult, second, failed.h.session.phase(), reloadingDuring, failed.h.session.reloading()]).toEqual(["superseded", "ok", "running", true, false]);
+    expect([failed.h.activeId(), failed.h.lastBackground(), failed.h.loadedIds().slice(2)]).toEqual(["b", entryB.backgroundUrl, ["x", "b"]]);
   });
 });
 

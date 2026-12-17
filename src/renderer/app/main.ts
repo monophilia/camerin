@@ -122,6 +122,9 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const composing: { current: HTMLElement | null } = { current: null };
   const redrawDeferred = { current: false };
   const stage: { current: StageHandles | null } = { current: null };
+  const runtimeStage: { current: StageHandles | null } = { current: null };
+  const stageBoot: { current: Promise<boolean> | null } = { current: null };
+  const loadTicket = { current: 0 };
   const bottomInset = { current: 0 };
   const stackHeight = { current: 0 };
   const chatBarObserved = { current: false };
@@ -214,15 +217,49 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     return runtime;
   };
 
-  const loadModelSource = async (source: StageModelSource): Promise<boolean> => {
-    const running = stage.current;
-    if (running !== null) return (await running.loadModel(source)).ok;
+  const currentRuntime = (): CharacterRuntime => character.current ?? mountRuntime(null);
+
+  const bindRuntime = (handles: StageHandles): void => {
+    if (runtimeStage.current === handles) return;
+    runtimeStage.current = handles;
+    character.current?.stop();
+    const runtime = mountRuntime(handles);
+    if (!live.current) return;
+    runtime.applyPresence(presence.current());
+    runtime.start();
+  };
+
+  const bootFrom = async (source: StageModelSource): Promise<boolean> => {
     const booted = await deps.bootStage(source);
     if (!booted.ok) return false;
     stage.current = booted.value;
     booted.value.setFraming(store.current.settings.display.framing);
     booted.value.setBottomInset(bottomInset.current);
-    mountRuntime(booted.value);
+    return true;
+  };
+
+  const readModel = async (source: StageModelSource): Promise<boolean> => {
+    const running = stage.current;
+    if (running !== null) return (await running.loadModel(source)).ok;
+    const booting = bootFrom(source);
+    stageBoot.current = booting;
+    try {
+      return await booting;
+    } finally {
+      if (stageBoot.current === booting) stageBoot.current = null;
+    }
+  };
+
+  const loadModelSource = async (source: StageModelSource): Promise<boolean> => {
+    loadTicket.current += 1;
+    const mine = loadTicket.current;
+    const booting = stageBoot.current;
+    if (booting !== null) await booting.catch(() => false);
+    if (mine !== loadTicket.current) return false;
+    const loaded = await readModel(source);
+    const shown = stage.current;
+    if (!loaded || mine !== loadTicket.current || shown === null) return false;
+    bindRuntime(shown);
     return true;
   };
 
@@ -798,13 +835,14 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     rereadOnOpen.current = false;
     void rereadOpenPanel();
     const started = await session.apply(store.current.settings.display.model, false);
-    const runtime = character.current ?? mountRuntime(null);
+    currentRuntime();
     if (started === "failed") {
       deps.canvas.setAttribute(STAGE_STATE.attribute, STAGE_STATE.failed);
       shell.setBubble(UI_MESSAGES.sceneFailed, false);
     }
     applyLink((await sendClientReady()) ?? pushedLink.current);
     applyPresence(presence.current());
+    const runtime = currentRuntime();
     runtime.start();
     live.current = true;
     pushModelNotice();

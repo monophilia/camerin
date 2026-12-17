@@ -1308,7 +1308,7 @@ describe("renderer の組み立て: モデルの起動と切り替え", () => {
     ]);
   });
 
-  it("th-boot-model-fallback: 一覧を取れない時は既定のモデルで 1 回だけ起動して clientReady まで進む。選んだモデルの起動に失敗したら既定で起動し、描画先は failed にならず知らせは 1 つ。既定も失敗したら failed で runtime は 1 つだけ作られ、再読込を押しても bootStage を呼ばない", async () => {
+  it("th-boot-model-fallback: 一覧を取れない時は既定のモデルで 1 回だけ起動して clientReady まで進む。選んだモデルの起動に失敗したら既定で起動し、描画先は failed にならず知らせは 1 つ。既定も失敗したら failed で runtime は 1 つだけ作られ、再読込を押すと起動をやり直し、やり直しも失敗すると runtime は 1 つのまま failed", async () => {
     const runtimes = vi.spyOn(characterRuntime, "createCharacterRuntime");
     const listFailed = await boot({ models: () => Promise.reject(new Error("model:list failed")) });
     const listRejected = {
@@ -1330,10 +1330,11 @@ describe("renderer の組み立て: モデルの起動と切り替え", () => {
     await flush();
     const reloadDisabled = mark<HTMLButtonElement>(UI_MARKS.modelReload)?.disabled;
     click(UI_MARKS.modelReload);
-    await flush();
+    await sleep(20);
     const bothFail = {
       runtimeCount,
       bootCallsAfterReload: both.bootCalls.length,
+      runtimesAfterReload: runtimes.mock.calls.length,
       stageState: both.canvas.getAttribute(STAGE_STATE.attribute),
       reloadDisabled,
     };
@@ -1345,7 +1346,8 @@ describe("renderer の組み立て: モデルの起動と切り替え", () => {
       userFails.announced,
       bothFail.runtimeCount,
       bothFail.bootCallsAfterReload,
-    ]).toEqual([[DEFAULT_ENTRY.rootUrl], 1, [MINI_ENTRY.rootUrl, DEFAULT_ENTRY.rootUrl], STAGE_STATE.ready, [UI_MESSAGES.modelFallback], 1, 2]);
+      bothFail.runtimesAfterReload,
+    ]).toEqual([[DEFAULT_ENTRY.rootUrl], 1, [MINI_ENTRY.rootUrl, DEFAULT_ENTRY.rootUrl], STAGE_STATE.ready, [UI_MESSAGES.modelFallback], 1, 4, 1]);
     expect([listRejected.started, bothFail.stageState, bothFail.reloadDisabled]).toEqual([true, STAGE_STATE.failed, false]);
   });
 
@@ -1381,6 +1383,240 @@ describe("renderer の組み立て: モデルの起動と切り替え", () => {
     await flush();
     await advance(TELL_MS);
     expect(text(UI_MARKS.bubble)).toBe(bubble);
+  });
+});
+
+describe("renderer の組み立て: 起動の失敗の後のやり直し", () => {
+  const RETRY_REMOTE: ConnectionConfig = { mode: "remote", url: "http://192.168.0.120:47821", token: "q7Vt2Lm9Xc4Rb8Np1Kd6Hs3Fw0Jy5Gz-Ua_Te2Ok8Bi" };
+  const RETRY_NEXT: ConnectionConfig = { mode: "remote", url: "http://192.168.0.121:47821", token: "Zr4Wq8Ny2Lb6Tc0Vm3Xd7Hs1Kf5Gj9Pa-Ue_Io4Ah2" };
+  const stageOf = (canvas: HTMLElement): string | null => canvas.getAttribute(STAGE_STATE.attribute);
+
+  const stubFrames = async () => {
+    const waiting = new Map<number, (nowMs: number) => void>();
+    const clock = { nowMs: 0, next: 1 };
+    vi.stubGlobal("requestAnimationFrame", (callback: (nowMs: number) => void): number => {
+      const handle = clock.next;
+      clock.next += 1;
+      waiting.set(handle, callback);
+      return handle;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (handle: number): void => {
+      waiting.delete(handle);
+    });
+    await sleep(50);
+    const earlierLoops = new Set(waiting.values());
+    return {
+      pending: (): number => [...waiting.values()].filter((callback) => !earlierLoops.has(callback)).length,
+      run: async (ms: number): Promise<void> => {
+        for (const _ of Array.from({ length: Math.ceil(ms / STEP_MS) })) {
+          clock.nowMs += STEP_MS;
+          const due = [...waiting.values()];
+          waiting.clear();
+          for (const callback of due) callback(clock.nowMs);
+          await flush();
+        }
+      },
+    };
+  };
+
+  const watchListeners = (target: HTMLElement, type: string): (() => number) => {
+    const added = vi.spyOn(target, "addEventListener");
+    const removed = vi.spyOn(target, "removeEventListener");
+    const lastAt = (calls: readonly (readonly unknown[])[], order: readonly number[], listener: unknown): number =>
+      Math.max(-1, ...calls.flatMap((call, index) => (call[0] === type && call[1] === listener ? [order[index] ?? -1] : [])));
+    return (): number => {
+      const listeners = new Set(added.mock.calls.filter((call) => call[0] === type).map((call) => call[1]));
+      return [...listeners].filter(
+        (listener) => lastAt(added.mock.calls, added.mock.invocationCallOrder, listener) > lastAt(removed.mock.calls, removed.mock.invocationCallOrder, listener),
+      ).length;
+    };
+  };
+
+  const flakyStage = () => {
+    const stage = createStage();
+    const broken = { current: true };
+    const bootStage = async (_source: StageModelSource): Promise<StageResult> =>
+      broken.current ? { ok: false, code: "asset-load-failed" } : { ok: true, value: stage.handles };
+    return { stage, broken, bootStage };
+  };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("th-boot-model-retry: 選んだモデルも既定も読めず failed になった後、資産が読めるようになってから再読込を押すと、一覧を取り直して起動をやり直し、描画先が ready になる。古い runtime の requestAnimationFrame のループと canvas のリスナーは止まり、フレームを回すのはステージの 1 本だけ", async () => {
+    const frames = await stubFrames();
+    const flaky = flakyStage();
+    const harness = launch({ store: withModel(EMPTY_STORE, MINI_REF), bootStage: flaky.bootStage });
+    const clickListeners = watchListeners(harness.canvas, "click");
+    await harness.booted;
+    await flush();
+    await frames.run(300);
+    const failed = {
+      modelList: harness.api.calls.modelList,
+      bootCalls: [...harness.bootCalls],
+      stage: stageOf(harness.canvas),
+      pendingFrames: frames.pending(),
+      clickListeners: clickListeners(),
+    };
+    flaky.broken.current = false;
+    click("launcher:settings");
+    await flush();
+    click(UI_MARKS.modelReload);
+    await sleep(20);
+    await frames.run(300);
+    expect(failed).toEqual({
+      modelList: 1,
+      bootCalls: [MINI_ENTRY.rootUrl, DEFAULT_ENTRY.rootUrl],
+      stage: STAGE_STATE.failed,
+      pendingFrames: 1,
+      clickListeners: 1,
+    });
+    expect({
+      modelList: harness.api.calls.modelList,
+      bootCalls: harness.bootCalls,
+      stage: stageOf(harness.canvas),
+      pendingFrames: frames.pending(),
+      stageDriven: flaky.stage.frameRef.current !== null,
+      clickListeners: clickListeners(),
+    }).toEqual({
+      modelList: 2,
+      bootCalls: [MINI_ENTRY.rootUrl, DEFAULT_ENTRY.rootUrl, MINI_ENTRY.rootUrl],
+      stage: STAGE_STATE.ready,
+      pendingFrames: 0,
+      stageDriven: true,
+      clickListeners: 1,
+    });
+  });
+
+  it("th-boot-model-retry: 最初の open で clientReady の返りを待つ間に、起動の失敗の後の再読込でやり直しが成功しても、start するのは新しい runtime だけ", async () => {
+    const frames = await stubFrames();
+    const flaky = flakyStage();
+    const harness = launch({ store: withModel(EMPTY_STORE, MINI_REF), bootStage: flaky.bootStage });
+    const ready = gate();
+    harness.api.gates.set("client-ready", ready.promise);
+    const clickListeners = watchListeners(harness.canvas, "click");
+    await sleep(20);
+    const waitingReady = { clientReady: harness.api.calls.clientReady, stage: stageOf(harness.canvas) };
+    flaky.broken.current = false;
+    click("launcher:settings");
+    await flush();
+    click(UI_MARKS.modelReload);
+    await sleep(20);
+    ready.open();
+    await harness.booted;
+    await flush();
+    await frames.run(300);
+    expect(waitingReady).toEqual({ clientReady: 1, stage: STAGE_STATE.failed });
+    expect({
+      bootCalls: harness.bootCalls,
+      stage: stageOf(harness.canvas),
+      pendingFrames: frames.pending(),
+      stageDriven: flaky.stage.frameRef.current !== null,
+      clickListeners: clickListeners(),
+    }).toEqual({
+      bootCalls: [MINI_ENTRY.rootUrl, DEFAULT_ENTRY.rootUrl, MINI_ENTRY.rootUrl],
+      stage: STAGE_STATE.ready,
+      pendingFrames: 0,
+      stageDriven: true,
+      clickListeners: 1,
+    });
+  });
+
+  it("th-boot-model-retry: failed になった後、保存せずに reconnecting から open に戻ってもやり直さず、接続の設定を別のサーバーへ保存した後の最初の open で、一覧を取り直して起動をやり直し、描画先が ready になる", async () => {
+    const flaky = flakyStage();
+    const store = withModel(EMPTY_STORE, MINI_REF);
+    const { api, bootCalls, canvas } = await boot({ store, savedConnection: { ok: true, value: RETRY_REMOTE }, bootStage: flaky.bootStage });
+    flaky.broken.current = false;
+    api.emit.connection("reconnecting");
+    api.emit.connection("open");
+    await sleep(20);
+    const reopened = { modelList: api.calls.modelList, bootCalls: [...bootCalls], stage: stageOf(canvas) };
+    click("launcher:settings");
+    await sleep(20);
+    click(settingsTab("connection"));
+    fill(mark<HTMLSelectElement>(UI_MARKS.connectionMode), RETRY_NEXT.mode, "change");
+    fill(mark<HTMLInputElement>(UI_MARKS.connectionUrl), RETRY_NEXT.url);
+    fill(mark<HTMLInputElement>(UI_MARKS.connectionToken), RETRY_NEXT.token);
+    click(UI_MARKS.connectionSave);
+    await sleep(20);
+    api.emit.store(store);
+    api.emit.connection("open");
+    await sleep(20);
+    expect(reopened).toEqual({ modelList: 1, bootCalls: [MINI_ENTRY.rootUrl, DEFAULT_ENTRY.rootUrl], stage: STAGE_STATE.failed });
+    expect({ modelList: api.calls.modelList, clientReady: api.calls.clientReady, bootCalls, stage: stageOf(canvas) }).toEqual({
+      modelList: 2,
+      clientReady: 2,
+      bootCalls: [MINI_ENTRY.rootUrl, DEFAULT_ENTRY.rootUrl, MINI_ENTRY.rootUrl],
+      stage: STAGE_STATE.ready,
+    });
+  });
+
+  it("th-boot-model-retry: failed になった後、保存データの settings.display.model が変わると、一覧を取り直してそのモデルで起動をやり直し、描画先が ready になる", async () => {
+    const flaky = flakyStage();
+    const { api, bootCalls, canvas } = await boot({ store: withModel(EMPTY_STORE, MINI_REF), bootStage: flaky.bootStage });
+    flaky.broken.current = false;
+    api.emit.store(withModel(EMPTY_STORE, DEFAULT_MODEL));
+    await sleep(20);
+    expect({ modelList: api.calls.modelList, bootCalls, stage: stageOf(canvas) }).toEqual({
+      modelList: 2,
+      bootCalls: [MINI_ENTRY.rootUrl, DEFAULT_ENTRY.rootUrl, DEFAULT_ENTRY.rootUrl],
+      stage: STAGE_STATE.ready,
+    });
+  });
+
+  it("th-boot-model-retry: 起動のやり直しも失敗すると、押すたびに sceneFailed を吹き出しに出し直し、描画先は failed のまま", async () => {
+    const frames = await stubFrames();
+    const flaky = flakyStage();
+    const { bootCalls, canvas, bubbles } = await boot({ store: withModel(EMPTY_STORE, MINI_REF), bootStage: flaky.bootStage });
+    click("launcher:settings");
+    await flush();
+    click(UI_MARKS.modelReload);
+    await sleep(20);
+    await frames.run(TELL_MS);
+    click(UI_MARKS.modelReload);
+    await sleep(20);
+    await frames.run(TELL_MS);
+    expect({
+      bootCalls: bootCalls.length,
+      stage: stageOf(canvas),
+      sceneFailed: announcedIn(bubbles.shown()).filter((shown) => shown === UI_MESSAGES.sceneFailed).length,
+    }).toEqual({ bootCalls: 6, stage: STAGE_STATE.failed, sceneFailed: 3 });
+  });
+
+  it("th-boot-model-retry: やり直しの起動の途中にモデルの選び直しが来ると、後のモデルだけを描き、ステージを 2 つ目に作らず、runtime の入れ替えは 1 回", async () => {
+    const runtimes = vi.spyOn(characterRuntime, "createCharacterRuntime");
+    const stage = createStage();
+    const retryBoot = gate();
+    const mode: { current: "broken" | "gated" } = { current: "broken" };
+    const bootStage = async (_source: StageModelSource): Promise<StageResult> => {
+      if (mode.current === "broken") return { ok: false, code: "asset-load-failed" };
+      await retryBoot.promise;
+      return { ok: true, value: stage.handles };
+    };
+    const { api, bootCalls, canvas } = await boot({ store: withModel(EMPTY_STORE, MINI_REF), bootStage });
+    const runtimesAtFailure = runtimes.mock.calls.length;
+    mode.current = "gated";
+    click("launcher:settings");
+    await flush();
+    click(UI_MARKS.modelReload);
+    await sleep(20);
+    api.emit.store(withModel(EMPTY_STORE, DEFAULT_MODEL));
+    await sleep(20);
+    retryBoot.open();
+    await sleep(20);
+    expect({
+      bootCalls,
+      loads: stage.modelLoads.map((source) => source.rootUrl),
+      runtimesAfterFailure: runtimes.mock.calls.length - runtimesAtFailure,
+      stage: stageOf(canvas),
+    }).toEqual({
+      bootCalls: [MINI_ENTRY.rootUrl, DEFAULT_ENTRY.rootUrl, MINI_ENTRY.rootUrl],
+      loads: [DEFAULT_ENTRY.rootUrl],
+      runtimesAfterFailure: 1,
+      stage: STAGE_STATE.ready,
+    });
   });
 });
 
