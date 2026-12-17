@@ -1342,6 +1342,9 @@ button:focus-visible {
 
 .task-row[data-state="failed"] .task-state,
 .notice-row[data-kind="error"] .notice-kind {
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--glass-strong);
   color: #c0392b;
 }
 
