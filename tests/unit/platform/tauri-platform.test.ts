@@ -181,6 +181,25 @@ describe("tp-tauri-socket", () => {
     expect(recorded.closes).toEqual([1]);
   });
 
+  it("connect の応答より先に Channel に届いた hello も、openSocket が返った後に onMessage へ渡す", async () => {
+    const hello = '{"type":"hello"}';
+    installSocket({ early: [{ type: "Text", data: hello }], sendFails: false });
+    const platform = await createTauriPlatform();
+    const resolvedRef = { current: false };
+    const received: { readonly text: string; readonly resolved: boolean }[] = [];
+    await platform
+      .openSocket(SOCKET_URL, PROTOCOLS, {
+        onOpen: () => undefined,
+        onMessage: (text) => void received.push({ text, resolved: resolvedRef.current }),
+        onClose: () => undefined,
+      })
+      .then(() => {
+        resolvedRef.current = true;
+      });
+    await settle();
+    expect(received).toEqual([{ text: hello, resolved: true }]);
+  });
+
   it("send が失敗したら onClose を呼ぶ", async () => {
     const harness = installSocket({ early: [], sendFails: true });
     const platform = await createTauriPlatform();

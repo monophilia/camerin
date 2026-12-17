@@ -1,4 +1,4 @@
-import { type InvokeArgs, invoke } from "@tauri-apps/api/core";
+import { Channel, type InvokeArgs, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { fetch as httpFetch } from "@tauri-apps/plugin-http";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
@@ -16,6 +16,7 @@ import type {
   PlatformSocketHandlers,
   PresenceSample,
   RelayEndpoint,
+  RelayFailure,
   Result,
   TrayCommand,
 } from "../../contract/types";
@@ -70,20 +71,43 @@ const listenTo = <T>(event: string, guard: Guard<T>, listener: (payload: T) => v
   void listen(event, (message) => (guard(message.payload) ? listener(message.payload) : undefined)).catch(() => undefined);
 };
 
-const attachSocket = (socket: WebSocket, handlers: PlatformSocketHandlers): PlatformSocket => {
+const openPluginSocket = async (
+  url: string,
+  protocols: readonly string[],
+  handlers: PlatformSocketHandlers,
+): Promise<Result<PlatformSocket, RelayFailure>> => {
   const closedRef = { current: false };
+  const releasedRef = { current: false };
+  const pending: (() => void)[] = [];
   const notifyClosed = (): void => {
     const first = !closedRef.current;
     closedRef.current = true;
     return first ? handlers.onClose() : undefined;
   };
-  socket.addListener((message) =>
-    isTextFrame(message) ? handlers.onMessage(message.data) : isIgnoredFrame(message) ? undefined : notifyClosed(),
+  // 届いた時にすぐ渡さないのは、呼び出し側がソケットを持つのは openSocket が返った後で、先に渡した hello に応えて送れないため
+  const deliver = (task: () => void): void => (releasedRef.current ? task() : void pending.push(task));
+  const release = (): void => {
+    releasedRef.current = true;
+    for (const task of pending.splice(0)) {
+      task();
+    }
+  };
+  // WebSocket.connect を使わないのは、connect の invoke が返ってから listener を足すので、それより先に届いたメッセージが消えるため
+  const onMessage = new Channel((message) =>
+    deliver(() => (isTextFrame(message) ? handlers.onMessage(message.data) : isIgnoredFrame(message) ? undefined : notifyClosed())),
   );
+  const headers = Array.from(new Headers({ "Sec-WebSocket-Protocol": protocols.join(", ") }).entries());
+  const connected = await call("plugin:websocket|connect", isFiniteNumber, { url, onMessage, config: { headers } });
+  if (!connected.ok) return { ok: false, code: "relay-unreachable" };
+  const socket = new WebSocket(connected.value, new Set());
   handlers.onOpen();
+  setTimeout(release, 0);
   return {
-    send: (text) => void socket.send(text).catch(notifyClosed),
-    close: () => void socket.disconnect().then(notifyClosed, notifyClosed),
+    ok: true,
+    value: {
+      send: (text) => void socket.send(text).catch(notifyClosed),
+      close: () => void socket.disconnect().then(notifyClosed, notifyClosed),
+    },
   };
 };
 
@@ -115,13 +139,7 @@ export const createTauriPlatform = async (): Promise<PlatformPort> => {
     },
     relayEndpoint: () => connectionCall("relay_endpoint", isNullableEndpoint),
     fetch: (input, init) => httpFetch(input, init),
-    openSocket: async (url, protocols, handlers) => {
-      const connected = await WebSocket.connect(url, { headers: { "Sec-WebSocket-Protocol": protocols.join(", ") } }).then(
-        (socket) => socket,
-        () => null,
-      );
-      return connected === null ? { ok: false, code: "relay-unreachable" } : { ok: true, value: attachSocket(connected, handlers) };
-    },
+    openSocket: openPluginSocket,
     onPresenceSample: (listener) => listenTo("presence-sample", isPresenceSample, listener),
     onTrayCommand: (listener) => listenTo("tray-command", isShownTrayCommand, listener),
     onCloseRequested: (listener) => listenTo("close-requested", isNull, () => listener()),
