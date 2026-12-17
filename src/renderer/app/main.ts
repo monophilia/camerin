@@ -138,6 +138,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const connectionSaveFailure: { current: ConnectionFailure | null } = { current: null };
   const openSeen = { current: false };
   const liveStarted = { current: false };
+  const rereadOnOpen = { current: false };
   const pushedStore: { current: StoreData | null } = { current: null };
   const pushedLink: { current: OrcaLinkState } = { current: "disconnected" };
   const backgroundUrl: { current: string | null } = { current: null };
@@ -606,6 +607,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     connectionSaveFailure.current = saved.ok ? null : saved.code;
     if (saved.ok) {
       await loadConnection();
+      rereadOnOpen.current = true;
       await deps.reconnect().catch(() => undefined);
     }
     redrawSettings();
@@ -756,6 +758,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const goLive = async (): Promise<void> => {
     if (liveStarted.current) return;
     liveStarted.current = true;
+    rereadOnOpen.current = false;
     void rereadOpenPanel();
     const started = await session.apply(store.current.settings.display.model, false);
     const runtime = character.current ?? mountRuntime(null);
@@ -773,10 +776,21 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     earlyPushes.current = [];
   };
 
+  const rereadAfterSave = async (): Promise<void> => {
+    rereadOnOpen.current = false;
+    void rereadOpenPanel();
+    await session.apply(store.current.settings.display.model, true);
+  };
+
+  const applyOpen = (): Promise<void> => {
+    if (!liveStarted.current) return goLive();
+    return rereadOnOpen.current && connection.current === "open" ? rereadAfterSave() : Promise.resolve();
+  };
+
   const applyConnection = (): Promise<void> => {
     holdConnectionTab();
     if (!locked()) redrawSettings();
-    return openSeen.current ? goLive() : Promise.resolve();
+    return openSeen.current ? applyOpen() : Promise.resolve();
   };
 
   api.onConnectionChanged((state) => {

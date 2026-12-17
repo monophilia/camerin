@@ -3040,6 +3040,53 @@ describe("renderer の組み立て: 接続のタブ", () => {
     expect(api.calls.modelList).toBe(1);
     expect({ beforeOpen, clientReady: api.calls.clientReady, stage: stageOf(canvas) }).toEqual({ beforeOpen: 0, clientReady: 1, stage: STAGE_STATE.ready });
   });
+
+  const NEXT_REMOTE: ConnectionConfig = { mode: "remote", url: "http://192.168.0.121:47821", token: "Zr4Wq8Ny2Lb6Tc0Vm3Xd7Hs1Kf5Gj9Pa-Ue_Io4Ah2" };
+  const NEXT_MCP: McpInfo = { state: "listening", url: "http://192.168.0.121:47821/mcp", token: "token-next" };
+  const mcpUrl = (): string | null => document.querySelector(".mcp-url")?.textContent ?? null;
+
+  const openConnectionTab = async (): Promise<void> => {
+    click("launcher:settings");
+    await sleep(20);
+    click(settingsTab("connection"));
+  };
+
+  it("tw-connection-reread: remote の接続先を別の remote に替えて保存すると、次の open で mcpInfo とモデルの一覧を読み直し、MCP の欄と描くモデルが新しいサーバーのものになる。その後 reconnecting から open に戻っても読み直さない", async () => {
+    const catalog: { current: ModelCatalog } = { current: { entries: [DEFAULT_ENTRY], userDir: "/data/models" } };
+    const store = withModel(EMPTY_STORE, MINI_REF);
+    const { api, stage, bootCalls } = await boot({
+      store,
+      savedConnection: { ok: true, value: REMOTE_CONNECTION },
+      models: async () => ({ ok: true, value: catalog.current }),
+    });
+    await openConnectionTab();
+    const before = { url: mcpUrl(), modelList: api.calls.modelList, booted: [...bootCalls] };
+    api.mcp.current = NEXT_MCP;
+    catalog.current = MODEL_CATALOG;
+    await submitConnection(NEXT_REMOTE);
+    api.emit.store(store);
+    api.emit.connection("open");
+    await sleep(20);
+    const reread = { url: mcpUrl(), mcpInfo: api.calls.mcpInfo, modelList: api.calls.modelList, loads: stage.modelLoads.map((source) => source.rootUrl) };
+    api.emit.connection("reconnecting");
+    api.emit.connection("open");
+    await sleep(20);
+    expect(before).toEqual({ url: "http://127.0.0.1:47821/mcp", modelList: 1, booted: [DEFAULT_ENTRY.rootUrl] });
+    expect(reread).toEqual({ url: NEXT_MCP.url, mcpInfo: 2, modelList: 2, loads: [MINI_ENTRY.rootUrl] });
+    expect({ mcpInfo: api.calls.mcpInfo, modelList: api.calls.modelList }).toEqual({ mcpInfo: 2, modelList: 2 });
+  });
+
+  it("tw-connection-reread: 保存の後、open の前に開いたニュースのパネルは、open で newsRaw を読み直す", async () => {
+    const { api } = await boot({ savedConnection: { ok: true, value: REMOTE_CONNECTION } });
+    await openConnectionTab();
+    await submitConnection(NEXT_REMOTE);
+    click("launcher:news");
+    await sleep(20);
+    const before = api.calls.newsRaw;
+    api.emit.connection("open");
+    await sleep(20);
+    expect({ before, after: api.calls.newsRaw }).toEqual({ before: 1, after: 2 });
+  });
 });
 
 describe("renderer の組み立て: 狭い幅のニュース・通知のパネルを開く時の状態", () => {
