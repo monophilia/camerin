@@ -491,6 +491,8 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
       noticeDetailOpen.current = false;
       redrawOpenPanel();
     },
+    closeChatDetail: () => redrawOpenPanel(),
+    openSettings: () => redrawOpenPanel(),
   };
 
   const contentOf = (panel: PanelId): LocalPanelContent =>
@@ -502,7 +504,8 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
             {
               store: store.current,
               selectedChatId: selectedChat.current,
-              narrow: isNarrow(),
+              layout: isNarrow() ? "sheet" : "split",
+              chatDetailOpen: false,
               selectedNoticeId: selectedNotice.current,
               noticeDetailOpen: noticeDetailOpen.current,
               canOpenOrca: platform.capabilities().openOrcaApp,
@@ -524,7 +527,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
             models: { catalog: session.catalog(), active: session.active(), reloading: session.reloading() },
             canOpenModelsFolder: platform.capabilities().openModelsFolder,
             canHideWindow: platform.capabilities().windowControl,
-            narrow: isNarrow(),
+            layout: isNarrow() ? "sheet" : "split",
             selectedNewsId: selectedNews.current,
             newsDetailOpen: newsDetailOpen.current,
             settingsTab: settingsTab.current,

@@ -35,6 +35,7 @@ import type {
   OrcaLinkState,
   OrcaSendTodoRequest,
   PanelId,
+  PanelLayout,
   PlaceCandidate,
   PostalFailure,
   RelayConnectionState,
@@ -77,7 +78,7 @@ export type LocalPanelView = {
   readonly models: { readonly catalog: ModelCatalog | null; readonly active: ActiveModel | null; readonly reloading: boolean };
   readonly canOpenModelsFolder: boolean;
   readonly canHideWindow: boolean;
-  readonly narrow: boolean;
+  readonly layout: PanelLayout;
   readonly selectedNewsId: string | null;
   readonly newsDetailOpen: boolean;
   readonly settingsTab: SettingsTabId;
@@ -415,11 +416,12 @@ const newsPanel = (view: LocalPanelView, actions: LocalPanelActions): readonly H
   const detail = splitPane(
     UI_MARKS.splitDetail,
     "split-detail",
-    selected === undefined ? [empty(UI_MESSAGES.splitEmpty)] : newsDetail(selected, actions, view.narrow),
+    selected === undefined ? [empty(UI_MESSAGES.splitEmpty)] : newsDetail(selected, actions, view.layout !== "split"),
   );
-  const detailOnly = view.narrow && view.newsDetailOpen && selected !== undefined;
-  const panes = view.narrow ? (detailOnly ? [detail] : [list]) : [list, detail];
-  return [make("div", { class: "split", "data-detail": String(!view.narrow || detailOnly) }, panes)];
+  const side = view.layout !== "split";
+  const detailOnly = side && view.newsDetailOpen && selected !== undefined;
+  const panes = side ? (detailOnly ? [detail] : [list]) : [list, detail];
+  return [make("div", { class: "split", "data-layout": view.layout, "data-detail": String(!side || detailOnly) }, panes)];
 };
 
 const mcpSection = (info: McpInfo, actions: LocalPanelActions, enabled: HTMLInputElement): readonly HTMLElement[] => {
