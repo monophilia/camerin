@@ -121,6 +121,7 @@ test("te-left-split-geometry: 接続中で質問カード 2 枚の item スタ�
   await showRoom(room);
   await waitForLink(room);
   await expect(page.locator(CARDS)).toHaveCount(2);
+  await expect(page.locator(ui(UI_MARKS.bubble))).toHaveText(FIXED_LINES["question-asked"].text);
   const speech = speechOf(await connectBot(room.relayPort, await room.readToken()), SPLIT_OVERFLOW_SPEECH);
   await room.resize(DEFAULT_SIZE.width, DEFAULT_SIZE.height);
   await openPanel(room, "news");
@@ -289,20 +290,21 @@ test("te-left-split-shots: CHARACTER_ROOM_E2E_SHOTS が在る時、幅 1728・14
 }) => {
   test.setTimeout(SHOTS_TIMEOUT_MS);
   const directory = shotDirectory();
+  if (directory === null) return;
   const room = await launchRoom({ orca: { question: true, longHistory: true }, store: QUESTION_STORE });
   await showRoom(room);
   await waitForLink(room);
-  const bot = directory === null ? null : await connectBot(room.relayPort, await room.readToken());
-  const speech = bot === null ? null : speechOf(bot, SPLIT_OVERFLOW_SPEECH);
+  const bot = await connectBot(room.relayPort, await room.readToken());
+  const speech = speechOf(bot, SPLIT_OVERFLOW_SPEECH);
   const namesOnlySpeech: Speech = { text: SPLIT_OVERFLOW_SPEECH, say: async () => undefined };
   const options = { connected: true, split: true, stack: true, widths: LEFT_SPLIT_SHOT_WIDTHS_PX };
-  const expectedShots = directory === null ? [] : shotNames("left-split", { ...options, speech: namesOnlySpeech });
+  const expectedShots = shotNames("left-split", { ...options, speech: namesOnlySpeech });
 
   const written = await captureLayouts(room, "left-split", { ...options, speech });
 
   expect(written.map((path) => basename(path))).toEqual(expectedShots);
-  expect(written.length > 0).toBe(directory !== null);
+  expect(written.length > 0).toBe(true);
   const sizes = await Promise.all(written.map(async (path) => (await stat(path)).size));
   expect(sizes.every((size) => size > 0)).toBe(true);
-  expect(directory === null ? [] : (await readdir(directory)).filter((name) => expectedShots.includes(name)).toSorted()).toEqual(expectedShots.toSorted());
+  expect((await readdir(directory)).filter((name) => expectedShots.includes(name)).toSorted()).toEqual(expectedShots.toSorted());
 });

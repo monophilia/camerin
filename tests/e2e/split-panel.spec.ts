@@ -213,6 +213,8 @@ const wheelOverBubble = async (page: Page, bubble: Rect): Promise<Clearance["whe
 
 const clearanceAt = async (page: Page, size: Size, target: SpeechTarget): Promise<readonly [string, Clearance | null]> => {
   await expect(page.locator(ui(UI_MARKS.bubble))).toHaveText(SPLIT_OVERFLOW_SPEECH);
+  const expectedLayout = size.width >= HUD_LAYOUT.workspacePane.splitMinPx ? "split" : "stacked";
+  await expect(page.locator(`${ui(UI_MARKS.panel)} .split`)).toHaveAttribute("data-layout", expectedLayout);
   const probe = await settled(page, () => clearanceProbe(page, target));
   const where = `幅 ${size.width} ${LAUNCHER_ITEMS[target.id].title}`;
   if (probe === null) return [where, null];

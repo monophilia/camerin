@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -20,6 +21,7 @@ import type { Stub } from "./network-preload";
 const PROJECT_ROOT = resolve(import.meta.dirname, "..", "..", "..");
 const NETWORK_PRELOAD = join(import.meta.dirname, "network-preload.ts");
 const RELAY_ENTRY = join(PROJECT_ROOT, "src", "main", "app", "relay-entry.ts");
+const RELAY_BUNDLE = join(PROJECT_ROOT, "dist", "relay", "relay.js");
 const WEB_ROOT = join(PROJECT_ROOT, "dist", "renderer-e2e");
 const WEB_INDEX = "index.html";
 const NETWORK_ENV = { stubsFile: "CAMERIN_E2E_STUBS_FILE", blockedFile: "CAMERIN_E2E_BLOCKED_FILE" } as const;
@@ -33,7 +35,7 @@ const ABSENT_CLI_FILE = "orca-cli-absent";
 const RELAY_HOST = RELAY.defaultHost;
 const RELAY_START_TIMEOUT_MS = 20000;
 const RELAY_STOP_TIMEOUT_MS = RELAY.shutdownGraceMs * 2;
-const HEALTH_POLL_MS = 100;
+const HEALTH_POLL_MS = 25;
 const RELAY_ENV_NAMES: readonly string[] = Object.values(RELAY_ENV);
 
 export const SEED_SETTINGS = { ...DEFAULT_SETTINGS, voice: { ...DEFAULT_SETTINGS.voice, enabled: false } };
@@ -163,7 +165,8 @@ const waitUntilHealthy = async (baseUrl: string, deadline: number, gaveUp: Abort
 const startRelay = async ({ userData, networkDir, orcaCli }: RelayLaunch): Promise<RelayProcess> => {
   const port = await freePort();
   const baseUrl = `http://${RELAY_HOST}:${port}`;
-  const child = spawn("bun", ["--preload", NETWORK_PRELOAD, RELAY_ENTRY], {
+  const relayScript = existsSync(RELAY_BUNDLE) ? RELAY_BUNDLE : RELAY_ENTRY;
+  const child = spawn("bun", ["--preload", NETWORK_PRELOAD, relayScript], {
     cwd: PROJECT_ROOT,
     stdio: ["ignore", "ignore", "pipe"],
     env: {

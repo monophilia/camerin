@@ -1966,6 +1966,10 @@ const stubMedia = (initialWidth: number, followInnerWidth: boolean) => {
       if (followInnerWidth) vi.stubGlobal("innerWidth", width);
       for (const listener of listeners) listener();
     },
+    setWidthOnly: (width: number): void => {
+      state.width = width;
+      if (followInnerWidth) vi.stubGlobal("innerWidth", width);
+    },
   };
 };
 
@@ -2041,6 +2045,32 @@ describe("renderer の組み立て: チャット欄の幅", () => {
       whileSending: { sending: true, input: true, send: true, text: "" },
       calls: [{ chatId: "home", text: "一つ目" }],
       after: { sending: false, input: false, send: false, text: "二つ目" },
+    });
+  });
+
+  it("tw-resize-layout-sync: matchMedia の change が遅れても resize イベントで通知パネルが split から stacked へ描き直され、詳細の題が DOM から消える", async () => {
+    const viewport = stubViewport(WIDE_WIDTH);
+    const withNotice = storeWith({
+      notices: [
+        { id: "n1", kind: "info", title: "通知 1", body: "本文", itemNumber: null, createdAt: AT, read: true },
+      ],
+    });
+    await boot({ store: withNotice, link: "connected" });
+    mark(`${UI_MARKS.paneTabPrefix}notices`)?.click();
+    await flush();
+    const before = {
+      layout: document.querySelector(".split")?.getAttribute("data-layout"),
+      titleCount: document.querySelectorAll(".notice-detail-title").length,
+    };
+    viewport.setWidthOnly(900);
+    window.dispatchEvent(new Event("resize"));
+    const after = {
+      layout: document.querySelector(".split")?.getAttribute("data-layout"),
+      titleCount: document.querySelectorAll(".notice-detail-title").length,
+    };
+    expect({ before, after }).toEqual({
+      before: { layout: "split", titleCount: 1 },
+      after: { layout: "stacked", titleCount: 0 },
     });
   });
 });

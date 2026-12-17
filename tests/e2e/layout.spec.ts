@@ -349,19 +349,19 @@ test("te-shots: CHARACTER_ROOM_E2E_SHOTS が在る時、幅 1280・900 でペイ
 }) => {
   test.setTimeout(SHOTS_TIMEOUT_MS);
   const directory = shotDirectory();
-  const scenes = directory === null ? SCENES.slice(0, 1) : SCENES;
+  if (directory === null) return;
+  const scenes = SCENES;
   const namesOnlySpeech: Speech = { text: SPLIT_OVERFLOW_SPEECH, say: async () => undefined };
-  const expectedShots =
-    directory === null
-      ? []
-      : scenes.flatMap((scene) => shotNames(scene.name, { connected: scene.connected, split: scene.split, speech: scene.split ? namesOnlySpeech : null, widths: SCENE_WIDTHS }));
+  const expectedShots = scenes.flatMap((scene) =>
+    shotNames(scene.name, { connected: scene.connected, split: scene.split, speech: scene.split ? namesOnlySpeech : null, widths: SCENE_WIDTHS }),
+  );
 
   const written: string[] = [];
   for (const scene of scenes) {
     const room = await launchRoom(scene.options);
     await showRoom(room);
     if (scene.connected) await waitForLink(room);
-    const bot = scene.split && directory !== null ? await connectBot(room.relayPort, await room.readToken()) : null;
+    const bot = scene.split ? await connectBot(room.relayPort, await room.readToken()) : null;
     const speech = bot === null ? null : speechOf(bot, SPLIT_OVERFLOW_SPEECH);
     written.push(...(await captureLayouts(room, scene.name, { connected: scene.connected, split: scene.split, speech, widths: SCENE_WIDTHS })));
     await room.close();
@@ -371,5 +371,5 @@ test("te-shots: CHARACTER_ROOM_E2E_SHOTS が在る時、幅 1280・900 でペイ
   expect(written.map((path) => basename(path))).toEqual(expectedShots);
   const sizes = await Promise.all(written.map(async (path) => (await stat(path)).size));
   expect(sizes.every((size) => size > 0)).toBe(true);
-  expect(directory === null ? [] : (await readdir(directory)).filter((name) => expectedShots.includes(name)).toSorted()).toEqual(expectedShots.toSorted());
+  expect((await readdir(directory)).filter((name) => expectedShots.includes(name)).toSorted()).toEqual(expectedShots.toSorted());
 });

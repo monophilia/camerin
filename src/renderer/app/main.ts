@@ -117,6 +117,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   };
   const paneTab: { current: PanelId } = { current: "news" };
   const paneCollapsed = { current: false };
+  const drawnLayout: { current: PanelLayout | null } = { current: null };
   const chatDetailOpen = { current: false };
   const stageWidth = (): number => (wide() && !paneCollapsed.current ? window.innerWidth / 2 : window.innerWidth);
   const watchedChat: { current: string | null } = { current: null };
@@ -228,6 +229,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
       bubble: (text, speaking) => shell.setBubble(text, speaking),
       volume: () => store.current.settings.voice.volume,
       fetchSpeech,
+      instantText: platform.kind === "web",
     });
     character.current = runtime;
     return runtime;
@@ -570,6 +572,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     redrawDeferred.current = false;
     staleDrafts.current = new Set();
     const content = contentOf(panel);
+    drawnLayout.current = layout();
     shell.openPanel(panel, content.body, content.heading, wide() ? pane.slot : null);
     paneTab.current = panel;
     const frame = panelFrame();
@@ -714,6 +717,10 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
     link.current === "connected" ? PANE_TAB_IDS : PANE_TAB_IDS.filter((panel) => panel !== "notices" && panel !== "tasks");
 
   const syncPane = (): void => {
+    if (shell.openedPanel() !== null && drawnLayout.current !== layout()) {
+      redrawOpenPanel();
+      return;
+    }
     deps.hudRoot.ownerDocument.documentElement.setAttribute(PANE_STATE.attribute, paneCollapsed.current ? PANE_STATE.closed : PANE_STATE.open);
     pane.setOpen(!paneCollapsed.current);
     pane.setTabs({ tabs: paneTabs(), selected: wide() ? shell.openedPanel() : null, locked: locked() });

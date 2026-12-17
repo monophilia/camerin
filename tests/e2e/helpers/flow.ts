@@ -18,10 +18,11 @@ export const showRoom = async (room: Room): Promise<void> => {
 };
 
 export const waitForLink = async (room: Room): Promise<void> => {
-  const { width, height } = room.page.viewportSize() ?? { width: WINDOW.widthPx, height: WINDOW.heightPx };
-  await room.resize(CHAT_BAR_WIDTH_PX, height);
+  if (isWide(room)) {
+    await expect(room.page.locator(ui(`${UI_MARKS.paneTabPrefix}notices`))).toHaveCount(1, { timeout: LINK_WAIT_MS });
+    return;
+  }
   await expect(room.page.locator(ui(UI_MARKS.chatBar))).toBeVisible({ timeout: LINK_WAIT_MS });
-  await room.resize(width, height);
 };
 
 const PRIMING_TAB: PanelId = "schedule";
