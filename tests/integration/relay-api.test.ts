@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { RELAY, RELAY_ROUTES } from "../../src/contract/types";
 import type {
+  LogFields,
+  Logger,
   McpInfo,
   ModelCatalog,
   SpeechMeta,
@@ -31,6 +33,22 @@ const PAYLOAD = {
 const META = { utteranceId: "u/1", text: "こんにちは", audioPath: "/api/v1/speech/audio/u%2F1" } as unknown as SpeechMeta;
 
 type Call = readonly [string, unknown];
+type LogRecord = { readonly level: "info" | "error"; readonly event: string; readonly fields: LogFields };
+
+const makeLogger = (): { readonly logger: Logger; readonly logged: LogRecord[] } => {
+  const logged: LogRecord[] = [];
+  return {
+    logged,
+    logger: {
+      info: (event, fields) => {
+        logged.push({ level: "info", event, fields });
+      },
+      error: (event, fields) => {
+        logged.push({ level: "error", event, fields });
+      },
+    },
+  };
+};
 
 const makeDeps = (calls: Call[], overrides: Partial<RelayApiDeps> = {}): RelayApiDeps => {
   const record = <T>(name: string, arg: unknown, value: T): T => {
@@ -66,6 +84,7 @@ const makeDeps = (calls: Call[], overrides: Partial<RelayApiDeps> = {}): RelayAp
       toMeta: (payload) => record("audioToMeta", payload.utteranceId, META),
       get: (id) => record("audioGet", id, WAV),
     },
+    logger: { info: () => undefined, error: () => undefined },
     ...overrides,
   };
 };
@@ -216,6 +235,28 @@ describe("relay api: failure", () => {
     const text = await res.text();
     expect(text).not.toContain("secret-detail");
     expect(JSON.parse(text)).toEqual({ ok: false, code: "relay-internal" });
+  });
+
+  it("tr-rpc-failure: service が投げると、経路の path だけを logger の error に relay-route-failed で書き、文言と本文を書かない", async () => {
+    const { logger, logged } = makeLogger();
+    const app = createApiRoutes(
+      makeDeps([], {
+        logger,
+        store: {
+          snapshot: () => STORE,
+          mutate: async () => {
+            throw new Error("secret-detail");
+          },
+        },
+      }),
+    );
+
+    const res = await post(app, RELAY_ROUTES.storeMutate.path, MUTATION);
+    const serialized = JSON.stringify(logged);
+
+    expect(res.status).toBe(500);
+    expect(logged).toEqual([{ level: "error", event: "relay-route-failed", fields: { route: RELAY_ROUTES.storeMutate.path } }]);
+    expect(["secret-detail", MUTATION.title].filter((secret) => serialized.includes(secret))).toEqual([]);
   });
 });
 

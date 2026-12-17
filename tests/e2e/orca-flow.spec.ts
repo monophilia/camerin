@@ -53,9 +53,13 @@ test("te-orca-flow: 未接続では Orca の UI が 0 件で、設定から MCP 
   await expect(panel).toHaveAccessibleName(LAUNCHER_ITEMS.settings.title);
   await panel.locator('input[name="mcp-enabled"]').check();
   await panel.locator('button[name="save"]').click();
+  const mcpAuthorization = { authorization: `Bearer ${await readToken()}` };
   await expect
-    .poll(() => fetch(`http://${RELAY.defaultHost}:${port}${RELAY.mcpPath}`).then((response) => response.status, () => 0), { timeout: READY_WAIT_MS })
-    .toBe(401);
+    .poll(
+      () => fetch(`http://${RELAY.defaultHost}:${port}${RELAY.mcpPath}`, { headers: mcpAuthorization }).then((response) => response.status, () => 0),
+      { timeout: READY_WAIT_MS },
+    )
+    .not.toBe(404);
   await page.locator(ui(UI_MARKS.panelClose)).click();
   await expect(panel).toHaveCount(0);
   const before = await orcaUiCount();

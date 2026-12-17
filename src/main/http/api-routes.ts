@@ -6,6 +6,7 @@ import { RELAY, RELAY_ROUTES } from "../../contract/types";
 import type {
   FeedFailure,
   FeedProvider,
+  Logger,
   McpInfo,
   ModelCatalog,
   OrcaLinkState,
@@ -44,6 +45,7 @@ export type RelayApiDeps = {
   readonly models: { list(): Promise<ModelCatalog> };
   readonly clientReady: () => { readonly link: OrcaLinkState };
   readonly audio: { toMeta(payload: SpeechPayload): SpeechMeta; get(id: string): Uint8Array | null };
+  readonly logger: Logger;
 };
 
 const INVALID = { ok: false, code: "relay-invalid-payload" } as const;
@@ -57,7 +59,7 @@ const invalid = (c: Context) => c.json(INVALID, 400);
 export const createApiRoutes = (deps: RelayApiDeps) =>
   new Hono()
     .onError((_error, c) => {
-      console.error(`relay route failed: ${routePath(c, -1)}`);
+      deps.logger.error("relay-route-failed", { route: routePath(c) });
       return c.json(INTERNAL, 500);
     })
     .use("*", async (c, next) => {
