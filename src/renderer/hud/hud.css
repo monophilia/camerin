@@ -1342,6 +1342,9 @@ button:focus-visible {
 
 .task-row[data-state="failed"] .task-state,
 .notice-row[data-kind="error"] .notice-kind {
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--glass-strong);
   color: #c0392b;
 }
 
@@ -1660,6 +1663,28 @@ button:focus-visible {
     min-height: 0;
     padding: 12px 14px;
     overflow-y: auto;
+  }
+
+  [data-split][data-panel="chat"] .split-detail {
+    display: flex;
+    flex-direction: column;
+  }
+
+  [data-split] .chat-view {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  [data-split] .chat-messages {
+    flex: 1;
+    min-height: 0;
+    max-height: none;
+  }
+
+  [data-split] .chat-pane-form {
+    flex-shrink: 0;
   }
 }
 

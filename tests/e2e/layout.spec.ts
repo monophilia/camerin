@@ -323,7 +323,7 @@ type Scene = { readonly name: string; readonly connected: boolean; readonly spli
 
 const SCENES: readonly Scene[] = [
   { name: "layout-local", connected: false, split: false, options: {} },
-  { name: "layout-orca", connected: true, split: true, options: { orca: { question: true }, store: { ...SPLIT_STORE, settings: { ...SEED_SETTINGS, mcp: { enabled: true } } } } },
+  { name: "layout-orca", connected: true, split: true, options: { orca: { question: true, longHistory: true }, store: { ...SPLIT_STORE, settings: { ...SEED_SETTINGS, mcp: { enabled: true } } } } },
 ];
 
 test("te-shots: CHARACTER_ROOM_E2E_SHOTS が在る時、幅 1280・900・600 で、基本・メニュー・天気・予定・Todo・チャット・設定の画面と、接続中の 2 ペインのニュース・通知（幅 600 はその詳細）を、幅 1280・1440・1728 では 5 行以上のセリフを出した 2 ペインのニュース・通知を、そのフォルダへ撮る（無い時は撮らない）", async ({

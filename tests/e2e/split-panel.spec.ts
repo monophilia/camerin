@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { FIXED_LINES, HUD_LAYOUT, LAUNCHER_ITEMS, UI_MARKS } from "../../src/contract/types";
 import type { PanelId } from "../../src/contract/types";
-import { ORCA_FIXTURE } from "./helpers/fake-orca";
+import { LONG_HISTORY_COUNT, ORCA_FIXTURE } from "./helpers/fake-orca";
 import { LINK_WAIT_MS, closePanel, openPanel, showRoom, waitForLink } from "./helpers/flow";
 import { overlapsWith, rectOf, settled } from "./helpers/layout-probe";
 import type { Rect } from "./helpers/layout-probe";
@@ -220,17 +220,33 @@ const clearanceAt = async (page: Page, size: Size, target: SpeechTarget): Promis
   ];
 };
 
+type ChatScroll = { readonly messagesScroll: boolean; readonly paneScroll: boolean; readonly formHit: boolean };
+
+const chatScrollOf = (panel: Locator): Promise<ChatScroll | null> =>
+  panel.evaluate((frame, inputSelector) => {
+    const messages = frame.querySelector(".chat-messages");
+    const pane = frame.querySelector(".split-detail");
+    const input = frame.querySelector(inputSelector);
+    if (messages === null || pane === null || input === null) return null;
+    const { left, top, width, height } = input.getBoundingClientRect();
+    return {
+      messagesScroll: messages.scrollHeight > messages.clientHeight + 1,
+      paneScroll: pane.scrollHeight > pane.clientHeight + 1,
+      formHit: document.elementFromPoint(left + width / 2, top + height / 2) === input,
+    };
+  }, ui(UI_MARKS.chatPaneInput));
+
 const paneCounts = async (panel: Locator): Promise<{ readonly list: number; readonly detail: number; readonly back: number }> => ({
   list: await panel.locator(ui(UI_MARKS.splitList)).count(),
   detail: await panel.locator(ui(UI_MARKS.splitDetail)).count(),
   back: await panel.locator(ui(UI_MARKS.splitBack)).count(),
 });
 
-test("te-split: 幅 1280 で、チャット欄が無く、チャットのパネルの右ペインのフォームで送ると偽の CLI に送信が記録され入力が空になる。ニュースと通知の行を押すと右ペインに詳細。幅 600 ではチャット欄が在り、ニュースの行で詳細と戻るボタン。幅 1280・900 ではパネルが右下のボタンと重ならず、幅 600 では右下のボタンがシートの後ろに在り、シートがチャット欄と重ならない", async ({
+test("te-split: 幅 1280 で、チャット欄が無く、チャットのパネルの右ペインのフォームで送ると偽の CLI に送信が記録され入力が空になる。右ペインより長い会話の履歴は、右ペインではなく履歴の欄がスクロールし、送信の入力欄はスクロールせずに見える。ニュースと通知の行を押すと右ペインに詳細。幅 600 ではチャット欄が在り、ニュースの行で詳細と戻るボタン。幅 1280・900 ではパネルが右下のボタンと重ならず、幅 600 では右下のボタンがシートの後ろに在り、シートがチャット欄と重ならない", async ({
   launchRoom,
 }) => {
   test.setTimeout(FLOW_TIMEOUT_MS);
-  const room = await launchRoom({ orca: { question: false }, store: SPLIT_STORE });
+  const room = await launchRoom({ orca: { question: false, longHistory: true }, store: SPLIT_STORE });
   const { page, problems } = room;
   const chatBar = page.locator(ui(UI_MARKS.chatBar));
   await showRoom(room);
@@ -243,6 +259,8 @@ test("te-split: 幅 1280 で、チャット欄が無く、チャットのパネ�
   const input = chat.locator(ui(UI_MARKS.chatPaneInput));
   await expect(input).toBeEnabled({ timeout: LINK_WAIT_MS });
   const chatPanes = await paneCounts(chat);
+  await expect(chat.locator(".chat-message")).toHaveCount(LONG_HISTORY_COUNT);
+  const chatScroll = await settled(page, () => chatScrollOf(chat));
   await input.fill(CHAT_TEXT);
   await chat.locator(ui(UI_MARKS.chatPaneSend)).click();
   await expect.poll(() => room.orca.sent(), { timeout: LINK_WAIT_MS }).toHaveLength(1);
@@ -296,9 +314,10 @@ test("te-split: 幅 1280 で、チャット欄が無く、チャットのパネ�
   const overlapping: string[] = [];
   for (const size of [WIDE, MIDDLE, NARROW]) overlapping.push(...(await placementViolationsAt(room, size)));
 
-  expect({ wideChatBars, chatPanes, sentChats, inputAfterSend, wideNews, wideNotices, narrowChatBars, listOnly, narrowDetail, afterBack, overlapping, problems }).toEqual({
+  expect({ wideChatBars, chatPanes, chatScroll, sentChats, inputAfterSend, wideNews, wideNotices, narrowChatBars, listOnly, narrowDetail, afterBack, overlapping, problems }).toEqual({
     wideChatBars: 0,
     chatPanes: { list: 1, detail: 1, back: 0 },
+    chatScroll: { messagesScroll: true, paneScroll: false, formHit: true },
     sentChats: [{ chatId: ORCA_FIXTURE.homeChat, text: CHAT_TEXT }],
     inputAfterSend: "",
     wideNews: { panes: { list: 1, detail: 1, back: 0 }, detailTitle: OLDER_NEWS?.title, pressed: [OLDER_NEWS?.title] },
