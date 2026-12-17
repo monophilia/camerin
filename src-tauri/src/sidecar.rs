@@ -5,7 +5,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 
@@ -113,8 +113,19 @@ fn build_env(app: &AppHandle) -> Result<Vec<(String, String)>, ConnectionFailure
     ))
 }
 
+fn sidecar_state(app: &AppHandle) -> Result<State<'_, SidecarState>, ConnectionFailure> {
+    app.try_state::<SidecarState>()
+        .ok_or(ConnectionFailure::LocalRelayFailed)
+}
+
+fn forget_child(app: &AppHandle) {
+    if let Ok(state) = sidecar_state(app) {
+        state.lock().child = None;
+    }
+}
+
 fn spawn_once(app: &AppHandle, env: &[(String, String)]) -> Result<(), ConnectionFailure> {
-    let state = app.state::<SidecarState>();
+    let state = sidecar_state(app)?;
     let mut inner = state.lock();
     if inner.started {
         return Ok(());
@@ -132,16 +143,16 @@ fn spawn_once(app: &AppHandle, env: &[(String, String)]) -> Result<(), Connectio
     tauri::async_runtime::spawn(async move {
         while let Some(event) = events.recv().await {
             if matches!(event, CommandEvent::Terminated(_) | CommandEvent::Error(_)) {
-                watcher.state::<SidecarState>().lock().child = None;
+                forget_child(&watcher);
             }
         }
-        watcher.state::<SidecarState>().lock().child = None;
+        forget_child(&watcher);
     });
     Ok(())
 }
 
 fn is_running(app: &AppHandle) -> bool {
-    app.state::<SidecarState>().lock().child.is_some()
+    sidecar_state(app).is_ok_and(|state| state.lock().child.is_some())
 }
 
 fn health_ok(port: u16) -> bool {
@@ -191,7 +202,9 @@ pub fn ensure_started(app: &AppHandle) -> Result<RelayEndpoint, ConnectionFailur
 }
 
 pub fn stop(app: &AppHandle) {
-    let state = app.state::<SidecarState>();
+    let Ok(state) = sidecar_state(app) else {
+        return;
+    };
     let pid = state.lock().child.as_ref().map(CommandChild::pid);
     let Some(pid) = pid else {
         return;
