@@ -104,9 +104,11 @@ jobs:
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked
 
       - name: Install Playwright Chromium
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
         run: pnpm exec playwright install chromium
 
       - name: Run E2E tests
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
         run: pnpm test:e2e
 
   build:
