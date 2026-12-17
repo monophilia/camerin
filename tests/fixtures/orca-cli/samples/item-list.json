@@ -1,0 +1,185 @@
+{
+ "id": "00000000-0000-4000-8000-000000000008",
+ "ok": true,
+ "result": {
+  "botId": "00000000-0000-4000-8000-000000000002",
+  "botName": "botName 14",
+  "items": [
+   {
+    "uid": "00000000-0000-4000-8000-000000000009",
+    "number": 64,
+    "owner": {
+     "botId": "00000000-0000-4000-8000-000000000002",
+     "name": "name 15"
+    },
+    "assignee": {
+     "kind": "bot",
+     "botId": "00000000-0000-4000-8000-000000000002",
+     "name": "name 16"
+    },
+    "title": "title 17",
+    "description": "description 18",
+    "doneMeans": "doneMeans 19",
+    "status": "waiting",
+    "chat": {
+     "id": "00000000-0000-4000-8000-000000000005",
+     "kind": "chat",
+     "title": "title 20"
+    },
+    "madeBy": null,
+    "question": null,
+    "closeNote": null,
+    "wait": {
+     "text": "text 21",
+     "at": 1797327786212
+    },
+    "links": [],
+    "version": 3,
+    "lastEventId": "e997",
+    "othersLastEventId": "e997",
+    "snoozedUntil": null,
+    "lastActivityAt": 1797327786212,
+    "createdAt": 1797327704319,
+    "updatedAt": 1797327786212,
+    "closedAt": null
+   },
+   {
+    "uid": "00000000-0000-4000-8000-000000000010",
+    "number": 32,
+    "owner": {
+     "botId": "00000000-0000-4000-8000-000000000002",
+     "name": "name 22"
+    },
+    "assignee": {
+     "kind": "bot",
+     "botId": "00000000-0000-4000-8000-000000000002",
+     "name": "name 23"
+    },
+    "title": "title 24",
+    "description": null,
+    "doneMeans": "doneMeans 25",
+    "status": "needs_you",
+    "chat": {
+     "id": "00000000-0000-4000-8000-000000000006",
+     "kind": "home",
+     "title": "title 26"
+    },
+    "madeBy": null,
+    "question": {
+     "eventId": "e600",
+     "text": "text 27",
+     "gist": "gist 28",
+     "decisions": [
+      {
+       "question": "question 29",
+       "replies": [
+        {
+         "label": "label 30",
+         "recommended": false
+        },
+        {
+         "label": "label 31",
+         "recommended": false
+        }
+       ]
+      },
+      {
+       "question": "question 32",
+       "replies": [
+        {
+         "label": "label 33",
+         "recommended": true
+        },
+        {
+         "label": "label 34",
+         "recommended": false
+        },
+        {
+         "label": "label 35",
+         "recommended": false
+        }
+       ]
+      },
+      {
+       "question": "question 36",
+       "replies": [
+        {
+         "label": "label 37",
+         "recommended": false
+        },
+        {
+         "label": "label 38",
+         "recommended": false
+        },
+        {
+         "label": "label 39",
+         "recommended": false
+        }
+       ]
+      }
+     ]
+    },
+    "closeNote": null,
+    "wait": null,
+    "links": [],
+    "version": 5,
+    "lastEventId": "e603",
+    "othersLastEventId": "e603",
+    "snoozedUntil": null,
+    "lastActivityAt": 1796463814185,
+    "createdAt": 1796421248683,
+    "updatedAt": 1796463814185,
+    "closedAt": null
+   },
+   {
+    "uid": "00000000-0000-4000-8000-000000000011",
+    "number": 26,
+    "owner": {
+     "botId": "00000000-0000-4000-8000-000000000002",
+     "name": "name 40"
+    },
+    "assignee": {
+     "kind": "bot",
+     "botId": "00000000-0000-4000-8000-000000000002",
+     "name": "name 41"
+    },
+    "title": "title 42",
+    "description": null,
+    "doneMeans": "doneMeans 43",
+    "status": "needs_you",
+    "chat": {
+     "id": "00000000-0000-4000-8000-000000000006",
+     "kind": "home",
+     "title": "title 44"
+    },
+    "madeBy": null,
+    "question": {
+     "eventId": "e547",
+     "text": "text 45",
+     "gist": "gist 46"
+    },
+    "closeNote": null,
+    "wait": null,
+    "links": [],
+    "version": 17,
+    "lastEventId": "e585",
+    "othersLastEventId": "e585",
+    "snoozedUntil": null,
+    "lastActivityAt": 1796410569917,
+    "createdAt": 1796308702232,
+    "updatedAt": 1796410569917,
+    "closedAt": null
+   }
+  ],
+  "counts": {
+   "canceled": 7,
+   "done": 52,
+   "needs_you": 3,
+   "planned": 1,
+   "waiting": 1
+  }
+ },
+ "_meta": {
+  "runtimeId": "00000000-0000-4000-8000-000000000003"
+ }
+}

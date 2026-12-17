@@ -1,0 +1,56 @@
+import type { Locator } from "@playwright/test";
+import { LAUNCHER_ITEMS, UI_MARKS } from "../../../src/contract/types";
+import type { PanelId, SettingsTabId } from "../../../src/contract/types";
+import { expect, ui } from "./room";
+import type { Room } from "./room";
+
+export const LINK_WAIT_MS = 30000;
+
+const FULLY_TRANSPARENT = "0";
+
+export const showRoom = async (room: Room): Promise<void> => {
+  await room.openManually();
+  await expect.poll(room.windowVisible).toBe(true);
+};
+
+export const waitForLink = (room: Room): Promise<void> => expect(room.page.locator(ui(UI_MARKS.chatBar))).toBeVisible({ timeout: LINK_WAIT_MS });
+
+export const openPanel = async (room: Room, id: PanelId): Promise<Locator> => {
+  const { page } = room;
+  const panel = page.locator(ui(UI_MARKS.panel));
+  await page.locator(ui(UI_MARKS.launcherHandle)).click();
+  await page.locator(ui(`${UI_MARKS.launcherItemPrefix}${id}`)).click();
+  await expect(panel).toHaveAccessibleName(LAUNCHER_ITEMS[id].title);
+  await expect(page.locator(ui(UI_MARKS.launcherMenu)).locator('[role="menuitem"]').first()).toHaveCSS("opacity", FULLY_TRANSPARENT);
+  return panel;
+};
+
+export const openSettingsTab = async (room: Room, tab: SettingsTabId): Promise<Locator> => {
+  const panel = await openPanel(room, "settings");
+  const button = room.page.locator(ui(`${UI_MARKS.settingsTabPrefix}${tab}`));
+  await button.click();
+  await expect(button).toHaveAttribute("aria-selected", "true");
+  return panel;
+};
+
+export const openTodoPanel = async (room: Room): Promise<Locator> => {
+  const { page } = room;
+  const panel = page.locator(ui(UI_MARKS.panel));
+  await page.locator(ui(UI_MARKS.todoButton)).click();
+  await expect(panel).toHaveAccessibleName(LAUNCHER_ITEMS.todo.title);
+  return panel;
+};
+
+export const STACK_TOGGLE = "item-stack-toggle";
+
+export const expandItemStack = async (room: Room): Promise<void> => {
+  const toggle = room.page.locator(ui(STACK_TOGGLE));
+  await expect(toggle).toBeVisible({ timeout: LINK_WAIT_MS });
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+};
+
+export const closePanel = async (room: Room): Promise<void> => {
+  await room.page.locator(ui(UI_MARKS.panelClose)).click();
+  await expect(room.page.locator(ui(UI_MARKS.panel))).toHaveCount(0);
+};

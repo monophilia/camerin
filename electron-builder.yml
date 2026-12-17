@@ -1,0 +1,12 @@
+appId: com.monophilia.character-room
+productName: character-room
+directories:
+  output: release
+files:
+  - out/**
+  - assets/models/**
+  - assets/background/**
+  - assets/voice/**
+mac:
+  icon: assets/icon/AppIcon.icon
+  identity: null

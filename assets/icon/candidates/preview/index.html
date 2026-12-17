@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>character-room アプリアイコン</title>
+<style>
+  :root { --bg: #EFF5FD; --ink: #22374E; --ink-2: #56708D; --line: #C7DAEF; --card: #FFFFFF; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #15233A; --ink: #E6EEF8; --ink-2: #9FB4CC; --line: #2A4363; --card: #1C2D46; } }
+  body { margin: 0; padding: 24px 16px 48px; background: var(--bg); color: var(--ink); font-family: "Hiragino Maru Gothic ProN", system-ui, sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p { margin: 0 0 24px; color: var(--ink-2); font-size: 13px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-bottom: 20px; }
+  h2 { font-size: 16px; margin: 0 0 4px; }
+  h2 span { font-size: 12px; color: var(--ink-2); font-weight: 500; margin-left: 8px; }
+  .concept { font-size: 13px; color: var(--ink-2); margin: 0 0 12px; }
+  .row { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+  figure { margin: 0; text-align: center; }
+  figure img { width: 100%; max-width: 180px; height: auto; }
+  figcaption { font-size: 12px; color: var(--ink-2); }
+  .ref { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+  .ref figure { width: 180px; }
+  .ref figure.sketch img { background: #FFFFFF; border-radius: 12px; }
+  .small { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-end; margin-top: 16px; }
+  .small figure img { max-width: none; }
+  .small img.px32 { width: 32px; height: 32px; }
+  .small img.px16 { width: 16px; height: 16px; }
+  .small .light, .small .dark { padding: 12px 16px; border-radius: 10px; display: flex; gap: 16px; align-items: flex-end; }
+  .small .light { background: #E9EDF2; }
+  .small .dark { background: #20242B; }
+  .small .light figcaption { color: #56708D; }
+  .small .dark figcaption { color: #9FB4CC; }
+</style>
+</head>
+<body>
+<h1>character-room アプリアイコン</h1>
+<p>候補 A を採用した（assets/icon/AppIcon.icon）。B と C は採用しなかった候補。ictool（Icon Composer 同梱）で書き出した見え方。大きい画像は 1024px を縮めて表示し、小さい画像は 16pt@2x（32px）と 16pt（16px）を実寸で表示している。</p>
+
+<section>
+  <h2>ラフとの見比べ</h2>
+  <p class="concept">左がオーナーのラフ（sketch-20261215.png）。</p>
+  <div class="ref">
+    <figure class="sketch"><img src="sketch-20261215.png" alt=""><figcaption>ラフ</figcaption></figure>
+    <figure><img src="a-sketch-Default.png" alt=""><figcaption>A ラフに忠実（採用）</figcaption></figure>
+    <figure><img src="b-talk-Default.png" alt=""><figcaption>B 喋る</figcaption></figure>
+    <figure><img src="c-window-Default.png" alt=""><figcaption>C 窓辺</figcaption></figure>
+  </div>
+</section>
+
+<section>
+  <h2>A ラフに忠実（採用）<span>assets/icon/AppIcon.icon</span></h2>
+  <p class="concept">ラフの形をそのまま枠いっぱいに広げた。水色の丸い体、白い縦長の目、右下に続く濃い青の楕円 2 つ。</p>
+  <div class="row">
+    <figure><img src="a-sketch-Default.png" alt=""><figcaption>Default</figcaption></figure>
+    <figure><img src="a-sketch-Dark.png" alt=""><figcaption>Dark</figcaption></figure>
+    <figure><img src="a-sketch-TintedLight.png" alt=""><figcaption>TintedLight</figcaption></figure>
+    <figure><img src="a-sketch-TintedDark.png" alt=""><figcaption>TintedDark</figcaption></figure>
+    <figure><img src="a-sketch-ClearLight.png" alt=""><figcaption>ClearLight</figcaption></figure>
+    <figure><img src="a-sketch-ClearDark.png" alt=""><figcaption>ClearDark</figcaption></figure>
+  </div>
+  <div class="small">
+    <div class="light">
+      <figure><img class="px32" src="a-sketch-Default-16pt@2x.png" alt=""><figcaption>Default 32px</figcaption></figure>
+      <figure><img class="px16" src="a-sketch-Default-16pt.png" alt=""><figcaption>16px</figcaption></figure>
+    </div>
+    <div class="dark">
+      <figure><img class="px32" src="a-sketch-Dark-16pt@2x.png" alt=""><figcaption>Dark 32px</figcaption></figure>
+      <figure><img class="px16" src="a-sketch-Dark-16pt.png" alt=""><figcaption>16px</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>B 喋る<span>b-talk.icon</span></h2>
+  <p class="concept">体そのものを吹き出しにした。青い地に白い体、尖った尾、青い目と小さく開いた口で「喋るキャラクター」を前に出す。</p>
+  <div class="row">
+    <figure><img src="b-talk-Default.png" alt=""><figcaption>Default</figcaption></figure>
+    <figure><img src="b-talk-Dark.png" alt=""><figcaption>Dark</figcaption></figure>
+    <figure><img src="b-talk-TintedLight.png" alt=""><figcaption>TintedLight</figcaption></figure>
+    <figure><img src="b-talk-TintedDark.png" alt=""><figcaption>TintedDark</figcaption></figure>
+    <figure><img src="b-talk-ClearLight.png" alt=""><figcaption>ClearLight</figcaption></figure>
+    <figure><img src="b-talk-ClearDark.png" alt=""><figcaption>ClearDark</figcaption></figure>
+  </div>
+  <div class="small">
+    <div class="light">
+      <figure><img class="px32" src="b-talk-Default-16pt@2x.png" alt=""><figcaption>Default 32px</figcaption></figure>
+      <figure><img class="px16" src="b-talk-Default-16pt.png" alt=""><figcaption>16px</figcaption></figure>
+    </div>
+    <div class="dark">
+      <figure><img class="px32" src="b-talk-Dark-16pt@2x.png" alt=""><figcaption>Dark 32px</figcaption></figure>
+      <figure><img class="px16" src="b-talk-Dark-16pt.png" alt=""><figcaption>16px</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>C 窓辺<span>c-window.icon</span></h2>
+  <p class="concept">夜の部屋の、明かりのついた窓からキャラクターが顔を出す。「部屋に住んでいる」ことを描き、楕円 2 つは窓の中に浮かせた。</p>
+  <div class="row">
+    <figure><img src="c-window-Default.png" alt=""><figcaption>Default</figcaption></figure>
+    <figure><img src="c-window-Dark.png" alt=""><figcaption>Dark</figcaption></figure>
+    <figure><img src="c-window-TintedLight.png" alt=""><figcaption>TintedLight</figcaption></figure>
+    <figure><img src="c-window-TintedDark.png" alt=""><figcaption>TintedDark</figcaption></figure>
+    <figure><img src="c-window-ClearLight.png" alt=""><figcaption>ClearLight</figcaption></figure>
+    <figure><img src="c-window-ClearDark.png" alt=""><figcaption>ClearDark</figcaption></figure>
+  </div>
+  <div class="small">
+    <div class="light">
+      <figure><img class="px32" src="c-window-Default-16pt@2x.png" alt=""><figcaption>Default 32px</figcaption></figure>
+      <figure><img class="px16" src="c-window-Default-16pt.png" alt=""><figcaption>16px</figcaption></figure>
+    </div>
+    <div class="dark">
+      <figure><img class="px32" src="c-window-Dark-16pt@2x.png" alt=""><figcaption>Dark 32px</figcaption></figure>
+      <figure><img class="px16" src="c-window-Dark-16pt.png" alt=""><figcaption>16px</figcaption></figure>
+    </div>
+  </div>
+</section>
+</body>
+</html>

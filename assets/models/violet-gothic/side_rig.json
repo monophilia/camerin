@@ -1,0 +1,369 @@
+{
+  "schema": 2,
+  "canvasWidth": 640,
+  "canvasHeight": 1280,
+  "floorY": 1210,
+  "bodyHeight": 1157,
+  "hipsPivot": [
+    316,
+    664
+  ],
+  "kneePivot": [
+    311,
+    873
+  ],
+  "shoulderPivot": [
+    282,
+    326
+  ],
+  "neckPivot": [
+    321,
+    271
+  ],
+  "headPivot": [
+    331,
+    226
+  ],
+  "parts": [
+    {
+      "id": "side_arm_far",
+      "image": "side_arm.png",
+      "role": "arm_far",
+      "zIndex": 1,
+      "bounds": {
+        "x": 231,
+        "y": 279,
+        "w": 98,
+        "h": 453
+      },
+      "pivot": [
+        282,
+        326
+      ],
+      "meshCols": 6,
+      "meshRows": 12,
+      "shade": 0.84
+    },
+    {
+      "id": "side_shin_far",
+      "image": "side_shin_boot.png",
+      "role": "shin_far",
+      "zIndex": 2,
+      "bounds": {
+        "x": 256,
+        "y": 838,
+        "w": 150,
+        "h": 374
+      },
+      "pivot": [
+        311,
+        873
+      ],
+      "meshCols": 6,
+      "meshRows": 12,
+      "shade": 0.84
+    },
+    {
+      "id": "side_thigh_far",
+      "image": "side_thigh.png",
+      "role": "thigh_far",
+      "zIndex": 3,
+      "bounds": {
+        "x": 254,
+        "y": 609,
+        "w": 123,
+        "h": 299
+      },
+      "pivot": [
+        316,
+        664
+      ],
+      "meshCols": 6,
+      "meshRows": 10,
+      "shade": 0.84
+    },
+    {
+      "id": "side_shin_near",
+      "image": "side_shin_boot.png",
+      "role": "shin_near",
+      "zIndex": 4,
+      "bounds": {
+        "x": 256,
+        "y": 838,
+        "w": 150,
+        "h": 374
+      },
+      "pivot": [
+        311,
+        873
+      ],
+      "meshCols": 6,
+      "meshRows": 12,
+      "shade": 1
+    },
+    {
+      "id": "side_thigh_near",
+      "image": "side_thigh.png",
+      "role": "thigh_near",
+      "zIndex": 5,
+      "bounds": {
+        "x": 254,
+        "y": 609,
+        "w": 123,
+        "h": 299
+      },
+      "pivot": [
+        316,
+        664
+      ],
+      "meshCols": 6,
+      "meshRows": 10,
+      "shade": 1
+    },
+    {
+      "id": "side_garter",
+      "image": "side_garter.png",
+      "role": "garter",
+      "zIndex": 6,
+      "bounds": {
+        "x": 258,
+        "y": 711,
+        "w": 115,
+        "h": 22
+      },
+      "pivot": [
+        316,
+        664
+      ],
+      "meshCols": 6,
+      "meshRows": 4,
+      "shade": 1,
+      "leftOnly": true
+    },
+    {
+      "id": "side_skirt",
+      "image": "side_skirt.png",
+      "role": "skirt",
+      "zIndex": 7,
+      "bounds": {
+        "x": 156,
+        "y": 485,
+        "w": 328,
+        "h": 314
+      },
+      "pivot": [
+        316,
+        664
+      ],
+      "meshCols": 10,
+      "meshRows": 12,
+      "shade": 1
+    },
+    {
+      "id": "side_hip_chain",
+      "image": "side_hip_chain.png",
+      "role": "hip_chain",
+      "zIndex": 8,
+      "bounds": {
+        "x": 235,
+        "y": 493,
+        "w": 124,
+        "h": 112
+      },
+      "pivot": [
+        316,
+        664
+      ],
+      "meshCols": 8,
+      "meshRows": 8,
+      "shade": 1,
+      "leftOnly": true
+    },
+    {
+      "id": "side_head_face",
+      "image": "side_head_face.png",
+      "role": "head_face",
+      "zIndex": 9,
+      "bounds": {
+        "x": 249,
+        "y": 73,
+        "w": 157,
+        "h": 212
+      },
+      "pivot": [
+        331,
+        226
+      ],
+      "meshCols": 8,
+      "meshRows": 10,
+      "shade": 1
+    },
+    {
+      "id": "side_eye_open",
+      "image": "side_eye_open.png",
+      "role": "eye_open",
+      "zIndex": 10,
+      "bounds": {
+        "x": 343,
+        "y": 158,
+        "w": 41,
+        "h": 33
+      },
+      "pivot": [
+        364,
+        175
+      ],
+      "meshCols": 4,
+      "meshRows": 4,
+      "shade": 1
+    },
+    {
+      "id": "side_eye_closed",
+      "image": "side_eye_closed.png",
+      "role": "eye_closed",
+      "zIndex": 11,
+      "bounds": {
+        "x": 342,
+        "y": 171,
+        "w": 45,
+        "h": 13
+      },
+      "pivot": [
+        364,
+        175
+      ],
+      "meshCols": 4,
+      "meshRows": 4,
+      "shade": 1
+    },
+    {
+      "id": "side_mouth_open",
+      "image": "side_mouth_open.png",
+      "role": "mouth_open",
+      "zIndex": 12,
+      "bounds": {
+        "x": 375,
+        "y": 212,
+        "w": 15,
+        "h": 10
+      },
+      "pivot": [
+        382,
+        217
+      ],
+      "meshCols": 4,
+      "meshRows": 4,
+      "shade": 1
+    },
+    {
+      "id": "side_torso",
+      "image": "side_torso.png",
+      "role": "torso",
+      "zIndex": 13,
+      "bounds": {
+        "x": 253,
+        "y": 239,
+        "w": 176,
+        "h": 318
+      },
+      "pivot": [
+        316,
+        664
+      ],
+      "meshCols": 8,
+      "meshRows": 10,
+      "shade": 1
+    },
+    {
+      "id": "side_arm_near",
+      "image": "side_arm.png",
+      "role": "arm_near",
+      "zIndex": 14,
+      "bounds": {
+        "x": 231,
+        "y": 279,
+        "w": 98,
+        "h": 453
+      },
+      "pivot": [
+        282,
+        326
+      ],
+      "meshCols": 6,
+      "meshRows": 12,
+      "shade": 1
+    },
+    {
+      "id": "side_hair_back",
+      "image": "side_hair_back.png",
+      "role": "hair_back",
+      "zIndex": 15,
+      "bounds": {
+        "x": 200,
+        "y": 53,
+        "w": 173,
+        "h": 209
+      },
+      "pivot": [
+        287,
+        65
+      ],
+      "meshCols": 10,
+      "meshRows": 12,
+      "shade": 1,
+      "bend": {
+        "swayGain": 11.5,
+        "velGain": 19,
+        "pow": 1.45
+      }
+    },
+    {
+      "id": "side_hair_side",
+      "image": "side_hair_side.png",
+      "role": "hair_side",
+      "zIndex": 16,
+      "bounds": {
+        "x": 304,
+        "y": 62,
+        "w": 66,
+        "h": 197
+      },
+      "pivot": [
+        337,
+        74
+      ],
+      "meshCols": 8,
+      "meshRows": 12,
+      "shade": 1,
+      "bend": {
+        "swayGain": 9.5,
+        "velGain": 14,
+        "pow": 1.45
+      }
+    },
+    {
+      "id": "side_hair_bangs",
+      "image": "side_hair_bangs.png",
+      "role": "hair_bangs",
+      "zIndex": 17,
+      "bounds": {
+        "x": 304,
+        "y": 59,
+        "w": 115,
+        "h": 163
+      },
+      "pivot": [
+        362,
+        71
+      ],
+      "meshCols": 8,
+      "meshRows": 12,
+      "shade": 1,
+      "bend": {
+        "swayGain": 5.2,
+        "velGain": 7.5,
+        "pow": 1.35
+      }
+    }
+  ]
+}

@@ -1,0 +1,687 @@
+import { EMPTY_STORE, HUD_LAYOUT, LAUNCHER_ITEMS, STAGE_STATE, UI_ATTRIBUTE, UI_MARKS, UI_MESSAGES } from "../../contract/types";
+import type {
+  AudioPort,
+  IpcFailure,
+  McpInfo,
+  OrcaLinkState,
+  PanelId,
+  PlaceCandidate,
+  PostalFailure,
+  PresenceMode,
+  PresenceNotice,
+  PreloadApi,
+  Result,
+  Settings,
+  SettingsTabId,
+  SpeechPayload,
+  SpeechTrigger,
+  StageBootFailure,
+  StageHandles,
+  StageModelSource,
+  StoreData,
+  StoreFailure,
+  StoreMutation,
+  TtsInstallStatus,
+} from "../../contract/types";
+import { APP_DISPLAY_NAME } from "../../shared/app-identity";
+import { sameModel } from "../../shared/model/active";
+import { normalizePostal } from "../../shared/postal";
+import { createChatBar } from "../hud/chat-bar";
+import { createItemStack } from "../hud/item-stack";
+import { createLauncher } from "../hud/launcher";
+import { refreshTtsInstall, renderLocalPanel, settlePostal, syncSettingsPanel, VOICE_ENABLED_FIELD } from "../hud/panels-local";
+import type { LocalPanelActions, LocalPanelContent, PostalSearch, VoiceTestState } from "../hud/panels-local";
+import { renderOrcaPanel } from "../hud/panels-orca";
+import type { OrcaPanelActions } from "../hud/panels-orca";
+import { parseFeed } from "../hud/rss";
+import { createHudShell } from "../hud/shell";
+import { createWeatherWidget } from "../hud/weather-widget";
+import { createCharacterRuntime } from "./character-runtime";
+import type { CharacterRuntime } from "./character-runtime";
+import { createModelSession } from "./model-session";
+import { capturePanelState, restorePanelState, withoutDrafts } from "./panel-state";
+import type { PanelState } from "./panel-state";
+import { createWeatherSession } from "./weather-session";
+
+export type BootDeps = {
+  readonly api: PreloadApi;
+  readonly canvas: HTMLElement;
+  readonly hudRoot: HTMLElement;
+  readonly audio: AudioPort;
+  readonly rng: () => number;
+  readonly clock: () => Date;
+  readonly timers: { set(callback: () => void, ms: number): number; clear(handle: number): void };
+  bootStage(model: StageModelSource): Promise<Result<StageHandles, StageBootFailure>>;
+  readonly setBackground: (url: string) => void;
+};
+
+const NO_MCP: McpInfo = { state: "disabled", url: "", token: "" };
+
+const TTS_UNREAD: TtsInstallStatus = { phase: "absent", receivedBytes: 0, totalBytes: 0, failure: null, installedPaths: null };
+
+const LABELS = {
+  orcaMissing: "Orca.app が見つかりませんでした。設定でパスを確かめてください。",
+  storeFailed: "保存できませんでした。",
+} as const;
+
+const POSTAL_IDLE: PostalSearch = { phase: "idle" };
+const POSTAL_SEARCHING: PostalSearch = { phase: "searching" };
+const POSTAL_LOOKUP_THREW: Result<readonly PlaceCandidate[], PostalFailure> = { ok: false, code: "postal-network" };
+const VOICE_TEST_IDLE: VoiceTestState = { phase: "idle" };
+const VOICE_TEST_RUNNING: VoiceTestState = { phase: "running" };
+const VOICE_TEST_UNAVAILABLE: VoiceTestState = { phase: "unavailable" };
+
+const isOrcaPanel = (panel: PanelId): boolean => LAUNCHER_ITEMS[panel].group === "orca";
+
+const unreadNotices = (store: StoreData): number => store.orca.notices.filter((notice) => !notice.read).length;
+
+const mcpSettingsChanged = (before: StoreData, after: StoreData): boolean =>
+  before.settings.mcp.enabled !== after.settings.mcp.enabled || before.settings.mcp.port !== after.settings.mcp.port;
+
+const showAppTitle = (doc: Document): void => {
+  const element = doc.head.querySelector("title") ?? doc.head.appendChild(doc.createElement("title"));
+  element.replaceChildren(doc.createTextNode(APP_DISPLAY_NAME));
+};
+
+export const bootRenderer = async (deps: BootDeps): Promise<void> => {
+  const { api } = deps;
+  showAppTitle(deps.hudRoot.ownerDocument);
+  const store: { current: StoreData } = { current: EMPTY_STORE };
+  const link: { current: OrcaLinkState } = { current: "disconnected" };
+  const mcp: { current: McpInfo } = { current: NO_MCP };
+  const selectedChat: { current: string | null } = { current: null };
+  const watchedChat: { current: string | null } = { current: null };
+  const ttsInstall: { current: TtsInstallStatus } = { current: TTS_UNREAD };
+  const ttsConsent = { current: false };
+  const postal: { current: PostalSearch } = { current: POSTAL_IDLE };
+  const postalTicket = { current: 0 };
+  const settingsTab: { current: SettingsTabId } = { current: "weather" };
+  const voiceTest: { current: VoiceTestState } = { current: VOICE_TEST_IDLE };
+  const voiceTestTicket = { current: 0 };
+  const character: { current: CharacterRuntime | null } = { current: null };
+  const openTicket = { current: 0 };
+  const redrawTicket = { current: 0 };
+  const staleDrafts: { current: ReadonlySet<string> } = { current: new Set() };
+  const composing: { current: HTMLElement | null } = { current: null };
+  const redrawDeferred = { current: false };
+  const stage: { current: StageHandles | null } = { current: null };
+  const bottomInset = { current: 0 };
+  const stackHeight = { current: 0 };
+  const chatBarObserved = { current: false };
+  const presenceMode: { current: PresenceMode } = { current: "hidden" };
+  const hudReady = { current: false };
+  const live = { current: false };
+  const earlyPushes: { current: readonly SpeechPayload[] } = { current: [] };
+  const pendingModelNotice: { current: string | null } = { current: null };
+  const modelNoticeCount = { current: 0 };
+  const inFlight = new Map<string, Promise<boolean>>();
+
+  const shell = createHudShell(deps.hudRoot, deps.clock);
+  const syncWidth = (): void => shell.setWidth(window.innerWidth);
+  syncWidth();
+  window.addEventListener("resize", syncWidth);
+
+  const requestSpeech = (trigger: SpeechTrigger): void => {
+    character.current?.requestSpeech(trigger);
+  };
+
+  const announce = (text: string): void => {
+    const runtime = character.current;
+    if (runtime === null) {
+      shell.setBubble(text, false);
+      return;
+    }
+    runtime.announce(text);
+  };
+
+  const pushModelNotice = (): void => {
+    const runtime = character.current;
+    const text = pendingModelNotice.current;
+    if (runtime === null || text === null || presenceMode.current === "hidden") return;
+    pendingModelNotice.current = null;
+    modelNoticeCount.current += 1;
+    runtime.pushSpeech({
+      utteranceId: `model-notice:${modelNoticeCount.current}`,
+      text,
+      expression: "neutral",
+      origin: "fixed",
+      wav: null,
+      timeline: null,
+      voiceStatus: "muted",
+    });
+  };
+
+  const notifyModel = (text: string): void => {
+    if (live.current && presenceMode.current !== "hidden") {
+      announce(text);
+      return;
+    }
+    pendingModelNotice.current = text;
+  };
+
+  const mountRuntime = (handles: StageHandles | null): CharacterRuntime => {
+    const runtime = createCharacterRuntime(handles, {
+      canvas: deps.canvas,
+      audio: deps.audio,
+      rng: deps.rng,
+      bubble: (text, speaking) => shell.setBubble(text, speaking),
+      volume: () => store.current.settings.voice.volume,
+      fetchSpeech,
+    });
+    character.current = runtime;
+    return runtime;
+  };
+
+  const loadModelSource = async (source: StageModelSource): Promise<boolean> => {
+    const running = stage.current;
+    if (running !== null) return (await running.loadModel(source)).ok;
+    const booted = await deps.bootStage(source);
+    if (!booted.ok) return false;
+    stage.current = booted.value;
+    booted.value.setFraming(store.current.settings.display.framing);
+    booted.value.setBottomInset(bottomInset.current);
+    mountRuntime(booted.value);
+    return true;
+  };
+
+  const send = async (mutation: StoreMutation): Promise<Result<StoreData, StoreFailure | IpcFailure>> => {
+    const reply = await api.storeMutate(mutation);
+    if (!reply.ok && reply.code === "store-io") announce(LABELS.storeFailed);
+    return reply;
+  };
+
+  const mutate = (mutation: StoreMutation): void => {
+    void send(mutation);
+  };
+
+  const delivered = async (request: Promise<{ readonly ok: boolean }>, failure: string): Promise<boolean> => {
+    const accepted = await request.then(
+      (reply) => reply.ok,
+      () => false,
+    );
+    if (!accepted) announce(failure);
+    return accepted;
+  };
+
+  const deliveredOnce = (key: string, request: () => Promise<{ readonly ok: boolean }>, failure: string): Promise<boolean> => {
+    const running = inFlight.get(key);
+    if (running !== undefined) return running;
+    const started = delivered(request(), failure).finally(() => {
+      inFlight.delete(key);
+    });
+    inFlight.set(key, started);
+    return started;
+  };
+
+  const fetchSpeech = async (trigger: SpeechTrigger): Promise<SpeechPayload | null> => {
+    try {
+      const reply = await api.speechRequest(trigger);
+      return reply.ok ? reply.value : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const loadMcp = async (): Promise<void> => {
+    try {
+      mcp.current = await api.mcpInfo();
+    } catch {
+      mcp.current = NO_MCP;
+    }
+  };
+
+  const loadTtsInstall = async (): Promise<void> => {
+    try {
+      const reply = await api.ttsInstallStatus();
+      if (reply.ok) ttsInstall.current = reply.value;
+    } catch {
+      return;
+    }
+  };
+
+  const refreshNews = async (): Promise<void> => {
+    try {
+      const feeds = await api.newsRaw();
+      const items = feeds.ok ? feeds.value.flatMap((feed) => parseFeed(feed)) : [];
+      if (items.length > 0) mutate({ op: "news.ingest-rss", items });
+    } catch {
+      return;
+    }
+  };
+
+  const openOrca = async (): Promise<void> => {
+    try {
+      const reply = await api.orcaOpen();
+      if (!reply.ok) announce(LABELS.orcaMissing);
+    } catch {
+      return;
+    }
+  };
+
+  const prepare = (panel: PanelId): Promise<void> => {
+    if (panel === "settings") return loadMcp();
+    return Promise.resolve();
+  };
+
+  const panelFrame = (): HTMLElement | null =>
+    deps.hudRoot.querySelector<HTMLElement>(`[${UI_ATTRIBUTE}="${UI_MARKS.panel}"]`);
+
+  const syncWatch = (): void => {
+    const wanted = shell.openedPanel() === "chat" ? selectedChat.current : null;
+    if (wanted === watchedChat.current) return;
+    watchedChat.current = wanted;
+    void api.orcaWatchChat({ chatId: wanted }).catch(() => undefined);
+  };
+  shell.onPanelClosed(syncWatch);
+
+  const localActions: LocalPanelActions = {
+    mutate,
+    sendTodo: (request) =>
+      deliveredOnce(`todo:${request.todoId}`, () => api.orcaSendTodo(request), UI_MESSAGES.todoSendFailed),
+    requestSpeech,
+    regenerateToken: async () => {
+      const renewed = await api.mcpRegenerateToken();
+      mcp.current = renewed;
+      return renewed;
+    },
+    copyText: (text) => {
+      void navigator.clipboard.writeText(text);
+    },
+    hideWindow: () => {
+      void api.windowHide();
+    },
+    lookupPostal: (input) => {
+      void lookupPostal(input);
+    },
+    savePlace: (weather) => {
+      void savePlace(weather);
+    },
+    ttsInstallStart: () => {
+      void api.ttsInstallStart().catch(() => undefined);
+    },
+    ttsInstallCancel: () => {
+      void api.ttsInstallCancel().catch(() => undefined);
+    },
+    ttsInstallRemove: () => {
+      void api.ttsInstallRemove().catch(() => undefined);
+    },
+    setTtsConsent: (consent) => {
+      ttsConsent.current = consent;
+    },
+    selectModel: (model) => {
+      mutate({
+        op: "settings.update",
+        settings: { ...store.current.settings, display: { ...store.current.settings.display, model } },
+      });
+    },
+    reloadModels: () => {
+      void session.apply(store.current.settings.display.model, true);
+    },
+    openModelFolder: () => {
+      void delivered(api.modelOpenFolder(), UI_MESSAGES.modelFolderFailed);
+    },
+    selectSettingsTab: (tab) => {
+      settingsTab.current = tab;
+    },
+    testVoice: (voice) => {
+      void testVoice(voice);
+    },
+  };
+
+  const orcaActions: OrcaPanelActions = {
+    mutate,
+    openOrca: () => {
+      void openOrca();
+    },
+    selectChat: (chatId) => {
+      selectedChat.current = chatId;
+      refreshChatBar();
+      syncWatch();
+      redrawOpenPanel();
+    },
+  };
+
+  const contentOf = (panel: PanelId): LocalPanelContent =>
+    isOrcaPanel(panel)
+      ? { heading: null, body: renderOrcaPanel(panel, { store: store.current, selectedChatId: selectedChat.current }, orcaActions) }
+      : renderLocalPanel(
+          panel,
+          {
+            store: store.current,
+            now: deps.clock(),
+            mcp: mcp.current,
+            link: link.current,
+            ttsInstall: ttsInstall.current,
+            ttsConsent: ttsConsent.current,
+            postal: postal.current,
+            models: { catalog: session.catalog(), active: session.active(), reloading: session.reloading() },
+            settingsTab: settingsTab.current,
+            voiceTest: voiceTest.current,
+          },
+          localActions,
+        );
+
+  const isComposing = (): boolean => {
+    const field = composing.current;
+    return field !== null && field.isConnected && panelFrame()?.contains(field) === true;
+  };
+
+  const draw = (panel: PanelId, kept: PanelState | null): void => {
+    redrawDeferred.current = false;
+    staleDrafts.current = new Set();
+    const content = contentOf(panel);
+    shell.openPanel(panel, content.body, content.heading);
+    const frame = panelFrame();
+    if (kept !== null && frame !== null) restorePanelState(frame, kept);
+    if (panel === "settings" && frame !== null) syncSettingsPanel(frame);
+    syncWatch();
+  };
+
+  const redrawOpenPanel = (): void => {
+    const panel = shell.openedPanel();
+    if (panel === null) return;
+    const frame = panelFrame();
+    draw(panel, frame === null ? null : withoutDrafts(capturePanelState(frame), staleDrafts.current));
+  };
+
+  const redrawForStore = async (refetchMcp: boolean): Promise<void> => {
+    const panel = shell.openedPanel();
+    if (panel === null) return;
+    redrawTicket.current += 1;
+    const mine = redrawTicket.current;
+    if (panel === "settings" && refetchMcp) await loadMcp();
+    if (mine !== redrawTicket.current || shell.openedPanel() !== panel) return;
+    if (isComposing()) {
+      redrawDeferred.current = true;
+      return;
+    }
+    redrawOpenPanel();
+  };
+
+  const redrawSettings = (): void => {
+    if (shell.openedPanel() === "settings") void redrawForStore(false);
+  };
+
+  const showPostal = (next: PostalSearch): void => {
+    postal.current = next;
+    redrawSettings();
+  };
+
+  const resetPostal = (): void => {
+    postalTicket.current += 1;
+    postal.current = POSTAL_IDLE;
+  };
+
+  const savePlace = async (weather: Settings["weather"]): Promise<void> => {
+    const reply = await send({ op: "settings.update", settings: { ...store.current.settings, weather } });
+    if (!reply.ok) return;
+    resetPostal();
+    redrawSettings();
+  };
+
+  const resetVoiceTest = (): void => {
+    voiceTestTicket.current += 1;
+    voiceTest.current = VOICE_TEST_IDLE;
+  };
+
+  const playedOutcome = (payload: SpeechPayload, engine: Settings["voice"]["engine"]): VoiceTestState => {
+    const runtime = character.current;
+    if (runtime === null) return VOICE_TEST_UNAVAILABLE;
+    runtime.playSpeech(payload);
+    return { phase: "played", engine };
+  };
+
+  const voiceTestOutcome = (payload: SpeechPayload | null, engine: Settings["voice"]["engine"]): VoiceTestState => {
+    if (payload === null) return VOICE_TEST_UNAVAILABLE;
+    switch (payload.voiceStatus) {
+      case "audio":
+        return playedOutcome(payload, engine);
+      case "muted":
+        return { phase: "muted" };
+      case "unavailable":
+        return VOICE_TEST_UNAVAILABLE;
+    }
+  };
+
+  const testVoice = async (voice: Settings["voice"]): Promise<void> => {
+    voiceTestTicket.current += 1;
+    const mine = voiceTestTicket.current;
+    const settle = (next: VoiceTestState): void => {
+      if (mine !== voiceTestTicket.current) return;
+      voiceTest.current = next;
+      redrawSettings();
+    };
+    settle(VOICE_TEST_RUNNING);
+    const saved = await send({ op: "settings.update", settings: { ...store.current.settings, voice } }).then(
+      (reply) => reply.ok,
+      () => false,
+    );
+    if (!saved) {
+      settle({ phase: "save-failed" });
+      return;
+    }
+    const payload = await fetchSpeech({ kind: "voice-test" });
+    if (mine !== voiceTestTicket.current) return;
+    settle(voiceTestOutcome(payload, voice.engine));
+  };
+
+  const toggleVoice = (): void => {
+    const settings = store.current.settings;
+    void send({ op: "settings.update", settings: { ...settings, voice: { ...settings.voice, enabled: !settings.voice.enabled } } }).catch(() => undefined);
+  };
+
+  const lookupPostal = async (input: string): Promise<void> => {
+    postalTicket.current += 1;
+    const mine = postalTicket.current;
+    const normalized = normalizePostal(input);
+    if (!normalized.ok) {
+      showPostal({ phase: "failed", code: normalized.code });
+      return;
+    }
+    showPostal(POSTAL_SEARCHING);
+    const result = await api.placeLookupPostal({ postal: normalized.value }).catch(() => POSTAL_LOOKUP_THREW);
+    if (mine !== postalTicket.current) return;
+    const outcome = settlePostal(result);
+    showPostal(outcome.search);
+    if (outcome.save !== null) void savePlace(outcome.save);
+  };
+
+  const canOpen = (panel: PanelId): boolean => !isOrcaPanel(panel) || link.current === "connected";
+
+  const openFromLauncher = async (panel: PanelId): Promise<void> => {
+    if (!canOpen(panel)) return;
+    openTicket.current += 1;
+    const mine = openTicket.current;
+    if (shell.openedPanel() === panel) {
+      shell.closePanel();
+      return;
+    }
+    await prepare(panel);
+    if (mine !== openTicket.current || !canOpen(panel)) return;
+    widget.closePopover();
+    ttsConsent.current = false;
+    resetPostal();
+    resetVoiceTest();
+    draw(panel, null);
+    if (panel === "notices" && unreadNotices(store.current) > 0) mutate({ op: "notice.read-all" });
+    requestSpeech({ kind: "panel-open", panel });
+    if (panel === "news") await refreshNews();
+  };
+
+  deps.hudRoot.addEventListener("compositionstart", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLElement) || panelFrame()?.contains(target) !== true) return;
+    composing.current = target;
+  });
+
+  deps.hudRoot.addEventListener("compositionend", () => {
+    composing.current = null;
+    if (!redrawDeferred.current) return;
+    redrawDeferred.current = false;
+    void redrawForStore(false);
+  });
+
+  const applyInsets = (): void => {
+    const bar = chatBar.height();
+    const barInset = bar > 0 ? bar + HUD_LAYOUT.chatBar.bottomPx + HUD_LAYOUT.chatBar.gapPx : 0;
+    const lift = stackHeight.current > 0 ? barInset + stackHeight.current : 0;
+    const root = deps.hudRoot.ownerDocument.documentElement.style;
+    root.setProperty("--bar-inset", `${barInset}px`);
+    root.setProperty("--fab-lift", `${lift}px`);
+    bottomInset.current = barInset + stackHeight.current;
+    stage.current?.setBottomInset(bottomInset.current);
+  };
+
+  const barResize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => applyInsets());
+
+  const refreshChatBar = (): void => {
+    chatBar.update({ connected: link.current === "connected", chats: store.current.orca.chats, selectedChatId: selectedChat.current });
+    const bar = deps.hudRoot.querySelector(`[${UI_ATTRIBUTE}="${UI_MARKS.chatBar}"]`);
+    if (bar !== null && !chatBarObserved.current) {
+      barResize?.observe(bar);
+      chatBarObserved.current = true;
+    }
+    applyInsets();
+  };
+
+  const applyStore = (next: StoreData): void => {
+    const previous = store.current;
+    store.current = next;
+    const before = previous.settings.voice;
+    const after = next.settings.voice;
+    const stale = [...(before.engine === after.engine ? [] : [UI_MARKS.ttsEngineSelect]), ...(before.enabled === after.enabled ? [] : [VOICE_ENABLED_FIELD])];
+    staleDrafts.current = stale.length === 0 ? staleDrafts.current : new Set([...staleDrafts.current, ...stale]);
+    shell.setVoiceEnabled(after.enabled);
+    if (before.enabled && !after.enabled) character.current?.stopSpeech();
+    weatherSession.setPlace(next.settings.weather);
+    stage.current?.setFraming(next.settings.display.framing);
+    if (!sameModel(previous.settings.display.model, next.settings.display.model)) {
+      void session.apply(next.settings.display.model, false);
+    }
+    refreshChatBar();
+    itemStack.render(next.orca, link.current);
+    launcher.setBadge(unreadNotices(next));
+    void redrawForStore(mcpSettingsChanged(previous, next));
+  };
+
+  const applyLink = (state: OrcaLinkState): void => {
+    link.current = state;
+    if (state === "disconnected") selectedChat.current = null;
+    launcher.setLink(state);
+    refreshChatBar();
+    itemStack.render(store.current.orca, state);
+    const opened = shell.openedPanel();
+    if (state === "disconnected" && opened !== null && isOrcaPanel(opened)) shell.closePanel();
+    if (opened === "todo") void redrawForStore(false);
+    syncWatch();
+  };
+
+  const syncWeatherVisibility = (): void => {
+    weatherSession.setVisible(presenceMode.current !== "hidden" && deps.hudRoot.ownerDocument.visibilityState === "visible");
+  };
+
+  const applyPresence = (notice: PresenceNotice): void => {
+    presenceMode.current = notice.mode;
+    character.current?.applyPresence(notice);
+    pushModelNotice();
+    syncWeatherVisibility();
+  };
+
+  api.onLinkChanged((state) => {
+    if (live.current) applyLink(state);
+  });
+  api.onPresenceChanged((notice) => {
+    if (live.current) applyPresence(notice);
+  });
+  api.onStoreChanged((next) => {
+    if (hudReady.current) applyStore(next);
+  });
+  api.onSpeechPush((payload) => {
+    if (live.current) {
+      character.current?.pushSpeech(payload);
+      return;
+    }
+    earlyPushes.current = [...earlyPushes.current, payload];
+  });
+  api.onTtsInstallChanged((status) => {
+    ttsInstall.current = status;
+    const frame = panelFrame();
+    if (frame !== null && shell.openedPanel() === "settings") refreshTtsInstall(frame, status, ttsConsent.current, localActions);
+  });
+
+  const [snapshot] = await Promise.all([api.storeSnapshot(), loadTtsInstall()]);
+  store.current = snapshot;
+
+  const launcher = createLauncher(deps.hudRoot, {
+    onSelect: (panel) => {
+      void openFromLauncher(panel);
+    },
+    onOpen: () => widget.closePopover(),
+  });
+
+  const chatBar = createChatBar(deps.hudRoot, {
+    onSend: (chatId, text) => delivered(api.orcaSendChat({ chatId, text }), UI_MESSAGES.chatSendFailed),
+    onOpenChat: () => {
+      if (shell.openedPanel() !== "chat") void openFromLauncher("chat");
+    },
+  });
+
+  const itemStack = createItemStack(deps.hudRoot, {
+    answer: (questionId, selected, freeText) =>
+      deliveredOnce(`question:${questionId}`, () => api.orcaAnswer({ questionId, selected, freeText }), UI_MESSAGES.answerFailed),
+    openOrca: orcaActions.openOrca,
+    onHeight: (px) => {
+      stackHeight.current = px;
+      applyInsets();
+    },
+  });
+
+  const widget = createWeatherWidget(shell.weatherSlot, {
+    onRefresh: () => weatherSession.refresh(),
+    onRetry: () => weatherSession.retry(),
+    onPopoverOpen: () => {
+      launcher.close();
+      if (weatherSession.current().state !== "loading") requestSpeech({ kind: "weather-open" });
+    },
+  });
+  shell.onTodoToggle(() => {
+    void openFromLauncher("todo");
+  });
+  shell.onVoiceToggle(toggleVoice);
+
+  const weatherSession = createWeatherSession({
+    fetch: (refresh) => api.weatherGet(refresh),
+    now: () => deps.clock().getTime(),
+    setTimer: (callback, ms) => deps.timers.set(callback, ms),
+    clearTimer: (handle) => deps.timers.clear(handle),
+    onChange: (view) => widget.render(view),
+  });
+
+  const session = createModelSession({
+    listModels: () => api.modelList(),
+    load: loadModelSource,
+    setBackground: (url) => deps.setBackground(url),
+    notify: notifyModel,
+    onChange: redrawSettings,
+  });
+
+  deps.hudRoot.ownerDocument.addEventListener("visibilitychange", syncWeatherVisibility);
+  hudReady.current = true;
+  applyStore(store.current);
+
+  const started = await session.apply(store.current.settings.display.model, false);
+  const runtime = character.current ?? mountRuntime(null);
+  if (started === "failed") {
+    deps.canvas.setAttribute(STAGE_STATE.attribute, STAGE_STATE.failed);
+    shell.setBubble(UI_MESSAGES.sceneFailed, false);
+  }
+
+  const ready = await api.rendererReady();
+  applyLink(ready.link);
+  applyPresence(ready.presence);
+  runtime.start();
+  live.current = true;
+  pushModelNotice();
+  for (const payload of earlyPushes.current) runtime.pushSpeech(payload);
+  earlyPushes.current = [];
+};
