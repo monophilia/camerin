@@ -1639,18 +1639,13 @@ button:focus-visible {
     right: 20px;
     bottom: 86px;
     width: min(960px, calc(100vw - 40px));
-    height: min(640px, calc(100dvh - 86px - 84px));
+    height: min(640px, calc(100dvh - 86px - max(84px, 22vh + var(--bubble-gap))));
     max-height: none;
   }
 
   [data-split] .panel-body {
     min-height: 0;
     padding: 0;
-  }
-
-  [data-ui="bubble"]:has(~ [data-split]) {
-    z-index: 31;
-    pointer-events: none;
   }
 
   .split {

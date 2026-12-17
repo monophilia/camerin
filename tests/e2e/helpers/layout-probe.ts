@@ -28,6 +28,15 @@ export const rectsOf = (page: Page, selector: string): Promise<readonly Rect[]> 
 
 export const rectOf = async (page: Page, selector: string): Promise<Rect | null> => (await rectsOf(page, selector))[0] ?? null;
 
+export const lineCountOf = (page: Page, selector: string): Promise<number> =>
+  page.evaluate((query) => {
+    const element = document.querySelector(query);
+    if (element === null) return 0;
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    return new Set(Array.from(range.getClientRects(), (rect) => Math.round(rect.top))).size;
+  }, selector);
+
 export const overlaps = (a: Rect, b: Rect): boolean =>
   a.left < b.right - EPSILON_PX && b.left < a.right - EPSILON_PX && a.top < b.bottom - EPSILON_PX && b.top < a.bottom - EPSILON_PX;
 
