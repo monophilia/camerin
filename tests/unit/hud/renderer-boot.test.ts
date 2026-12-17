@@ -3084,6 +3084,20 @@ describe("renderer の組み立て: 接続のタブ", () => {
     expect({ mcpInfo: api.calls.mcpInfo, modelList: api.calls.modelList }).toEqual({ mcpInfo: 2, modelList: 2 });
   });
 
+  it("tw-connection-reread: 前のサーバーでも新しいサーバーでも選んだモデルが invalid の時、保存の後の open の読み直しで一覧を取り直しても、同じ problem と requested の組の modelFallback を出し直さない", async () => {
+    const store = withModel(EMPTY_STORE, BROKEN_REF);
+    const { api, advance, bubbles } = await boot({ store, savedConnection: { ok: true, value: REMOTE_CONNECTION } });
+    await advance(TELL_MS);
+    await openConnectionTab();
+    await advance(TELL_MS);
+    await submitConnection(NEXT_REMOTE);
+    api.emit.store(store);
+    api.emit.connection("open");
+    await sleep(20);
+    await advance(TELL_MS);
+    expect({ modelList: api.calls.modelList, announced: announcedIn(bubbles.shown()) }).toEqual({ modelList: 2, announced: [UI_MESSAGES.modelFallback] });
+  });
+
   it("tw-connection-reread: 保存の後、open の前に開いたニュースのパネルは、open で newsRaw を読み直す", async () => {
     const { api } = await boot({ savedConnection: { ok: true, value: REMOTE_CONNECTION } });
     await openConnectionTab();

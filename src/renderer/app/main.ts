@@ -793,7 +793,7 @@ export const bootRenderer = async (deps: BootDeps): Promise<void> => {
   const rereadAfterSave = async (): Promise<void> => {
     rereadOnOpen.current = false;
     void rereadOpenPanel();
-    await session.apply(store.current.settings.display.model, true);
+    await session.refresh(store.current.settings.display.model);
   };
 
   const applyOpen = (): Promise<void> => {
