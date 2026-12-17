@@ -44,12 +44,41 @@ pub const RELAY_ENV_KEYS: [&str; 8] = [
 
 type EnvPair = (OsString, OsString);
 
-#[derive(Default)]
-struct Inner {
+struct Slot<C> {
     started: bool,
-    child: Option<CommandChild>,
+    child: Option<C>,
     nonce: String,
 }
+
+impl<C> Default for Slot<C> {
+    fn default() -> Self {
+        Self {
+            started: false,
+            child: None,
+            nonce: String::new(),
+        }
+    }
+}
+
+impl<C> Slot<C> {
+    fn install(&mut self, child: C, nonce: &str) {
+        self.started = true;
+        self.child = Some(child);
+        nonce.clone_into(&mut self.nonce);
+    }
+
+    fn forget(&mut self, watched: &str) {
+        if self.nonce == watched {
+            self.child = None;
+        }
+    }
+
+    fn rearm(&mut self) {
+        self.started = still_started(self.started, self.child.is_some());
+    }
+}
+
+type Inner = Slot<CommandChild>;
 
 #[derive(Default)]
 pub struct SidecarState(Mutex<Inner>);
@@ -151,9 +180,9 @@ fn sidecar_state(app: &AppHandle) -> Result<State<'_, SidecarState>, ConnectionF
         .ok_or(ConnectionFailure::LocalRelayFailed)
 }
 
-fn forget_child(app: &AppHandle) {
+fn forget_child(app: &AppHandle, watched: &str) {
     if let Ok(state) = sidecar_state(app) {
-        state.lock().child = None;
+        state.lock().forget(watched);
     }
 }
 
@@ -184,17 +213,16 @@ fn spawn_once(app: &AppHandle, env: &[(String, String)]) -> Result<String, Conne
         .env_clear()
         .envs(child_env(std::env::vars_os().collect(), env, &nonce));
     let (mut events, child) = command.spawn().map_err(failed)?;
-    inner.started = true;
-    inner.child = Some(child);
-    inner.nonce.clone_from(&nonce);
+    inner.install(child, &nonce);
     let watcher = app.clone();
+    let watched = nonce.clone();
     tauri::async_runtime::spawn(async move {
         while let Some(event) = events.recv().await {
             if matches!(event, CommandEvent::Terminated(_) | CommandEvent::Error(_)) {
-                forget_child(&watcher);
+                forget_child(&watcher, &watched);
             }
         }
-        forget_child(&watcher);
+        forget_child(&watcher, &watched);
     });
     Ok(nonce)
 }
@@ -305,11 +333,9 @@ pub fn ensure_started(app: &AppHandle) -> Result<RelayEndpoint, ConnectionFailur
 }
 
 pub fn rearm(app: &AppHandle) {
-    let Ok(state) = sidecar_state(app) else {
-        return;
-    };
-    let mut inner = state.lock();
-    inner.started = still_started(inner.started, inner.child.is_some());
+    if let Ok(state) = sidecar_state(app) {
+        state.lock().rearm();
+    }
 }
 
 pub fn stop(app: &AppHandle) {
@@ -467,6 +493,19 @@ mod tests {
             "{elapsed:?}"
         );
         Ok(())
+    }
+
+    #[test]
+    fn late_end_of_the_previous_child_does_not_forget_the_restarted_one() {
+        let mut slot = Slot::default();
+        slot.install(1_u32, "previous");
+        slot.forget("previous");
+        slot.rearm();
+        slot.install(2, "restarted");
+        slot.forget("previous");
+        assert_eq!(slot.child, Some(2));
+        slot.forget("restarted");
+        assert_eq!(slot.child, None);
     }
 
     #[test]
