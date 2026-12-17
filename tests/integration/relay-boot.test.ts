@@ -16,6 +16,7 @@ type Relay = {
   readonly exited: Promise<Exit>;
   readonly ready: Promise<boolean>;
   signal(name: NodeJS.Signals): void;
+  closeStdin(): void;
   stderr(): string;
 };
 
@@ -35,6 +36,8 @@ const LOOPBACK = "127.0.0.1";
 const SHUTDOWN_LIMIT_MS = 5000;
 const MODE_CHECKS = 50;
 const PROCESS_TEST_TIMEOUT_MS = 30000;
+const SIDECAR_NONCE = "00112233445566778899aabbccddeeff";
+const SIDECAR_NONCE_HEADER = "x-camerin-sidecar-nonce";
 
 const MCP_ENABLED_STORE: StoreData = {
   ...EMPTY_STORE,
@@ -99,7 +102,11 @@ const withinLimit = (exited: Promise<Exit>, ms: number): Promise<Exit | null> =>
 const definedOnly = (env: Readonly<Record<string, string | undefined>>): Record<string, string> =>
   Object.fromEntries(Object.entries(env).flatMap(([key, value]): [string, string][] => (value === undefined ? [] : [[key, value]])));
 
-const startRelay = async (overrides: Readonly<Record<string, string | undefined>> = {}, store: StoreData | null = null): Promise<Relay> => {
+const startRelay = async (
+  overrides: Readonly<Record<string, string | undefined>> = {},
+  store: StoreData | null = null,
+  stdin: "ignore" | "pipe" = "ignore",
+): Promise<Relay> => {
   const dataDir = await mkdtemp(join(tmpdir(), "relay-boot-"));
   await mkdir(join(dataDir, LOG_DIR));
   if (store !== null) await writeFile(join(dataDir, "store.json"), JSON.stringify(store));
@@ -113,10 +120,10 @@ const startRelay = async (overrides: Readonly<Record<string, string | undefined>
     [RELAY_ENV.orcaCli]: join(dataDir, "no-orca-cli"),
     ...overrides,
   });
-  const child = spawn("bun", [ENTRY], { cwd: REPO, env, stdio: ["ignore", "ignore", "pipe"] });
+  const child = spawn("bun", [ENTRY], { cwd: REPO, env, stdio: [stdin, "ignore", "pipe"] });
   const stderrChunks: string[] = [];
-  child.stderr.setEncoding("utf8");
-  child.stderr.on("data", (chunk: string) => stderrChunks.push(chunk));
+  child.stderr?.setEncoding("utf8");
+  child.stderr?.on("data", (chunk: string) => stderrChunks.push(chunk));
   const exited = new Promise<Exit>((done) => child.once("exit", (code, signal) => done({ code, signal })));
   onTestFinished(async () => {
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
@@ -131,9 +138,18 @@ const startRelay = async (overrides: Readonly<Record<string, string | undefined>
     signal: (name) => {
       child.kill(name);
     },
+    closeStdin: () => {
+      child.stdin?.end();
+    },
     stderr: () => stderrChunks.join(""),
   };
 };
+
+const fetchHealth = (port: number): Promise<{ status: number; body: unknown; nonce: string | null } | null> =>
+  fetch(`http://${LOOPBACK}:${port}${RELAY.healthPath}`).then(
+    async (res) => ({ status: res.status, body: await res.json(), nonce: res.headers.get(SIDECAR_NONCE_HEADER) }),
+    () => null,
+  );
 
 const readToken = (dataDir: string, file: string): Promise<string> =>
   readFile(join(dataDir, file), "utf8").then(
@@ -217,10 +233,7 @@ describe("relay boot", () => {
       const relay = await startRelay();
 
       const ready = await relay.ready;
-      const health = await fetch(`http://${LOOPBACK}:${relay.port}${RELAY.healthPath}`).then(
-        async (res) => ({ status: res.status, body: await res.json() }),
-        () => null,
-      );
+      const health = await fetchHealth(relay.port);
       const tokenMode = await stat(join(relay.dataDir, RELAY.clientTokenFile)).then(
         (info) => info.mode & 0o777,
         () => null,
@@ -231,11 +244,38 @@ describe("relay boot", () => {
 
       expect({ ready, health, tokenMode, events, exitCode: exit?.code ?? null }).toEqual({
         ready: true,
-        health: { status: 200, body: { ok: true } },
+        health: { status: 200, body: { ok: true }, nonce: null },
         tokenMode: 0o600,
         events: ["hello", "store-changed"],
         exitCode: 0,
       });
+    },
+    PROCESS_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "ti-relay-sidecar-health: RELAY_ENV.sidecarNonce が在ると、/health の 200 の応答のヘッダ x-camerin-sidecar-nonce にその値が入り、本文は { ok: true } のまま",
+    async () => {
+      const relay = await startRelay({ [RELAY_ENV.sidecarNonce]: SIDECAR_NONCE }, null, "pipe");
+
+      const ready = await relay.ready;
+      const health = await fetchHealth(relay.port);
+
+      expect({ ready, health }).toEqual({ ready: true, health: { status: 200, body: { ok: true }, nonce: SIDECAR_NONCE } });
+    },
+    PROCESS_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "ti-relay-sidecar-stdin: RELAY_ENV.sidecarNonce が在ると、標準入力が閉じたら 5 秒以内に終了コード 0 で終わる",
+    async () => {
+      const relay = await startRelay({ [RELAY_ENV.sidecarNonce]: SIDECAR_NONCE }, null, "pipe");
+
+      const ready = await relay.ready;
+      relay.closeStdin();
+      const exit = await withinLimit(relay.exited, SHUTDOWN_LIMIT_MS);
+
+      expect({ ready, exitCode: exit?.code ?? null }).toEqual({ ready: true, exitCode: 0 });
     },
     PROCESS_TEST_TIMEOUT_MS,
   );

@@ -1391,6 +1391,7 @@ export const RELAY_ENV = {
   publicUrl: "CAMERIN_PUBLIC_URL",
   orcaCli: "CAMERIN_ORCA_CLI",
   webRoot: "CAMERIN_WEB_ROOT",
+  sidecarNonce: "CAMERIN_SIDECAR_NONCE",
 } as const;
 
 export type RelayConfig = {
@@ -1526,7 +1527,7 @@ export type ConnectionFailure = (typeof CONNECTION_FAILURES)[number];
 
 export const CONNECTION_RULE = "接続の設定（ConnectionConfig）は端末ごとに Rust 側がアプリの設定フォルダの connection.json に置き、画面は PlatformPort.loadConnection・saveConnection で読み書きする。url は http: か https: の URL で、利用者情報・クエリ・フラグメントが無く、パスが空か / のもの（末尾の / を除いて保つ。合わなければ connection-invalid-url）。token は 43 文字の base64url（合わなければ connection-invalid-token）。mode が local の時、url と token は空文字で、capabilities().localRelay が false の端末では connection-local-unsupported。connection.json が無い時、デスクトップは mode が local、モバイルは未設定（loadConnection が null）。relayEndpoint は、local ならローカルの中継サーバー（sidecar）を起動して RELAY.healthPath が 200 を返すまで最大 10 秒待ち、baseUrl を http://127.0.0.1: + RELAY.defaultPort、token をデータフォルダの RELAY.clientTokenFile の値にする（起動できないか待ちきれなければ local-relay-failed）。remote なら url と token をそのまま返し、sidecar は起動しない。設定を保存したら、画面は接続を開き直す。トークンは画面に伏せ字で出し、ログに書かない" as const;
 
-export const LOCAL_RELAY_RULE = "デスクトップで mode が local の時だけ、Rust 側は同梱の中継サーバーの実行ファイル（sidecar の camerin-relay）を、環境変数 RELAY_ENV.dataDir = OS のデータフォルダ + /character-room、RELAY_ENV.assetRoot = 同梱のリソースの assets、RELAY_ENV.host = RELAY.defaultHost、RELAY_ENV.port = RELAY.defaultPort で起動する。開発の時（debug のビルド）は、RELAY_ENV の値が Rust 側の環境変数に在ればそれを使う。アプリを終える時は SIGTERM を送り、RELAY.shutdownGraceMs 待っても終わらなければ止める。中継サーバーは SIGTERM・SIGINT を受けたら、同期・MCP・音声のエンジン・WebSocket を止めて終了コード 0 で終わる。sidecar が途中で終わったら、画面の接続は reconnecting になり、Rust 側は起動し直さない" as const;
+export const LOCAL_RELAY_RULE = "デスクトップで mode が local の時だけ、Rust 側は同梱の中継サーバーの実行ファイル（sidecar の camerin-relay）を、環境変数 RELAY_ENV.dataDir = OS のデータフォルダ + /character-room、RELAY_ENV.assetRoot = 同梱のリソースの assets、RELAY_ENV.host = RELAY.defaultHost、RELAY_ENV.port = RELAY.defaultPort、RELAY_ENV.sidecarNonce = 起動のたびに OS の乱数から作る 16 バイトを小文字の 16 進にした値で、標準入力をパイプにして起動する。開発の時（debug のビルド）は、RELAY_ENV.sidecarNonce 以外の RELAY_ENV の値が Rust 側の環境変数に在ればそれを使う。中継サーバーは、RELAY_ENV.sidecarNonce が空でない時、RELAY.healthPath の 200 の応答にヘッダ x-camerin-sidecar-nonce でその値を付ける（本文は変えない）。Rust 側は、RELAY.healthPath が 200 を返し、そのヘッダが起動の時に渡した値と同じで、かつ起動した子が生きている時だけ sidecar が起動できたとみなし、子が終わっていれば local-relay-failed にする。アプリを終える時は SIGTERM を送り、RELAY.shutdownGraceMs 待っても終わらなければ止める。中継サーバーは、SIGTERM・SIGINT を受けた時と、RELAY_ENV.sidecarNonce が空でなく標準入力が閉じた時に、同期・MCP・音声のエンジン・WebSocket を止めて終了コード 0 で終わる。接続の設定を保存した時、mode が remote なら、Rust 側はアプリを終える時と同じ手順で sidecar を止め終えてから saveConnection を返し、mode が local なら、sidecar が動いていない時に限り次の relayEndpoint で起動し直す。sidecar が途中で終わったら、画面の接続は reconnecting になり、Rust 側は利用者が local を保存するまで起動し直さない" as const;
 
 export type PresenceSample = { readonly idleSeconds: number; readonly locked: boolean; readonly onBattery: boolean };
 

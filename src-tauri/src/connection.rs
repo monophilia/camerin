@@ -1,10 +1,12 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
 const CONNECTION_FILE: &str = "connection.json";
+const CONNECTION_FILE_MODE: u32 = 0o600;
 const TOKEN_LENGTH: usize = 43;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,15 +129,37 @@ fn io_failure<E>(_: E) -> ConnectionFailure {
     ConnectionFailure::Io
 }
 
+fn remove_if_present(path: &Path) -> std::io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+fn write_owner_only(temp: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    remove_if_present(temp)?;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(CONNECTION_FILE_MODE)
+        .open(temp)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
 fn write_connection(path: &Path, config: &ConnectionConfig) -> Result<(), ConnectionFailure> {
     let json = serde_json::to_vec_pretty(config).map_err(io_failure)?;
     let dir = path.parent().ok_or(ConnectionFailure::Io)?;
     fs::create_dir_all(dir).map_err(io_failure)?;
     let temp = path.with_extension("json.tmp");
-    let mut file = fs::File::create(&temp).map_err(io_failure)?;
-    file.write_all(&json).map_err(io_failure)?;
-    file.sync_all().map_err(io_failure)?;
-    fs::rename(&temp, path).map_err(io_failure)
+    write_owner_only(&temp, &json)
+        .and_then(|()| fs::rename(&temp, path))
+        .map_err(|error| {
+            if let Err(cleanup) = remove_if_present(&temp) {
+                eprintln!("camerin: connection temp cleanup: {cleanup}");
+            }
+            io_failure(error)
+        })
 }
 
 fn connection_path(app: &AppHandle) -> Result<PathBuf, ConnectionFailure> {
@@ -176,6 +200,30 @@ fn plan_endpoint(
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum SidecarFollow {
+    Stop,
+    Rearm,
+}
+
+fn sidecar_follow(mode: ConnectionMode) -> SidecarFollow {
+    match mode {
+        ConnectionMode::Remote => SidecarFollow::Stop,
+        ConnectionMode::Local => SidecarFollow::Rearm,
+    }
+}
+
+#[cfg(desktop)]
+fn follow_sidecar(app: &AppHandle, follow: SidecarFollow) {
+    match follow {
+        SidecarFollow::Stop => crate::sidecar::stop(app),
+        SidecarFollow::Rearm => crate::sidecar::rearm(app),
+    }
+}
+
+#[cfg(not(desktop))]
+fn follow_sidecar(_app: &AppHandle, _follow: SidecarFollow) {}
+
 #[cfg(desktop)]
 fn start_local(app: &AppHandle) -> Result<RelayEndpoint, ConnectionFailure> {
     crate::sidecar::ensure_started(app)
@@ -192,12 +240,18 @@ pub fn load_connection(app: AppHandle) -> Result<Option<ConnectionConfig>, Strin
 }
 
 #[tauri::command]
-pub fn save_connection(app: AppHandle, config: ConnectionConfig) -> Result<(), String> {
-    let save = || {
+pub async fn save_connection(app: AppHandle, config: ConnectionConfig) -> Result<(), String> {
+    let save = move || -> Result<(), ConnectionFailure> {
         let valid = validate_connection(&config, local_supported())?;
-        write_connection(&connection_path(&app)?, &valid)
+        write_connection(&connection_path(&app)?, &valid)?;
+        follow_sidecar(&app, sidecar_follow(valid.mode));
+        Ok(())
     };
-    save().map_err(|failure| failure.code().to_owned())
+    tauri::async_runtime::spawn_blocking(save)
+        .await
+        .map_err(io_failure)
+        .and_then(|result| result)
+        .map_err(|failure| failure.code().to_owned())
 }
 
 #[tauri::command]
@@ -340,6 +394,34 @@ mod tests {
             plan_endpoint(Some(default_config()), false),
             Err(ConnectionFailure::LocalUnsupported)
         );
+    }
+
+    #[test]
+    fn saving_remote_stops_sidecar_and_saving_local_rearms_it() {
+        assert_eq!(sidecar_follow(ConnectionMode::Remote), SidecarFollow::Stop);
+        assert_eq!(sidecar_follow(ConnectionMode::Local), SidecarFollow::Rearm);
+    }
+
+    fn mode_of(path: &Path) -> std::io::Result<u32> {
+        use std::os::unix::fs::PermissionsExt;
+        Ok(fs::metadata(path)?.permissions().mode() & 0o777)
+    }
+
+    #[test]
+    fn connection_file_is_owner_only_even_over_a_stale_temp() -> std::io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let dir =
+            std::env::temp_dir().join(format!("camerin-connection-mode-{}", std::process::id()));
+        let path = dir.join(CONNECTION_FILE);
+        let fresh = write_connection(&path, &with_url("http://h:1")).map(|()| mode_of(&path));
+        let stale_temp = path.with_extension("json.tmp");
+        fs::write(&stale_temp, b"{}")?;
+        fs::set_permissions(&stale_temp, fs::Permissions::from_mode(0o644))?;
+        let over_stale = write_connection(&path, &with_url("http://h:2")).map(|()| mode_of(&path));
+        fs::remove_dir_all(&dir)?;
+        assert_eq!(fresh.map(|mode| mode.ok()), Ok(Some(0o600)));
+        assert_eq!(over_stale.map(|mode| mode.ok()), Ok(Some(0o600)));
+        Ok(())
     }
 
     #[test]
