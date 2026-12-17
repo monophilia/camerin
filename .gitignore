@@ -7,7 +7,8 @@ release/
 /contracts/
 src-tauri/target/
 src-tauri/binaries/
-src-tauri/gen/
+src-tauri/gen/*
+!src-tauri/gen/android/
 .DS_Store
 ._*
 *.log
