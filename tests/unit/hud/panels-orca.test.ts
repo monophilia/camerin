@@ -14,12 +14,14 @@ import type {
   OutboxEntry,
   OutboxState,
   PanelId,
+  PanelLayout,
+  SettingsTabId,
   StoreMutation,
   TaskState,
 } from "../../../src/contract/types";
 import { CHAT_SENDING_ATTRIBUTE } from "../../../src/renderer/hud/chat-send";
 import { createItemStack } from "../../../src/renderer/hud/item-stack";
-import { renderOrcaPanel } from "../../../src/renderer/hud/panels-orca";
+import { renderChatOffline, renderOrcaPanel } from "../../../src/renderer/hud/panels-orca";
 import type { OrcaPanelActions, OrcaPanelView } from "../../../src/renderer/hud/panels-orca";
 
 const AT = "2026-12-15T09:00:00.000Z";
@@ -120,7 +122,8 @@ const textsOf = (scope: ParentNode, selector: string): readonly (string | null)[
 
 type MountOptions = {
   readonly selectedChatId?: string | null;
-  readonly narrow?: boolean;
+  readonly layout?: PanelLayout;
+  readonly chatDetailOpen?: boolean;
   readonly selectedNoticeId?: string | null;
   readonly noticeDetailOpen?: boolean;
   readonly sendResult?: boolean;
@@ -131,6 +134,8 @@ type MountOptions = {
 const mountPanel = (panel: PanelId, orca: Partial<OrcaData> = {}, options: MountOptions = {}) => {
   const mutations: StoreMutation[] = [];
   const sent: (readonly [string, string])[] = [];
+  const closedChat: boolean[] = [];
+  const opened: SettingsTabId[] = [];
   const openOrca = vi.fn<() => void>();
   const host = document.createElement("div");
   document.body.replaceChildren(host);
@@ -138,7 +143,8 @@ const mountPanel = (panel: PanelId, orca: Partial<OrcaData> = {}, options: Mount
     view: {
       store: { ...EMPTY_STORE, orca: { ...EMPTY_ORCA, ...orca } },
       selectedChatId: options.selectedChatId ?? null,
-      narrow: options.narrow ?? true,
+      layout: options.layout ?? "sheet",
+      chatDetailOpen: options.chatDetailOpen ?? false,
       selectedNoticeId: options.selectedNoticeId ?? null,
       noticeDetailOpen: options.noticeDetailOpen ?? false,
       canOpenOrca: options.canOpenOrca ?? true,
@@ -169,9 +175,17 @@ const mountPanel = (panel: PanelId, orca: Partial<OrcaData> = {}, options: Mount
       state.view = { ...state.view, noticeDetailOpen: false };
       draw();
     },
+    closeChatDetail: () => {
+      closedChat.push(true);
+      state.view = { ...state.view, chatDetailOpen: false };
+      draw();
+    },
+    openSettings: (tab) => {
+      opened.push(tab);
+    },
   };
   draw();
-  return { host, mutations, openOrca, sent };
+  return { host, mutations, openOrca, sent, closedChat, opened };
 };
 
 const mountStack = (orca: Partial<OrcaData> = {}, link: OrcaLinkState = "connected", canOpenOrca = true) => {
@@ -342,7 +356,7 @@ describe("2 ペインのチャットと通知", () => {
   };
 
   it("th-split-chat: 幅が広いと split-list にチャットの一覧（ホームが先頭）、split-detail に選んだチャットの履歴と送信のフォームが出て、Enter で選んだチャットへ前後の空白を除いた本文を 1 回送り、成功で入力が空になる", async () => {
-    const { host, sent } = mountPanel("chat", { chats, messages }, { narrow: false, selectedChatId: "c1" });
+    const { host, sent } = mountPanel("chat", { chats, messages }, { layout: "split", selectedChatId: "c1" });
     const list = ui(host, UI_MARKS.splitList);
     const detail = ui(host, UI_MARKS.splitDetail);
     const form = ui(host, UI_MARKS.chatPaneForm);
@@ -367,11 +381,11 @@ describe("2 ペインのチャットと通知", () => {
   });
 
   it("th-split-chat: 送信に失敗すると本文が残り、空白だけの本文は送らない。送信のボタンでも送れる", async () => {
-    const failed = mountPanel("chat", { chats, messages }, { narrow: false, sendResult: false });
+    const failed = mountPanel("chat", { chats, messages }, { layout: "split", sendResult: false });
     fill(paneInput(failed.host), "やあ");
     ui(failed.host, UI_MARKS.chatPaneSend)?.click();
     await settled();
-    const blank = mountPanel("chat", { chats, messages }, { narrow: false });
+    const blank = mountPanel("chat", { chats, messages }, { layout: "split" });
     fill(paneInput(blank.host), "   ");
     pressEnter(paneInput(blank.host));
     await settled();
@@ -388,13 +402,13 @@ describe("2 ペインのチャットと通知", () => {
       input: paneInput(host)?.disabled,
       send: (ui(host, UI_MARKS.chatPaneSend) as HTMLButtonElement | null)?.disabled,
     });
-    const sending = mountPanel("chat", { chats, messages }, { narrow: false, selectedChatId: "c1", sendingChatIds: new Set(["c1"]) });
+    const sending = mountPanel("chat", { chats, messages }, { layout: "split", selectedChatId: "c1", sendingChatIds: new Set(["c1"]) });
     const whileSending = formState(sending.host);
     fill(paneInput(sending.host), "やあ");
     pressEnter(paneInput(sending.host));
     ui(sending.host, UI_MARKS.chatPaneSend)?.click();
     await settled();
-    const other = mountPanel("chat", { chats, messages }, { narrow: false, selectedChatId: "home", sendingChatIds: new Set(["c1"]) });
+    const other = mountPanel("chat", { chats, messages }, { layout: "split", selectedChatId: "home", sendingChatIds: new Set(["c1"]) });
     expect({ whileSending, sent: sending.sent, other: formState(other.host) }).toEqual({
       whileSending: { sending: "true", input: true, send: true },
       sent: [],
@@ -403,7 +417,7 @@ describe("2 ペインのチャットと通知", () => {
   });
 
   it("th-split-chat-narrow: 幅が狭いと一覧と履歴を縦に積み、送信のフォームは無い", () => {
-    const { host } = mountPanel("chat", { chats, messages }, { narrow: true });
+    const { host } = mountPanel("chat", { chats, messages }, { layout: "sheet" });
     expect({
       form: ui(host, UI_MARKS.chatPaneForm),
       split: host.querySelector(".split"),
@@ -420,7 +434,7 @@ describe("2 ペインのチャットと通知", () => {
     Array.from(host.querySelectorAll(".notice-select"), (row) => (row.getAttribute("aria-pressed") === "true" ? row.getAttribute("data-notice-id") : null));
 
   it("th-split-notices: 幅が広いと split-list に通知が新しい順に並び、先頭が選ばれて split-detail の notice-detail に題・種類・本文・日時・item の番号が出る。行を押すと選びなおす", () => {
-    const { host } = mountPanel("notices", { notices }, { narrow: false });
+    const { host } = mountPanel("notices", { notices }, { layout: "split" });
     const detail = ui(host, UI_MARKS.noticeDetail);
     const first = {
       order: Array.from(host.querySelectorAll(".notice-select"), (row) => row.getAttribute("data-notice-id")),
@@ -441,13 +455,13 @@ describe("2 ペインのチャットと通知", () => {
 
   it("th-split-notices: 詳細の日時は端末の時刻で 年/月/日 時:分 にし、月・日・時は 2 桁、秒は出さない", () => {
     const createdAt = new Date(2026, 0, 5, 9, 7, 30).toISOString();
-    const { host } = mountPanel("notices", { notices: [{ ...notice("n1", "完了", false), createdAt }] }, { narrow: false });
+    const { host } = mountPanel("notices", { notices: [{ ...notice("n1", "完了", false), createdAt }] }, { layout: "split" });
     expect(ui(host, UI_MARKS.noticeDetail)?.querySelector("time")?.textContent).toBe("2026/01/05 09:07");
   });
 
   it("th-split-notices: 選んだ通知が一覧から消えると先頭が選ばれ、一覧が空なら右ペインは UI_MESSAGES.splitEmpty だけ", () => {
-    const gone = mountPanel("notices", { notices }, { narrow: false, selectedNoticeId: "gone" });
-    const none = mountPanel("notices", { notices: [] }, { narrow: false });
+    const gone = mountPanel("notices", { notices }, { layout: "split", selectedNoticeId: "gone" });
+    const none = mountPanel("notices", { notices: [] }, { layout: "split" });
     expect({
       pressed: pressedIds(gone.host),
       emptyDetail: ui(none.host, UI_MARKS.splitDetail)?.textContent,
@@ -456,7 +470,7 @@ describe("2 ペインのチャットと通知", () => {
   });
 
   it("th-split-notices: 幅が狭いと一覧だけを出し、行を押すと詳細に替わって先頭に split-back が付き、押すと一覧へ戻る", () => {
-    const { host } = mountPanel("notices", { notices }, { narrow: true });
+    const { host } = mountPanel("notices", { notices }, { layout: "sheet" });
     const listOnly = [ui(host, UI_MARKS.splitList) !== null, ui(host, UI_MARKS.noticeDetail), ui(host, UI_MARKS.splitBack)];
     host.querySelector<HTMLElement>('.notice-select[data-notice-id="n2"]')?.click();
     const detail = ui(host, UI_MARKS.splitDetail);
@@ -477,6 +491,82 @@ describe("2 ペインのチャットと通知", () => {
   });
 });
 
+describe("ペインの layout（sheet・stacked・split）", () => {
+  const ui = (host: ParentNode, mark: string): HTMLElement | null => host.querySelector<HTMLElement>(selectorOf(mark));
+  const countOf = (host: ParentNode, mark: string): number => host.querySelectorAll(selectorOf(mark)).length;
+  const chats = [chat("c1", "調査", false), chat("home", "Home", true)];
+  const messages = [message("m1", "home", "bot", "おはよう"), message("m2", "c1", "bot", "こんにちは")];
+  const notices: readonly OrcaNotice[] = [notice("n1", "古い", true, "done"), { ...notice("n2", "新しい", false, "error"), body: "詳細の本文" }];
+  const marksOf = (host: ParentNode): Record<string, number> => ({
+    list: countOf(host, UI_MARKS.splitList),
+    detail: countOf(host, UI_MARKS.splitDetail),
+    back: countOf(host, UI_MARKS.splitBack),
+    view: countOf(host, CHAT_VIEW),
+    form: countOf(host, UI_MARKS.chatPaneForm),
+  });
+
+  it("th-orca-layouts: チャットの split は split-list と split-detail（chat-pane-form 付き）を並べ、data-layout が split", () => {
+    const { host } = mountPanel("chat", { chats, messages }, { layout: "split" });
+    expect(marksOf(host)).toEqual({ list: 1, detail: 1, back: 0, view: 1, form: 1 });
+    expect(host.querySelector(".split")?.getAttribute("data-layout")).toBe("split");
+    expect(ui(host, UI_MARKS.splitDetail)?.contains(ui(host, UI_MARKS.chatPaneForm))).toBe(true);
+  });
+
+  it("th-orca-layouts: チャットの stacked は chatDetailOpen=false で split-list だけを出し、true で split-back・chat-view・chat-pane-form だけを出す", () => {
+    const closed = mountPanel("chat", { chats, messages }, { layout: "stacked", chatDetailOpen: false });
+    const open = mountPanel("chat", { chats, messages }, { layout: "stacked", chatDetailOpen: true, selectedChatId: "c1" });
+    expect(marksOf(closed.host)).toEqual({ list: 1, detail: 0, back: 0, view: 0, form: 0 });
+    expect(marksOf(open.host)).toEqual({ list: 0, detail: 1, back: 1, view: 1, form: 1 });
+    expect(closed.host.querySelector(".split")?.getAttribute("data-layout")).toBe("stacked");
+    expect(open.host.querySelector(".split")?.getAttribute("data-layout")).toBe("stacked");
+  });
+
+  it("th-orca-layouts: チャットの stacked の戻るボタンは closeChatDetail を呼び、一覧へ戻る", () => {
+    const { host, closedChat } = mountPanel("chat", { chats, messages }, { layout: "stacked", chatDetailOpen: true });
+    ui(host, UI_MARKS.splitBack)?.click();
+    expect(closedChat).toEqual([true]);
+    expect(marksOf(host)).toEqual({ list: 1, detail: 0, back: 0, view: 0, form: 0 });
+  });
+
+  it("th-orca-layouts: チャットの sheet は送信のフォームが無く、.split を作らない", () => {
+    const { host } = mountPanel("chat", { chats, messages }, { layout: "sheet" });
+    expect(countOf(host, UI_MARKS.chatPaneForm)).toBe(0);
+    expect(host.querySelector(".split")).toBe(null);
+  });
+
+  it("th-orca-layouts: 通知の stacked は noticeDetailOpen=true で詳細と戻るボタンだけ、false で一覧だけ。split は一覧と詳細", () => {
+    const open = mountPanel("notices", { notices }, { layout: "stacked", noticeDetailOpen: true });
+    const closed = mountPanel("notices", { notices }, { layout: "stacked", noticeDetailOpen: false });
+    const split = mountPanel("notices", { notices }, { layout: "split" });
+    expect([countOf(open.host, UI_MARKS.splitList), countOf(open.host, UI_MARKS.splitDetail), countOf(open.host, UI_MARKS.splitBack)]).toEqual([0, 1, 1]);
+    expect([countOf(closed.host, UI_MARKS.splitList), countOf(closed.host, UI_MARKS.splitDetail)]).toEqual([1, 0]);
+    expect([countOf(split.host, UI_MARKS.splitList), countOf(split.host, UI_MARKS.splitDetail)]).toEqual([1, 1]);
+    expect(open.host.querySelector(".split")?.getAttribute("data-layout")).toBe("stacked");
+    expect(split.host.querySelector(".split")?.getAttribute("data-layout")).toBe("split");
+  });
+
+  it("th-orca-layouts: 通知の sheet の .split は data-layout=sheet を持つ", () => {
+    const { host } = mountPanel("notices", { notices }, { layout: "sheet" });
+    expect(host.querySelector(".split")?.getAttribute("data-layout")).toBe("sheet");
+  });
+});
+
+describe("Orca 未接続のチャットの案内", () => {
+  it("th-chat-offline: 案内の文（role=status）と Orca・接続の設定を開くボタンを持ち、押すと openSettings に orca・connection が渡り、ORCA_ONLY_UI の印を含まない", () => {
+    const opened: SettingsTabId[] = [];
+    const host = document.createElement("div");
+    host.append(...renderChatOffline({ openSettings: (tab) => opened.push(tab) }));
+    const root = host.querySelector(selectorOf(UI_MARKS.chatOffline));
+    root?.querySelector<HTMLElement>(selectorOf(UI_MARKS.chatOfflineOrca))?.click();
+    root?.querySelector<HTMLElement>(selectorOf(UI_MARKS.chatOfflineConnection))?.click();
+    expect(opened).toEqual(["orca", "connection"]);
+    expect(root?.querySelector('[role="status"]')?.textContent).toBe(UI_MESSAGES.chatOffline);
+    expect(root?.querySelector(selectorOf(UI_MARKS.chatOfflineOrca))?.textContent).toBe(UI_MESSAGES.chatOfflineOrca);
+    expect(root?.querySelector(selectorOf(UI_MARKS.chatOfflineConnection))?.textContent).toBe(UI_MESSAGES.chatOfflineConnection);
+    expect(orcaMarksIn(host)).toEqual([]);
+  });
+});
+
 describe("「Orca を開く」ボタン", () => {
   it.each<PanelId>(["tasks", "chat", "notices"])("%s のパネルのボタンを押すと、開く操作が呼ばれる", (panel) => {
     const { host, openOrca } = mountPanel(panel);
@@ -491,14 +581,16 @@ describe("「Orca を開く」ボタン", () => {
     expect(openOrca.mock.calls.length).toBe(1);
   });
 
-  it.each<readonly [PanelId, boolean]>([
-    ["tasks", true],
-    ["chat", true],
-    ["chat", false],
-    ["notices", true],
-    ["notices", false],
-  ])("canOpenOrca が false の時、%s のパネル（狭い幅 %s）にボタンを置かない", (panel, narrow) => {
-    const { host } = mountPanel(panel, { chats: [], notices: [] }, { narrow, canOpenOrca: false });
+  it.each<readonly [PanelId, PanelLayout]>([
+    ["tasks", "sheet"],
+    ["chat", "sheet"],
+    ["chat", "split"],
+    ["chat", "stacked"],
+    ["notices", "sheet"],
+    ["notices", "split"],
+    ["notices", "stacked"],
+  ])("canOpenOrca が false の時、%s のパネル（layout %s）にボタンを置かない", (panel, layout) => {
+    const { host } = mountPanel(panel, { chats: [], notices: [] }, { layout, canOpenOrca: false });
     expect(host.querySelector(selectorOf(OPEN_BUTTON))).toBe(null);
   });
 

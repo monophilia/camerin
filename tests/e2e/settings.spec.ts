@@ -1,7 +1,7 @@
 import { mkdir, truncate, writeFile } from "node:fs/promises";
 import { release } from "node:os";
 import { join } from "node:path";
-import { IRODORI, IRODORI_MODEL, IRODORI_PLATFORMS, IRODORI_RUNTIMES, POSTAL, TTS_PHASE_MESSAGES, UI_MARKS, UI_MESSAGES, WINDOW } from "../../src/contract/types";
+import { HUD_LAYOUT, IRODORI, IRODORI_MODEL, IRODORI_PLATFORMS, IRODORI_RUNTIMES, POSTAL, TTS_PHASE_MESSAGES, UI_MARKS, UI_MESSAGES, WINDOW } from "../../src/contract/types";
 import type { Json } from "../../src/contract/types";
 import { closePanel, openPanel, openSettingsTab, showRoom } from "./helpers/flow";
 import { rectOf } from "./helpers/layout-probe";
@@ -183,7 +183,7 @@ type TabLayout = {
   readonly close: { readonly inside: boolean; readonly rightOfTabs: boolean; readonly width: number } | null;
 };
 
-test("te-settings-tabs: 幅 1280 と最小の 480×560 で、設定のパネルの見出しに 7 つのタブがスクロールせずに収まって閉じるボタンと並び、閉じるボタンは縮まずにタブの右のパネルの中に在る。天気のタブでは保存のボタンが無く、音声のタブでは保存とお部屋を閉じるのボタンが見える", async ({
+test("te-settings-tabs: 幅 1280 と最小の 480×560 で、設定のパネルの見出しに 7 つのタブがスクロールせずに収まる。幅 1280 のペインの設定には閉じるボタンが無く、480×560 では閉じるボタンが縮まずにタブの右のパネルの中に在る。天気のタブでは保存のボタンが無く、音声のタブでは保存とお部屋を閉じるのボタンが見える", async ({
   launchRoom,
 }) => {
   const room = await launchRoom();
@@ -225,7 +225,7 @@ test("te-settings-tabs: 幅 1280 と最小の 480×560 で、設定のパネル�
     close: { inside: true, rightOfTabs: true, width: CLOSE_BUTTON_PX },
   };
   expect({ layouts, onWeather, onVoice, problems }).toEqual({
-    layouts: TAB_SIZES.map((size) => ({ width: size.width, ...expected })),
+    layouts: TAB_SIZES.map((size) => ({ width: size.width, ...expected, close: size.width >= HUD_LAYOUT.narrowBelowPx ? null : expected.close })),
     onWeather: { save: false, hide: true, place: true },
     onVoice: { save: true, hide: true, place: false, voice: true },
     problems: [],

@@ -18,6 +18,7 @@ type RuntimeDeps = {
   bubble(text: string, speaking: boolean): void;
   volume(): number;
   fetchSpeech(trigger: SpeechTrigger): Promise<SpeechPayload | null>;
+  readonly instantText?: boolean;
 };
 
 export type CharacterRuntime = {
@@ -63,6 +64,7 @@ export const createCharacterRuntime = (stage: StageHandles | null, deps: Runtime
     bubble: deps.bubble,
     volume: deps.volume,
     audio: deps.audio,
+    instantText: deps.instantText ?? false,
   });
   const session = createSpeechSession({
     player,

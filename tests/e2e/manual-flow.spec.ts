@@ -1,4 +1,5 @@
 import { FIXED_LINES, LAUNCHER_ITEMS, STAGE_STATE, UI_MARKS, WEATHER } from "../../src/contract/types";
+import { closePanel, openPanel } from "./helpers/flow";
 import { captureLayouts } from "./helpers/layout-shots";
 import { STUB_FORECAST, expect, test, ui } from "./helpers/room";
 
@@ -15,12 +16,17 @@ const TEMPERATURE_TEXT = `${STUB_FORECAST.tempC}°C`;
 
 const pad2 = (value: number): string => String(value).padStart(2, "0");
 
-const localToday = (): string => {
+const shortDate = (): string => {
+  const now = new Date();
+  return `${pad2(now.getMonth() + 1)}/${pad2(now.getDate())}`;
+};
+
+const localToday =(): string => {
   const now = new Date();
   return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
 };
 
-test("te-manual-flow: 手動で開くと描画先が ready になり、時計と挨拶と天気ウィジェットが出る。右下のボタンから予定を追加でき、天気の詳細を開け、キャラクターを押すとタップのセリフが出る", async ({
+test("te-manual-flow: 手動で開くと描画先が ready になり、時計と挨拶と天気ウィジェットが出る。ペインの予定のタブから予定を追加でき、天気の詳細を開け、キャラクターを押すとタップのセリフが出る", async ({
   launchRoom,
 }) => {
   const room = await launchRoom();
@@ -39,13 +45,12 @@ test("te-manual-flow: 手動で開くと描画先が ready になり、時計と
   const stage = await canvas.getAttribute(STAGE_STATE.attribute);
 
   await expect(page.locator(ui(UI_MARKS.clock))).toHaveText(/^\d{2}:\d{2}$/);
-  await expect(page.locator(ui(UI_MARKS.date))).toContainText(String(new Date().getFullYear()));
+  await expect(page.locator(ui(UI_MARKS.date))).toContainText(shortDate());
   await expect.poll(async () => GREETINGS.includes((await bubble.textContent()) ?? ""), { timeout: SPEECH_WAIT_MS }).toBe(true);
   await expect(widget).toContainText(TEMPERATURE_TEXT);
   const widgetShown = await widget.isVisible();
 
-  await page.locator(ui(UI_MARKS.launcherHandle)).click();
-  await page.locator(ui(`${UI_MARKS.launcherItemPrefix}schedule`)).click();
+  await openPanel(room, "schedule");
   await expect(panel).toHaveAccessibleName(LAUNCHER_ITEMS.schedule.title);
   await panel.locator('input[name="title"]').fill(SCHEDULE_TITLE);
   await panel.locator('button[name="add"]').click();
@@ -66,8 +71,7 @@ test("te-manual-flow: 手動で開くと描画先が ready になり、時計と
   await panel.locator('button[name="add"]').click();
   await expect.poll(async () => (await readStore()).schedule.length).toBe(2);
   const formAfterAdd = { title: await titleInput.inputValue(), time: await timeInput.inputValue(), date: await dateInput.inputValue() };
-  await page.locator(ui(UI_MARKS.panelClose)).click();
-  await expect(panel).toHaveCount(0);
+  await closePanel(room);
 
   await widget.click();
   await expect(popover).toBeVisible();

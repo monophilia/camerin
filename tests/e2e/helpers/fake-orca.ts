@@ -161,6 +161,8 @@ const readList = <T>(path: string): Promise<readonly T[]> =>
     () => [],
   );
 
+const RM_OPTIONS = { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as const;
+
 export const installFakeOrca = async (options: OrcaOptions): Promise<FakeOrca> => {
   const dir = await mkdtemp(join(tmpdir(), "character-room-e2e-orca-"));
   const binPath = join(dir, "orca");
@@ -172,7 +174,7 @@ export const installFakeOrca = async (options: OrcaOptions): Promise<FakeOrca> =
     binPath,
     sent: async () => (await readList<FakeSent>(join(dir, "sent.json"))).map(({ sessionId, text }) => ({ chatId: sessionId, text })),
     calls: () => readList<FakeCall>(join(dir, "calls.json")),
-    dispose: () => rm(dir, { recursive: true, force: true }),
+    dispose: () => rm(dir, RM_OPTIONS),
   };
 };
 

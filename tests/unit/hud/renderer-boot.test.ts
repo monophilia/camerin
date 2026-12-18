@@ -1680,9 +1680,23 @@ describe("renderer の組み立て: 起動の失敗の後のやり直し", () =>
   });
 });
 
+const WIDE_WIDTH = 1280;
+
+const reopenNews = async (): Promise<void> => {
+  click(UI_MARKS.paneToggle);
+  await flush();
+  click("launcher:news");
+  await flush();
+};
+
 describe("renderer の組み立て: ニュースの 2 ペイン", () => {
+  beforeEach(() => {
+    stubViewport(WIDE_WIDTH);
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   const linked = (url: string | null): NewsItem => ({
@@ -1703,8 +1717,7 @@ describe("renderer の組み立て: ニュースの 2 ペイン", () => {
   ])("tw-news-wire: 元の記事を開くが $name で終わると、吹き出しは「$bubble」になる", async ({ reply, bubble }) => {
     const { platform, advance } = await boot({ store: { ...EMPTY_STORE, news: [linked("https://example.com/n1")] } });
     const open = vi.spyOn(platform.platform, "openExternal").mockImplementation(reply);
-    click("launcher:news");
-    await flush();
+    await reopenNews();
     click(UI_MARKS.newsOpenLink);
     await flush();
     await advance(TELL_MS);
@@ -1714,8 +1727,7 @@ describe("renderer の組み立て: ニュースの 2 ペイン", () => {
   it("tw-news-wire: 反応のボタンで news-reaction のセリフを要求する", async () => {
     const { api, advance } = await boot({ store: { ...EMPTY_STORE, news: [linked(null)] }, presence: MANUAL });
     await advance(3000);
-    click("launcher:news");
-    await flush();
+    await reopenNews();
     click(UI_MARKS.newsReact);
     await advance(3000);
     expect(api.requests.filter((trigger) => trigger.kind === "news-reaction")).toEqual([{ kind: "news-reaction", newsId: "n1" }]);
@@ -1769,6 +1781,10 @@ describe("renderer の組み立て: ページの表示状態とセリフ", () =>
 });
 
 describe("renderer の組み立て: セリフの順序と状態", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it("挨拶の応答が返る前にクリックで割り込んでも、挨拶は失われず、呼びかけのセリフの後に出る", async () => {
     const { studio, api, advance, clickCanvas } = await boot({ presence: AUTO });
     const pending = gate();
@@ -1782,6 +1798,7 @@ describe("renderer の組み立て: セリフの順序と状態", () => {
   });
 
   it("利用者起点のセリフを続けて要求すると、取得中に押しのけられたセリフは後から流れず、後の 1 つだけが再生される", async () => {
+    stubViewport(WIDE_WIDTH);
     const news = (id: string): NewsItem => ({
       id,
       source: "rss",
@@ -1796,8 +1813,7 @@ describe("renderer の組み立て: セリフの順序と状態", () => {
     await advance(3000);
     const pending = gate();
     api.gates.set("news-reaction", pending.promise);
-    click("launcher:news");
-    await flush();
+    await reopenNews();
     const rowOf = (title: string): HTMLElement | undefined =>
       Array.from(document.querySelectorAll<HTMLElement>('[name="news-item"]')).find((row) => row.querySelector(".news-title")?.textContent === title);
     rowOf("a")?.click();
@@ -1924,15 +1940,17 @@ describe("renderer の組み立て: 最上部の行", () => {
   });
 });
 
-const stubViewport = (initialWidth: number) => {
+const stubMedia = (initialWidth: number, followInnerWidth: boolean) => {
   const state = { width: initialWidth };
   const listeners = new Set<() => void>();
+  if (followInnerWidth) vi.stubGlobal("innerWidth", initialWidth);
   vi.stubGlobal("matchMedia", (query: string) => {
-    const limit = Number(/max-width:\s*(\d+)px/.exec(query)?.[1] ?? Number.NaN);
+    const max = Number(/max-width:\s*(\d+)px/.exec(query)?.[1] ?? Number.NaN);
+    const min = Number(/min-width:\s*(\d+)px/.exec(query)?.[1] ?? Number.NaN);
     return {
       media: query,
       get matches(): boolean {
-        return state.width <= limit;
+        return state.width <= max || state.width >= min;
       },
       addEventListener: (_type: string, listener: () => void): void => {
         listeners.add(listener);
@@ -1945,17 +1963,32 @@ const stubViewport = (initialWidth: number) => {
   return {
     resize: (width: number): void => {
       state.width = width;
+      if (followInnerWidth) vi.stubGlobal("innerWidth", width);
       for (const listener of listeners) listener();
+    },
+    setWidthOnly: (width: number): void => {
+      state.width = width;
+      if (followInnerWidth) vi.stubGlobal("innerWidth", width);
     },
   };
 };
+
+const DEFAULT_WIDTH = 600;
+
+const stubViewport = (initialWidth: number) => stubMedia(initialWidth, true);
+
+const stubNarrowDefault = () => stubMedia(DEFAULT_WIDTH, false);
+
+beforeEach(() => {
+  stubNarrowDefault();
+});
 
 describe("renderer の組み立て: チャット欄の幅", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  it("tw-chat-bar-narrow: 接続中、幅 767px ではチャット欄が在り、768px では無く --bar-inset が 0px。境目をまたぐとチャットのパネルが描き直され、送信のフォームの有無が替わる", async () => {
+  it("tw-chat-bar-narrow: 接続中、幅 767px ではチャット欄が在り、768px では無く --bar-inset が 0px。境目をまたぐとチャットのパネルが描き直され、幅 1100px 以上の 2 列で送信のフォームが出る", async () => {
     const viewport = stubViewport(767);
     await boot({ store: HOME_AND_C2, link: "connected" });
     const narrowBar = countOf(UI_MARKS.chatBar);
@@ -1963,18 +1996,21 @@ describe("renderer の組み立て: チャット欄の幅", () => {
     await flush();
     const narrowForm = countOf(UI_MARKS.chatPaneForm);
     viewport.resize(768);
+    const boundary = { bar: countOf(UI_MARKS.chatBar), form: countOf(UI_MARKS.chatPaneForm), inset: document.documentElement.style.getPropertyValue("--bar-inset") };
+    viewport.resize(WIDE_WIDTH);
     const wide = { bar: countOf(UI_MARKS.chatBar), form: countOf(UI_MARKS.chatPaneForm), inset: document.documentElement.style.getPropertyValue("--bar-inset") };
     viewport.resize(767);
-    expect({ narrowBar, narrowForm, wide, backNarrow: [countOf(UI_MARKS.chatBar), countOf(UI_MARKS.chatPaneForm)] }).toEqual({
+    expect({ narrowBar, narrowForm, boundary, wide, backNarrow: [countOf(UI_MARKS.chatBar), countOf(UI_MARKS.chatPaneForm)] }).toEqual({
       narrowBar: 1,
       narrowForm: 0,
+      boundary: { bar: 0, form: 0, inset: "0px" },
       wide: { bar: 0, form: 1, inset: "0px" },
       backNarrow: [1, 0],
     });
   });
 
   it("tw-chat-bar-narrow: 幅 768px 以上では、チャットのパネルの送信のフォームから orcaSendChat で選んだチャットへ送る", async () => {
-    stubViewport(1024);
+    stubViewport(WIDE_WIDTH);
     const { api } = await boot({ store: HOME_AND_C2, link: "connected" });
     click("launcher:chat");
     await flush();
@@ -1985,7 +2021,7 @@ describe("renderer の組み立て: チャット欄の幅", () => {
   });
 
   it("tw-chat-bar-narrow: 2 ペインで送っている間に幅が 768px 未満になると、同じチャットが送り先のチャット欄は送信中の印つきで押せず、送り終わると押せる形に戻り、書いた本文は残る", async () => {
-    const viewport = stubViewport(1024);
+    const viewport = stubViewport(WIDE_WIDTH);
     const pending = gate();
     const { api } = await boot({ store: HOME_AND_C2, link: "connected" });
     api.gates.set("orca-send-chat", pending.promise);
@@ -2011,6 +2047,32 @@ describe("renderer の組み立て: チャット欄の幅", () => {
       after: { sending: false, input: false, send: false, text: "二つ目" },
     });
   });
+
+  it("tw-resize-layout-sync: matchMedia の change が遅れても resize イベントで通知パネルが split から stacked へ描き直され、詳細の題が DOM から消える", async () => {
+    const viewport = stubViewport(WIDE_WIDTH);
+    const withNotice = storeWith({
+      notices: [
+        { id: "n1", kind: "info", title: "通知 1", body: "本文", itemNumber: null, createdAt: AT, read: true },
+      ],
+    });
+    await boot({ store: withNotice, link: "connected" });
+    mark(`${UI_MARKS.paneTabPrefix}notices`)?.click();
+    await flush();
+    const before = {
+      layout: document.querySelector(".split")?.getAttribute("data-layout"),
+      titleCount: document.querySelectorAll(".notice-detail-title").length,
+    };
+    viewport.setWidthOnly(900);
+    window.dispatchEvent(new Event("resize"));
+    const after = {
+      layout: document.querySelector(".split")?.getAttribute("data-layout"),
+      titleCount: document.querySelectorAll(".notice-detail-title").length,
+    };
+    expect({ before, after }).toEqual({
+      before: { layout: "split", titleCount: 1 },
+      after: { layout: "stacked", titleCount: 0 },
+    });
+  });
 });
 
 describe("renderer の組み立て: 2 ペインのチャットの送信", () => {
@@ -2028,7 +2090,7 @@ describe("renderer の組み立て: 2 ペインのチャットの送信", () => 
   });
 
   const sendWhileRedrawn = async (reply: SendReply, pressAgain = false) => {
-    stubViewport(1024);
+    stubViewport(WIDE_WIDTH);
     const pending = gate();
     const harness = await boot({ store: HOME_AND_C2, link: "connected" });
     harness.api.gates.set("orca-send-chat", pending.promise);
@@ -3757,9 +3819,9 @@ describe("renderer の組み立て: 狭い幅のニュース・通知のパネ�
     click(kind.launcher);
     await flush();
     pick(kind.rowOf, "b");
+    viewport.resize(NARROW);
     click(UI_MARKS.panelClose);
     await flush();
-    viewport.resize(NARROW);
     click(kind.launcher);
     await flush();
     expect({ ...shape(kind.detailTitle), kept: document.querySelector(kind.rowOf("b"))?.getAttribute("aria-pressed") }).toEqual({
@@ -3805,5 +3867,319 @@ describe("renderer の組み立て: 狭い幅のニュース・通知のパネ�
     pick(kind.rowOf, "b");
     viewport.resize(NARROW);
     expect(shape(kind.detailTitle)).toEqual({ list: 1, back: 0, detail: null });
+  });
+});
+
+describe("renderer の組み立て: ワークスペースペイン", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const attr = (name: string, attribute: string): string | null => mark(name)?.getAttribute(attribute) ?? null;
+  const paneSlot = (): HTMLElement | null => mark(UI_MARKS.paneSlot);
+  const openedPanel = (): string | null => mark(UI_MARKS.panel)?.getAttribute("data-panel") ?? null;
+  const paneState = (): string | null => document.documentElement.getAttribute("data-pane");
+  const countIn = (parent: string, child: string): number => document.querySelectorAll(`${selectorOf(parent)} ${selectorOf(child)}`).length;
+  const tabIds = (): readonly string[] =>
+    Array.from(document.querySelectorAll(`[${UI_ATTRIBUTE}^="${UI_MARKS.paneTabPrefix}"]`), (tab) =>
+      (tab.getAttribute(UI_ATTRIBUTE) ?? "").slice(UI_MARKS.paneTabPrefix.length),
+    );
+  const tab = (panel: string): string => `${UI_MARKS.paneTabPrefix}${panel}`;
+  const pressEscape = (): void => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  };
+
+  it("tw-pane-boot: 幅 1280 で起動すると、ペインの中にニュースのパネルが data-docked で入り、幕が無く、html の data-pane が open。panel-open のセリフは頼まない", async () => {
+    stubViewport(WIDE_WIDTH);
+    const { api } = await boot();
+    expect({
+      panel: paneSlot()?.querySelector('[data-ui="panel"]')?.getAttribute("data-panel"),
+      docked: paneSlot()?.querySelector('[data-ui="panel"]')?.getAttribute("data-docked"),
+      selected: attr(tab("news"), "aria-selected"),
+      backdrop: countOf(UI_MARKS.panelBackdrop),
+      pane: paneState(),
+      panelOpen: api.requests.filter((trigger) => trigger.kind === "panel-open"),
+    }).toEqual({ panel: "news", docked: "true", selected: "true", backdrop: 0, pane: "open", panelOpen: [] });
+  });
+
+  it("tw-pane-tabs-link: Orca 未接続ならタブは 5 つでチャットの案内が出る。link が connected になるとタブが 7 つになり、開いているチャットが一覧と履歴と送信のフォームに描き直される", async () => {
+    stubViewport(WIDE_WIDTH);
+    const { api } = await boot({ store: HOME_AND_C2, link: "disconnected" });
+    const before = tabIds();
+    click(tab("chat"));
+    await flush();
+    const offline = countOf(UI_MARKS.chatOffline);
+    api.emit.link("connected");
+    await flush();
+    expect({ before, offline, after: tabIds(), offlineAfter: countOf(UI_MARKS.chatOffline), list: countOf(UI_MARKS.splitList), form: countOf(UI_MARKS.chatPaneForm), opened: openedPanel() }).toEqual({
+      before: ["news", "chat", "schedule", "todo", "settings"],
+      offline: 1,
+      after: ["news", "chat", "notices", "tasks", "schedule", "todo", "settings"],
+      offlineAfter: 0,
+      list: 1,
+      form: 1,
+      opened: "chat",
+    });
+  });
+
+  it("tw-pane-offline-settings: チャットの案内のボタンで、ペインに設定が入り、Orca のタブか接続のタブが選ばれる", async () => {
+    stubViewport(WIDE_WIDTH);
+    await boot({ link: "disconnected" });
+    click(tab("chat"));
+    await flush();
+    click(UI_MARKS.chatOfflineOrca);
+    await flush();
+    const orca = { panel: openedPanel(), tab: attr(`${UI_MARKS.settingsTabPrefix}orca`, "aria-selected"), inPane: paneSlot()?.querySelector('[data-panel="settings"]') !== null };
+    click(tab("chat"));
+    await flush();
+    click(UI_MARKS.chatOfflineConnection);
+    await flush();
+    expect({ orca, connection: attr(`${UI_MARKS.settingsTabPrefix}connection`, "aria-selected") }).toEqual({
+      orca: { panel: "settings", tab: "true", inPane: true },
+      connection: "true",
+    });
+  });
+
+  it("tw-pane-toggle: 畳むボタンでパネルが無くなり data-pane が closed になって日付が長い形になり、もう一度押すと最後のタブのパネルが戻る。畳んでいる間に Todo のボタンを押すとペインが開く", async () => {
+    stubViewport(WIDE_WIDTH);
+    await boot();
+    click(tab("schedule"));
+    await flush();
+    const opened = { date: text(UI_MARKS.date), pane: paneState() };
+    click(UI_MARKS.paneToggle);
+    await flush();
+    const closed = { panels: countOf(UI_MARKS.panel), pane: paneState(), date: text(UI_MARKS.date) };
+    click(UI_MARKS.paneToggle);
+    await flush();
+    const reopened = { panel: openedPanel(), pane: paneState() };
+    click(UI_MARKS.paneToggle);
+    await flush();
+    click(UI_MARKS.todoButton);
+    await flush();
+    expect({ opened, closed, reopened, todo: openedPanel(), pane: paneState() }).toEqual({
+      opened: { date: "12/15（火）", pane: "open" },
+      closed: { panels: 0, pane: "closed", date: "2026年12月15日（火）" },
+      reopened: { panel: "schedule", pane: "open" },
+      todo: "todo",
+      pane: "open",
+    });
+  });
+
+  it("tw-pane-disconnect: 接続中に通知を開いて link が disconnected になると、ペインにチャットの案内が入り、通知とタスクのタブが無くなる。チャットを開いていた時は同じタブのまま案内に描き直される", async () => {
+    stubViewport(WIDE_WIDTH);
+    const { api } = await boot({ store: ORCA_STORE, link: "connected" });
+    click(tab("notices"));
+    await flush();
+    api.emit.link("disconnected");
+    await flush();
+    const fromNotices = { opened: openedPanel(), offline: countOf(UI_MARKS.chatOffline), tabs: tabIds() };
+    api.emit.link("connected");
+    await flush();
+    click(tab("chat"));
+    await flush();
+    api.emit.link("disconnected");
+    await flush();
+    expect({ fromNotices, fromChat: { opened: openedPanel(), offline: countOf(UI_MARKS.chatOffline) } }).toEqual({
+      fromNotices: { opened: "chat", offline: 1, tabs: ["news", "chat", "schedule", "todo", "settings"] },
+      fromChat: { opened: "chat", offline: 1 },
+    });
+  });
+
+  it("tw-pane-disconnect: 幅 600 では、開いている通知のパネルは link が disconnected になると閉じる", async () => {
+    const { api } = await boot({ store: ORCA_STORE, link: "connected" });
+    click("launcher:notices");
+    await flush();
+    api.emit.link("disconnected");
+    await flush();
+    expect(openedPanel()).toBe(null);
+  });
+
+  it("tw-pane-lock: 畳んだ後に接続が unauthorized になると、ペインが開いて設定の接続のタブが入り、ほかのタブが disabled。open に戻ると disabled が外れる", async () => {
+    stubViewport(WIDE_WIDTH);
+    const { api } = await boot();
+    click(UI_MARKS.paneToggle);
+    await flush();
+    api.emit.connection("unauthorized");
+    await flush();
+    const locked = {
+      pane: paneState(),
+      opened: openedPanel(),
+      connection: attr(`${UI_MARKS.settingsTabPrefix}connection`, "aria-selected"),
+      news: attr(tab("news"), "disabled"),
+      settings: attr(tab("settings"), "disabled"),
+    };
+    api.emit.connection("open");
+    await flush();
+    expect({ locked, released: attr(tab("news"), "disabled") }).toEqual({
+      locked: { pane: "open", opened: "settings", connection: "true", news: "", settings: null },
+      released: null,
+    });
+  });
+
+  it("tw-pane-no-close: 幅 1280 では、開いているタブをもう一度押しても、Escape でも、パネルが残る", async () => {
+    stubViewport(WIDE_WIDTH);
+    await boot();
+    click(tab("news"));
+    await flush();
+    const afterTab = openedPanel();
+    pressEscape();
+    await flush();
+    expect({ afterTab, afterEscape: openedPanel() }).toEqual({ afterTab: "news", afterEscape: "news" });
+  });
+
+  it("tw-pane-no-close: 幅 600 では、ランチャーで同じパネルを選ぶと閉じ、Escape でも閉じる", async () => {
+    await boot();
+    click("launcher:news");
+    await flush();
+    const opened = openedPanel();
+    click("launcher:news");
+    await flush();
+    const afterSame = openedPanel();
+    click("launcher:news");
+    await flush();
+    pressEscape();
+    await flush();
+    expect({ opened, afterSame, afterEscape: openedPanel() }).toEqual({ opened: "news", afterSame: null, afterEscape: null });
+  });
+
+  it("tw-pane-width-cross: 幅 768 のパネルはペインに入り、767 でシートになり、768 でまたペインに入る。1099 のニュースは一覧だけ、1100 は一覧と詳細", async () => {
+    const viewport = stubViewport(768);
+    await boot({ store: { ...EMPTY_STORE, news: [{ id: "n1", source: "rss", title: "記事", summary: null, url: null, tag: "tag", publishedAt: AT, reactionText: null }] } });
+    const docked = (): boolean => paneSlot()?.querySelector('[data-docked="true"]') !== null;
+    const atPane = { docked: docked(), backdrop: countOf(UI_MARKS.panelBackdrop) };
+    viewport.resize(767);
+    const atSheet = { docked: docked(), backdrop: countOf(UI_MARKS.panelBackdrop), close: countOf(UI_MARKS.panelClose), opened: openedPanel() };
+    viewport.resize(768);
+    const backToPane = { docked: docked(), backdrop: countOf(UI_MARKS.panelBackdrop) };
+    viewport.resize(1099);
+    const stacked = { list: countOf(UI_MARKS.splitList), detail: countOf(UI_MARKS.splitDetail) };
+    viewport.resize(1100);
+    expect({ atPane, atSheet, backToPane, stacked, split: { list: countOf(UI_MARKS.splitList), detail: countOf(UI_MARKS.splitDetail) } }).toEqual({
+      atPane: { docked: true, backdrop: 0 },
+      atSheet: { docked: false, backdrop: 1, close: 1, opened: "news" },
+      backToPane: { docked: true, backdrop: 0 },
+      stacked: { list: 1, detail: 0 },
+      split: { list: 1, detail: 1 },
+    });
+  });
+
+  it("tw-chat-stacked: 幅 900 では、チャットのタブは一覧だけ。行を押すと戻るボタンと送信のフォームだけになり、送るとそのチャットが orcaSendChat に渡る。戻るボタンで一覧に戻る", async () => {
+    stubViewport(900);
+    const { api } = await boot({ store: HOME_AND_C2, link: "connected" });
+    click(tab("chat"));
+    await flush();
+    const list = { list: countOf(UI_MARKS.splitList), form: countOf(UI_MARKS.chatPaneForm), back: countOf(UI_MARKS.splitBack) };
+    document.querySelector<HTMLElement>('[name="chat-select"][data-chat-id="c2"]')?.click();
+    await flush();
+    const detail = { list: countOf(UI_MARKS.splitList), form: countOf(UI_MARKS.chatPaneForm), back: countOf(UI_MARKS.splitBack) };
+    fill(mark<HTMLInputElement>(UI_MARKS.chatPaneInput), "こんにちは");
+    mark(UI_MARKS.chatPaneSend)?.click();
+    await flush();
+    click(UI_MARKS.splitBack);
+    await flush();
+    expect({ list, detail, calls: api.orca.chats, backToList: { list: countOf(UI_MARKS.splitList), form: countOf(UI_MARKS.chatPaneForm) } }).toEqual({
+      list: { list: 1, form: 0, back: 0 },
+      detail: { list: 0, form: 1, back: 1 },
+      calls: [{ chatId: "c2", text: "こんにちは" }],
+      backToList: { list: 1, form: 0 },
+    });
+  });
+
+  it("tw-pane-badge-link: 未読の通知 2 件で起動して link が connected になると、通知のタブに badge が 1 つ付き aria-label が未読の件数を表す。disconnected で通知のタブごと消える", async () => {
+    stubViewport(WIDE_WIDTH);
+    const { api } = await boot({ store: storeWith({ notices: [notice("a", false), notice("b", false)] }), link: "disconnected" });
+    const before = countOf(tab("notices"));
+    api.emit.link("connected");
+    await flush();
+    const connected = { badge: countIn(tab("notices"), UI_MARKS.badge), label: attr(tab("notices"), "aria-label") };
+    api.emit.link("disconnected");
+    await flush();
+    expect({ before, connected, after: countOf(tab("notices")) }).toEqual({
+      before: 0,
+      connected: { badge: 1, label: "通知（未読 2 件）" },
+      after: 0,
+    });
+  });
+
+  const NEXT_MCP: McpInfo = { state: "listening", url: "http://192.168.0.121:47821/mcp", token: "token-next" };
+  const mcpUrl = (): string | null => document.querySelector(".mcp-url")?.textContent ?? null;
+  const collapseAndExpand = async (): Promise<void> => {
+    click(UI_MARKS.paneToggle);
+    await flush();
+    click(UI_MARKS.paneToggle);
+    await sleep(20);
+  };
+
+  it("tw-pane-reopen-settings: 畳んで開き直すと、設定のパネルは mcpInfo を読み直した新しい値で描かれる", async () => {
+    stubViewport(WIDE_WIDTH);
+    const { api } = await boot();
+    click(tab("settings"));
+    await sleep(20);
+    const before = mcpUrl();
+    api.mcp.current = NEXT_MCP;
+    await collapseAndExpand();
+    expect({ before, after: mcpUrl(), opened: openedPanel() }).toEqual({ before: "http://127.0.0.1:47821/mcp", after: NEXT_MCP.url, opened: "settings" });
+  });
+
+  it("tw-pane-reopen-settings: 狭い幅で開いた設定を閉じて 768 以上に広げると、設定のパネルは mcpInfo を読み直した新しい値で描かれる", async () => {
+    const viewport = stubViewport(600);
+    const { api } = await boot();
+    click("launcher:settings");
+    await sleep(20);
+    click(UI_MARKS.panelClose);
+    await flush();
+    api.mcp.current = NEXT_MCP;
+    viewport.resize(WIDE_WIDTH);
+    await sleep(20);
+    expect({ url: mcpUrl(), opened: openedPanel() }).toEqual({ url: NEXT_MCP.url, opened: "settings" });
+  });
+
+  it("tw-pane-reopen-settings: 畳んで開き直すと、前回の郵便番号の検索の結果の表示が消える", async () => {
+    stubViewport(WIDE_WIDTH);
+    await boot();
+    click(tab("settings"));
+    await sleep(20);
+    fill(mark<HTMLInputElement>(UI_MARKS.postalInput), "12");
+    mark<HTMLInputElement>(UI_MARKS.postalInput)?.form?.requestSubmit();
+    await flush();
+    const shown = text(UI_MARKS.postalStatus);
+    await collapseAndExpand();
+    expect({ shown, after: text(UI_MARKS.postalStatus) }).toEqual({ shown: UI_MESSAGES.postalInvalid, after: "" });
+  });
+
+  it("tw-pane-shrink: Orca 未接続でチャットの案内を出したまま幅 600 に縮めると、パネルは閉じる。ニュースはシートとして残る", async () => {
+    const viewport = stubViewport(WIDE_WIDTH);
+    await boot({ link: "disconnected" });
+    click(tab("chat"));
+    await flush();
+    const offline = countOf(UI_MARKS.chatOffline);
+    viewport.resize(600);
+    await flush();
+    const chat = { panels: countOf(UI_MARKS.panel), orcaMarks: marks().filter((name) => orcaMarks.includes(name)) };
+    viewport.resize(WIDE_WIDTH);
+    await flush();
+    click(tab("news"));
+    await flush();
+    viewport.resize(600);
+    await flush();
+    expect({ offline, chat, news: { opened: openedPanel(), backdrop: countOf(UI_MARKS.panelBackdrop) } }).toEqual({
+      offline: 1,
+      chat: { panels: 0, orcaMarks: [] },
+      news: { opened: "news", backdrop: 1 },
+    });
+  });
+
+  it("tw-pane-collapse-while-opening: 設定のタブを押して mcpInfo の返りを待っている間に畳むと、返りの後もペインは畳んだままでパネルは 0", async () => {
+    stubViewport(WIDE_WIDTH);
+    const { api } = await boot();
+    const pending = gate();
+    api.gates.set("mcp-info", pending.promise);
+    click(tab("settings"));
+    await flush();
+    click(UI_MARKS.paneToggle);
+    await flush();
+    pending.open();
+    await sleep(20);
+    expect({ panels: countOf(UI_MARKS.panel), pane: paneState() }).toEqual({ panels: 0, pane: "closed" });
   });
 });

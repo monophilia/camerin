@@ -7,6 +7,7 @@ type SpeechPlayerPorts = {
   bubble(text: string, speaking: boolean): void;
   volume(): number;
   audio: AudioPort;
+  readonly instantText?: boolean;
 };
 
 type SpeechPlayer = {
@@ -33,7 +34,7 @@ const driverOf = (payload: SpeechPayload, playback: AudioPlayback | null): LipSy
 };
 
 const isFinished = (line: Line, elapsedSec: number): boolean =>
-  line.playback === null ? line.driver.finished(elapsedSec) : elapsedSec >= line.playback.durationSec;
+  line.durationSec <= 0 || (line.playback === null ? line.driver.finished(elapsedSec) : elapsedSec >= line.playback.durationSec);
 
 const revealedText = (text: string, durationSec: number, elapsedSec: number): string => {
   const chars = [...text];
@@ -73,7 +74,7 @@ export const createSpeechPlayer = (ports: SpeechPlayerPorts): SpeechPlayer => {
       payload,
       playback,
       driver: driverOf(payload, playback),
-      durationSec: playback?.durationSec ?? estimateTextDuration(payload.text),
+      durationSec: playback?.durationSec ?? (ports.instantText === true ? 0 : estimateTextDuration(payload.text)),
       elapsedSec: 0,
     };
   };

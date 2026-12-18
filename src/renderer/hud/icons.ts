@@ -1,6 +1,6 @@
 import type { PanelId, WeatherIcon } from "../../contract/types";
 
-type IconName = PanelId | WeatherIcon | "menu" | "close" | "refresh" | "send" | "check" | "voice-on" | "voice-off";
+type IconName = PanelId | WeatherIcon | "menu" | "close" | "refresh" | "send" | "check" | "voice-on" | "voice-off" | "pane-collapse" | "pane-expand";
 type Shape = readonly [tag: "path" | "circle" | "line", attributes: Readonly<Record<string, string>>];
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -57,6 +57,8 @@ const SHAPES: Readonly<Record<IconName, readonly Shape[]>> = {
   check: [path("M20 6L9 17l-5-5")],
   "voice-on": [path(SPEAKER), path("M15.5 8.5a5 5 0 0 1 0 7"), path("M18.5 5.5a9 9 0 0 1 0 13")],
   "voice-off": [path(SPEAKER), line(16, 9, 22, 15), line(22, 9, 16, 15)],
+  "pane-collapse": [path("M15 6l-6 6 6 6")],
+  "pane-expand": [path("M9 6l6 6-6 6")],
 };
 
 const SVG_ATTRIBUTES: Readonly<Record<string, string>> = {

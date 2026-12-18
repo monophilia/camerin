@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { LAUNCHER_ITEMS, UI_ATTRIBUTE, UI_MARKS, UI_MESSAGES } from "../../../src/contract/types";
 import type { PlatformCapabilities, RelayEndpoint } from "../../../src/contract/types";
 import { startRenderer } from "../../../src/renderer/app/start";
@@ -32,7 +32,23 @@ const mountPage = (): void => {
   document.body.replaceChildren(background, canvas, hudRoot);
 };
 
+const NARROW_WIDTH = 600;
+
+const stubNarrowViewport = (): void => {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    media: query,
+    matches: NARROW_WIDTH <= Number(/max-width:\s*(\d+)px/.exec(query)?.[1] ?? Number.NaN),
+    addEventListener: (): void => undefined,
+    removeEventListener: (): void => undefined,
+  }));
+};
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 const launch = () => {
+  stubNarrowViewport();
   mountPage();
   const fake = createFakePlatform(ENDPOINT, DESKTOP);
   fake.holdEndpoint.current = true;
