@@ -1,0 +1,23 @@
+# 既定ですべて除外し（node_modules, src-tauri/target, dist, .git, tests, test-results 等）、
+# 中継サーバーのビルドと配信に必要なファイルだけをコンテキストに含める
+*
+
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.json
+!src
+!src/**
+!assets
+!assets/background
+!assets/background/**
+!assets/models
+!assets/models/**
+!assets/voice
+!assets/voice/**
+assets/icon
+assets/icon/**
+
+**/.DS_Store
+**/._*
+**/*.log

@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -20,6 +21,7 @@ import type { Stub } from "./network-preload";
 const PROJECT_ROOT = resolve(import.meta.dirname, "..", "..", "..");
 const NETWORK_PRELOAD = join(import.meta.dirname, "network-preload.ts");
 const RELAY_ENTRY = join(PROJECT_ROOT, "src", "main", "app", "relay-entry.ts");
+const RELAY_BUNDLE = join(PROJECT_ROOT, "dist", "relay", "relay.js");
 const WEB_ROOT = join(PROJECT_ROOT, "dist", "renderer-e2e");
 const WEB_INDEX = "index.html";
 const NETWORK_ENV = { stubsFile: "CAMERIN_E2E_STUBS_FILE", blockedFile: "CAMERIN_E2E_BLOCKED_FILE" } as const;
@@ -33,7 +35,8 @@ const ABSENT_CLI_FILE = "orca-cli-absent";
 const RELAY_HOST = RELAY.defaultHost;
 const RELAY_START_TIMEOUT_MS = 20000;
 const RELAY_STOP_TIMEOUT_MS = RELAY.shutdownGraceMs * 2;
-const HEALTH_POLL_MS = 100;
+const HEALTH_POLL_MS = 25;
+const RM_OPTIONS = { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as const;
 const RELAY_ENV_NAMES: readonly string[] = Object.values(RELAY_ENV);
 
 export const SEED_SETTINGS = { ...DEFAULT_SETTINGS, voice: { ...DEFAULT_SETTINGS.voice, enabled: false } };
@@ -163,7 +166,8 @@ const waitUntilHealthy = async (baseUrl: string, deadline: number, gaveUp: Abort
 const startRelay = async ({ userData, networkDir, orcaCli }: RelayLaunch): Promise<RelayProcess> => {
   const port = await freePort();
   const baseUrl = `http://${RELAY_HOST}:${port}`;
-  const child = spawn("bun", ["--preload", NETWORK_PRELOAD, RELAY_ENTRY], {
+  const relayScript = existsSync(RELAY_BUNDLE) ? RELAY_BUNDLE : RELAY_ENTRY;
+  const child = spawn("bun", ["--preload", NETWORK_PRELOAD, relayScript], {
     cwd: PROJECT_ROOT,
     stdio: ["ignore", "ignore", "pipe"],
     env: {
@@ -267,7 +271,7 @@ export const test = base.extend<Fixtures>({
       folders.push(folder);
       return folder;
     });
-    await Promise.all(folders.map((folder) => rm(folder, { recursive: true, force: true })));
+    await Promise.all(folders.map((folder) => rm(folder, RM_OPTIONS)));
   },
   launchRoom: async ({ browser, userDataFolder }, use) => {
     const disposers: (() => Promise<void>)[] = [];
@@ -276,11 +280,17 @@ export const test = base.extend<Fixtures>({
     const closedSessions = new Set<Session>();
     const blocked: string[] = [];
     const exits: RelayExit[] = [];
+    const stoppedRelays = new Set<RelayProcess>();
+    const stopRelay = async (relay: RelayProcess): Promise<void> => {
+      if (stoppedRelays.has(relay)) return;
+      stoppedRelays.add(relay);
+      exits.push(await relay.stop());
+    };
     const closeSession = async (session: Session): Promise<void> => {
       if (closedSessions.has(session)) return;
       closedSessions.add(session);
       await session.context.close().catch(() => undefined);
-      exits.push(await session.relay.stop());
+      await stopRelay(session.relay);
       blocked.push(...session.pageBlocked, ...(await relayBlocked(session.networkDir)));
     };
 
@@ -290,7 +300,7 @@ export const test = base.extend<Fixtures>({
       const orca = options.orca === undefined ? absentOrca : await installFakeOrca(options.orca);
       disposers.push(orca.dispose);
       const networkDir = await mkdtemp(join(tmpdir(), NETWORK_DIR_PREFIX));
-      disposers.push(() => rm(networkDir, { recursive: true, force: true }));
+      disposers.push(() => rm(networkDir, RM_OPTIONS));
       const stubs: Stub[] = [...LAUNCH_STUBS];
       await writeStubs(networkDir, stubs);
       const relay = await startRelay({ userData, networkDir, orcaCli: orca.binPath ?? join(userData, ABSENT_CLI_FILE) });
@@ -330,13 +340,17 @@ export const test = base.extend<Fixtures>({
       };
     });
 
+    const stopRemainingRelays = async (): Promise<void> => {
+      await Promise.allSettled(sessions.map(closeSession));
+      await Promise.allSettled(relays.map(stopRelay));
+    };
+
     try {
-      await Promise.all(sessions.map(closeSession));
-      const orphans = relays.filter((relay) => !sessions.some((session) => session.relay === relay));
-      exits.push(...(await Promise.all(orphans.map((relay) => relay.stop()))));
+      await stopRemainingRelays();
       expect(blocked, "外部への要求が差し替えられずに出ようとした").toEqual([]);
       expect(exits, "中継サーバーが SIGTERM で終了コード 0 で終わらなかった").toEqual(relays.map(() => ({ code: 0, signal: null })));
     } finally {
+      await stopRemainingRelays();
       for (const dispose of disposers.toReversed()) await dispose();
     }
   },

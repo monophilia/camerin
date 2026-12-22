@@ -245,7 +245,7 @@ const mount = (panel: PanelId, patch: Partial<LocalPanelView> = {}, override: Pa
     models: { catalog: null, active: null, reloading: false },
     canOpenModelsFolder: true,
     canHideWindow: true,
-    narrow: false,
+    layout: "split",
     selectedNewsId: null,
     newsDetailOpen: false,
     settingsTab: "weather",
@@ -409,9 +409,9 @@ describe("ニュースのパネル", () => {
 
   it("th-split-news-narrow: 狭い幅では一覧だけを出し、詳細を開くと news-detail と split-back に替わり、split-back で selectNews(null) を呼ぶ", () => {
     const store = storeWith({ news: [newsItem("n1", "記事A")] });
-    const list = mount("news", { store, narrow: true });
+    const list = mount("news", { store, layout: "sheet" });
     const listing = [mark(list.host, UI_MARKS.newsDetail), mark(list.host, UI_MARKS.splitBack), list.host.querySelectorAll("button.news-item").length];
-    const opened = mount("news", { store, narrow: true, selectedNewsId: "n1", newsDetailOpen: true });
+    const opened = mount("news", { store, layout: "sheet", selectedNewsId: "n1", newsDetailOpen: true });
     const openedMarks = [
       mark(opened.host, UI_MARKS.newsDetail) === null,
       mark(opened.host, UI_MARKS.splitBack) === null,
@@ -422,6 +422,31 @@ describe("ニュースのパネル", () => {
       listing: [null, null, 1],
       openedMarks: [false, false, 0],
       back: [[null]],
+    });
+  });
+
+  it("th-news-layouts: split は一覧と news-detail を並べ、stacked は newsDetailOpen=false で一覧だけ、true で split-back と news-detail だけ。.split の data-layout は layout と同じ", () => {
+    const store = storeWith({ news: [newsItem("n1", "記事A")] });
+    const count = (host: ParentNode, selector: string): number => host.querySelectorAll(selector).length;
+    const parts = (host: ParentNode): readonly number[] => [
+      count(host, "button.news-item"),
+      count(host, `[${UI_ATTRIBUTE}="${UI_MARKS.newsDetail}"]`),
+      count(host, `[${UI_ATTRIBUTE}="${UI_MARKS.splitBack}"]`),
+    ];
+    const split = mount("news", { store, layout: "split" });
+    const closed = mount("news", { store, layout: "stacked", newsDetailOpen: false });
+    const open = mount("news", { store, layout: "stacked", selectedNewsId: "n1", newsDetailOpen: true });
+    const sheet = mount("news", { store, layout: "sheet" });
+    expect({
+      split: parts(split.host),
+      closed: parts(closed.host),
+      open: parts(open.host),
+      layouts: [split, closed, open, sheet].map((entry) => entry.host.querySelector(".split")?.getAttribute("data-layout")),
+    }).toEqual({
+      split: [1, 1, 0],
+      closed: [1, 0, 0],
+      open: [0, 1, 1],
+      layouts: ["split", "stacked", "stacked", "sheet"],
     });
   });
 

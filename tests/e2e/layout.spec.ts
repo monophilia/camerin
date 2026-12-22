@@ -1,26 +1,31 @@
 import { readFile, readdir, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { Page } from "@playwright/test";
-import { DEFAULT_MODEL_LAYOUT, HUD_LAYOUT, RIG_LAYOUT, SPLIT_PANEL_IDS, STAGE_STATE, UI_MARKS, WINDOW } from "../../src/contract/types";
-import type { PanelId, ScheduleItem } from "../../src/contract/types";
-import { STACK_TOGGLE, closePanel, expandItemStack, openPanel, openTodoPanel, showRoom, waitForLink } from "./helpers/flow";
-import { clipTo, outsideViewport, overlapsAmong, overlapsWith, rectOf, rectsOf, settled } from "./helpers/layout-probe";
+import { HUD_LAYOUT, STAGE_STATE, UI_MARKS, WINDOW } from "../../src/contract/types";
+import type { ScheduleItem } from "../../src/contract/types";
+import { STACK_TOGGLE, closePanel, expandItemStack, openPane, openPanel, openTodoPanel, showRoom, waitForLink } from "./helpers/flow";
+import { EPSILON_PX, clipTo, outsideViewport, overlapsAmong, overlapsWith, rectOf, rectsOf, settled } from "./helpers/layout-probe";
 import type { Named, Rect } from "./helpers/layout-probe";
 import { captureLayouts, shotDirectory, shotNames, speechOf } from "./helpers/layout-shots";
+import type { Speech } from "./helpers/layout-shots";
 import { SEED_SETTINGS, STUB_FORECAST, expect, test, ui } from "./helpers/room";
-import type { LaunchOptions } from "./helpers/room";
+import { headBoxAt } from "./helpers/stage-geometry";
+import type { LaunchOptions, Room } from "./helpers/room";
 import { SPLIT_OVERFLOW_SPEECH, SPLIT_STORE } from "./helpers/split-fixture";
 
 type Size = { readonly width: number; readonly height: number };
 
 const TOP_BAR_SIZES: readonly Size[] = [
   { width: 1280, height: 800 },
+  { width: 1100, height: 800 },
   { width: 900, height: 800 },
+  { width: 768, height: 800 },
   { width: 600, height: 800 },
   { width: WINDOW.minWidthPx, height: WINDOW.minHeightPx },
 ];
 const BUBBLE_SIZES: readonly Size[] = [
   { width: 1280, height: 800 },
+  { width: 768, height: 800 },
   { width: 600, height: 800 },
 ];
 const BOTTOM_SIZES: readonly Size[] = [
@@ -72,7 +77,8 @@ const topBarProbe = async (page: Page): Promise<TopBarProbe> => {
 
 const topBarHeightAt = (width: number): number => {
   const { regular, compact, tight } = HUD_LAYOUT.topBar.heightPx;
-  if (width >= HUD_LAYOUT.narrowBelowPx) return regular;
+  const { openTightBelowPx, openCompactBelowPx } = HUD_LAYOUT.workspacePane;
+  if (width >= HUD_LAYOUT.narrowBelowPx) return width < openTightBelowPx ? tight : width < openCompactBelowPx ? compact : regular;
   return width >= HUD_LAYOUT.tightBelowPx ? compact : tight;
 };
 
@@ -118,15 +124,14 @@ const minimumSizeViolations = async (): Promise<readonly string[]> => {
   return found.join("x") === minimum.join("x") ? [] : [`最小の大きさが ${found.join("x")}（期待 ${minimum.join("x")}）`];
 };
 
-const headTopAt = ({ width, height }: Size): number => {
-  const framing = width < RIG_LAYOUT.narrowBelowPx ? "chest" : "waist";
-  const { heightRatio, widthRatio } = RIG_LAYOUT.front[framing];
-  const { refHeight, refWidth, bottomY } = DEFAULT_MODEL_LAYOUT.front[framing];
-  const scale = Math.min((height * heightRatio) / refHeight, (width * widthRatio) / refWidth);
-  return height - (bottomY - DEFAULT_MODEL_LAYOUT.hit.front.minY) * scale;
+const headTopAt = (size: Size): number => headBoxAt(size).top;
+
+const leavePane = async (room: Room, next: Size): Promise<void> => {
+  const current = room.page.viewportSize()?.width ?? next.width;
+  if (next.width < HUD_LAYOUT.narrowBelowPx && current >= HUD_LAYOUT.narrowBelowPx) await closePanel(room);
 };
 
-test("te-top-bar-row: 幅 1280・900・600 と最小の 480×560 で、時刻のピル・Todo のボタン・読み上げのボタン・天気が同じ行の同じ高さに並び、重ならず、時刻の文字が欠けない", async ({
+test("te-top-bar-row: 幅 1280・1100・900・768・600 と最小の 480×560 で、ペインを開いている幅 768 以上はステージの幅に応じた高さで、時刻のピル・Todo のボタン・読み上げのボタン・天気が同じ行の同じ高さに並び、重ならず、時刻の文字が欠けない", async ({
   launchRoom,
 }) => {
   const room = await launchRoom();
@@ -144,7 +149,7 @@ test("te-top-bar-row: 幅 1280・900・600 と最小の 480×560 で、時刻の
   expect(violations).toEqual([]);
 });
 
-test("te-bubble-above-head: 幅 1280 と 600 で、タップのセリフの吹き出しが最上部の行の下に在り、下端がキャラクターの頭の上端より上に在る", async ({
+test("te-bubble-above-head: 幅 1280・768・600 で、タップのセリフの吹き出しが最上部の行の下に在り、下端がキャラクターの頭の上端（ステージの幅と高さで求める）より上に在る", async ({
   launchRoom,
 }) => {
   const room = await launchRoom();
@@ -157,6 +162,7 @@ test("te-bubble-above-head: 幅 1280 と 600 で、タップのセリフの吹�
   const overlapping: string[] = [];
   for (const size of BUBBLE_SIZES) {
     const where = `幅 ${size.width}`;
+    await leavePane(room, size);
     await room.resize(size.width, size.height);
     const before = (await bubble.textContent()) ?? "";
     const bounds = await canvas.boundingBox();
@@ -165,7 +171,7 @@ test("te-bubble-above-head: 幅 1280 と 600 で、タップのセリフの吹�
     await expect(bubble).toBeVisible();
     const bubbleRect = await rectOf(page, ui(UI_MARKS.bubble));
     const topBarRect = await rectOf(page, ui(UI_MARKS.topBar));
-    const headTop = headTopAt(size);
+    const headTop = headTopAt({ width: bounds?.width ?? size.width, height: bounds?.height ?? size.height });
     overlapping.push(
       ...(bubbleRect === null ? [`${where}: 吹き出しが無い`] : []),
       ...(bubbleRect !== null && bubbleRect.bottom >= headTop ? [`${where}: 吹き出しの下端 ${bubbleRect.bottom} が頭の上端 ${headTop} に届く`] : []),
@@ -191,10 +197,10 @@ const insetsOf = (page: Page): Promise<BottomParts["insets"]> =>
     return { bar: Number.parseFloat(style.getPropertyValue("--bar-inset")), lift: Number.parseFloat(style.getPropertyValue("--fab-lift")) };
   });
 
-const bottomParts = async (page: Page): Promise<BottomParts> => ({
+const bottomParts = async (page: Page, wide: boolean): Promise<BottomParts> => ({
   bar: await rectOf(page, ui(UI_MARKS.chatBar)),
   stack: await rectOf(page, ui("item-stack")),
-  fab: await rectOf(page, ui(UI_MARKS.launcherHandle)),
+  fab: wide ? null : await rectOf(page, ui(UI_MARKS.launcherHandle)),
   insets: await insetsOf(page),
 });
 
@@ -233,31 +239,35 @@ const coveredBar = (page: Page): Promise<boolean> =>
     return top?.closest('[data-ui="chat-bar"]') === null;
   });
 
-const panelViolations = async (page: Page, size: Size, id: PanelId, label: string, parts: BottomParts): Promise<readonly string[]> => {
+const stageViolations = async (page: Page, where: string, parts: BottomParts): Promise<readonly string[]> => {
+  const stage = await rectOf(page, ui(UI_MARKS.canvas));
+  const pane = await rectOf(page, ui(UI_MARKS.workspacePane));
+  const inStage =
+    stage !== null && parts.stack !== null && (parts.stack.left < stage.left - EPSILON_PX || parts.stack.right > stage.right + EPSILON_PX)
+      ? [`${where}: item スタックがステージの外へ出る`]
+      : [];
+  return [...inStage, ...overlapsWith(where, ["item スタック", parts.stack], [["ペイン", pane]])];
+};
+
+const panelViolations = async (page: Page, size: Size, label: string, parts: BottomParts): Promise<readonly string[]> => {
   const where = `幅 ${size.width} ${label}のパネル`;
   const panel = await settled(page, () => rectOf(page, ui(UI_MARKS.panel)));
-  const named: readonly Named[] = [
-    ["チャット欄", parts.bar],
-    ["item スタック", parts.stack],
-    ["右下のボタン", parts.fab],
-  ];
   const wide = size.width >= HUD_LAYOUT.narrowBelowPx;
-  const split = wide && SPLIT_PANEL_IDS.some((splitId) => splitId === id);
-  const others = split ? named.filter(([name]) => name !== "item スタック") : wide ? named : named.slice(0, 1);
-  const clearance =
-    wide && !split && panel !== null && parts.stack !== null && panel.left - parts.stack.right < HUD_LAYOUT.panel.clearancePx - 0.5
-      ? [`${where}: スタックの右端とパネルの左端の間が ${panel.left - parts.stack.right}px`]
+  const pane = wide ? await rectOf(page, ui(UI_MARKS.workspacePane)) : null;
+  const outsidePane =
+    pane !== null && panel !== null && (panel.left < pane.left - EPSILON_PX || panel.right > pane.right + EPSILON_PX || panel.top < pane.top - EPSILON_PX || panel.bottom > pane.bottom + EPSILON_PX)
+      ? [`${where}: パネルがペインの外へ出る`]
       : [];
   return [
     ...(panel === null ? [`${where}: パネルが無い`] : []),
     ...outsideViewport(where, [["パネル", panel]], size.width, size.height),
-    ...overlapsWith(where, ["パネル", panel], others),
-    ...clearance,
+    ...outsidePane,
+    ...(wide ? overlapsWith(where, ["パネル", panel], [["item スタック", parts.stack]]) : overlapsWith(where, ["パネル", panel], [["チャット欄", parts.bar]])),
     ...(!wide && (await coveredBar(page)) ? [`${where}: チャット欄が幕に覆われる`] : []),
   ];
 };
 
-test("te-bottom-no-overlap: 接続中で item スタックが出ている時、幅 1280・900・600 と 480×560 で、チャット欄・item スタック・右下のボタン・メニュー・パネルが重ならず画面の外へ出ない", async ({
+test("te-bottom-no-overlap: 接続中で item スタックが出ている時、幅 1280・900 では item スタックがステージの中に在りペインと重ならずパネルがペインの中に在り、幅 600 と 480×560 ではチャット欄・item スタック・右下のボタン・メニュー・パネルが重ならず画面の外へ出ない", async ({
   launchRoom,
 }) => {
   test.setTimeout(SHOTS_TIMEOUT_MS);
@@ -270,28 +280,33 @@ test("te-bottom-no-overlap: 接続中で item スタックが出ている時、�
   const overlapping: string[] = [];
   for (const size of BOTTOM_SIZES) {
     const where = `幅 ${size.width}`;
+    const wide = size.width >= HUD_LAYOUT.narrowBelowPx;
+    await leavePane(room, size);
     await room.resize(size.width, size.height);
-    const parts = await settled(page, () => bottomParts(page));
+    if (wide) await openPane(room);
+    const parts = await settled(page, () => bottomParts(page, wide));
     overlapping.push(
       ...overlapsAmong(where, namedBottom(parts)),
       ...outsideViewport(where, namedBottom(parts), size.width, size.height),
       ...insetViolations(where, parts),
-      ...(await menuViolations(page, where, parts)),
+      ...(wide ? await stageViolations(page, where, parts) : await menuViolations(page, where, parts)),
     );
     await openPanel(room, "chat");
-    overlapping.push(...(await panelViolations(page, size, "chat", "チャット", parts)));
+    overlapping.push(...(await panelViolations(page, size, "チャット", parts)));
     await closePanel(room);
     await openTodoPanel(room);
-    overlapping.push(...(await panelViolations(page, size, "todo", "Todo", parts)));
+    overlapping.push(...(await panelViolations(page, size, "Todo", parts)));
     await closePanel(room);
+    if (wide) await openPane(room);
 
     await expandItemStack(room);
-    const expanded = await settled(page, () => bottomParts(page));
+    const expanded = await settled(page, () => bottomParts(page, wide));
     const opened = `${where} item スタックを開いた時`;
     overlapping.push(
       ...overlapsAmong(opened, namedBottom(expanded)),
       ...outsideViewport(opened, namedBottom(expanded), size.width, size.height),
       ...insetViolations(opened, expanded),
+      ...(wide ? await stageViolations(page, opened, expanded) : []),
       ...((expanded.stack?.height ?? 0) <= (parts.stack?.height ?? 0) ? [`${opened}: 畳んだ時より高くならない`] : []),
     );
     await page.locator(ui(STACK_TOGGLE)).click();
@@ -326,23 +341,29 @@ const SCENES: readonly Scene[] = [
   { name: "layout-orca", connected: true, split: true, options: { orca: { question: true, longHistory: true }, store: { ...SPLIT_STORE, settings: { ...SEED_SETTINGS, mcp: { enabled: true } } } } },
 ];
 
-test("te-shots: CHARACTER_ROOM_E2E_SHOTS が在る時、幅 1280・900・600 で、基本・メニュー・天気・予定・Todo・チャット・設定の画面と、接続中の 2 ペインのニュース・通知（幅 600 はその詳細）を、幅 1280・1440・1728 では 5 行以上のセリフを出した 2 ペインのニュース・通知を、そのフォルダへ撮る（無い時は撮らない）", async ({
+const SCENE_WIDTHS = [1280, 900, 600] as const;
+
+test("te-shots: CHARACTER_ROOM_E2E_SHOTS が在る時、幅 1280・900 でペインのニュース・チャット・通知・予定・Todo・設定・天気・畳んだ画面と 5 行以上のセリフの画面を、幅 600 で基本・メニュー・天気・予定・Todo・チャット・設定の画面とニュース・通知の詳細を、そのフォルダへ撮る（無い時は撮らない）", async ({
   launchRoom,
   connectBot,
 }) => {
   test.setTimeout(SHOTS_TIMEOUT_MS);
   const directory = shotDirectory();
-  const scenes = directory === null ? SCENES.slice(0, 1) : SCENES;
-  const expectedShots = directory === null ? [] : scenes.flatMap((scene) => shotNames(scene.name, scene.connected, scene.split));
+  if (directory === null) return;
+  const scenes = SCENES;
+  const namesOnlySpeech: Speech = { text: SPLIT_OVERFLOW_SPEECH, say: async () => undefined };
+  const expectedShots = scenes.flatMap((scene) =>
+    shotNames(scene.name, { connected: scene.connected, split: scene.split, speech: scene.split ? namesOnlySpeech : null, widths: SCENE_WIDTHS }),
+  );
 
   const written: string[] = [];
   for (const scene of scenes) {
     const room = await launchRoom(scene.options);
     await showRoom(room);
     if (scene.connected) await waitForLink(room);
-    const bot = scene.split && directory !== null ? await connectBot(room.relayPort, await room.readToken()) : null;
+    const bot = scene.split ? await connectBot(room.relayPort, await room.readToken()) : null;
     const speech = bot === null ? null : speechOf(bot, SPLIT_OVERFLOW_SPEECH);
-    written.push(...(await captureLayouts(room, scene.name, scene.connected, scene.split, speech)));
+    written.push(...(await captureLayouts(room, scene.name, { connected: scene.connected, split: scene.split, speech, widths: SCENE_WIDTHS })));
     await room.close();
   }
 
@@ -350,5 +371,5 @@ test("te-shots: CHARACTER_ROOM_E2E_SHOTS が在る時、幅 1280・900・600 で
   expect(written.map((path) => basename(path))).toEqual(expectedShots);
   const sizes = await Promise.all(written.map(async (path) => (await stat(path)).size));
   expect(sizes.every((size) => size > 0)).toBe(true);
-  expect(directory === null ? [] : (await readdir(directory)).filter((name) => expectedShots.includes(name)).toSorted()).toEqual(expectedShots.toSorted());
+  expect((await readdir(directory)).filter((name) => expectedShots.includes(name)).toSorted()).toEqual(expectedShots.toSorted());
 });

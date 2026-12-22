@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { EMPTY_ORCA, EMPTY_STORE, PRESENCE_SUSPEND_GAP_MS, TRAY } from "../../../src/contract/types";
+import { EMPTY_ORCA, EMPTY_STORE, PRESENCE_SUSPEND_GAP_MS } from "../../../src/contract/types";
 import type {
   AttentionNotice,
   OrcaNotice,
@@ -226,7 +226,7 @@ describe("在席: デスクトップ", () => {
     expect({ afterShortGap, calls: h.calls }).toEqual({ afterShortGap: [], calls: ["hide", "presence:hidden"] });
   });
 
-  it("tw-attention: 在席が hidden の時の attention は platform.notify を 1 回呼び、manual の時は呼ばない。トレイの題は接続中の未読 2 で「部屋 2」、未接続なら件数を出さない", () => {
+  it("tw-attention: 在席が hidden の時の attention は platform.notify を 1 回呼び、manual の時は呼ばない。トレイの題は接続中の未読 2 で「2」、未接続なら空文字", () => {
     const h = createHarness(DESKTOP);
     h.emit.attention(NEEDS_YOU);
     h.emit.tray("open");
@@ -234,7 +234,7 @@ describe("在席: デスクトップ", () => {
     h.session.updateTray(storeWithUnread(2), "connected");
     h.session.updateTray(storeWithUnread(2), "disconnected");
     expect(h.notified).toHaveLength(1);
-    expect({ notified: h.notified, titles: h.titles }).toEqual({ notified: [NEEDS_YOU], titles: [`${TRAY.shortLabel} 2`, TRAY.shortLabel] });
+    expect({ notified: h.notified, titles: h.titles }).toEqual({ notified: [NEEDS_YOU], titles: ["2", ""] });
   });
 });
 

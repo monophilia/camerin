@@ -223,7 +223,44 @@ describe("hud shell", () => {
     expect({ whileOpen, afterClick, afterClose }).toEqual({ whileOpen: 1, afterClick: null, afterClose: 0 });
   });
 
-  it("th-launcher-esc-ime: IME の変換中の Esc では、メニューもパネルも閉じない", () => {
+  it("th-shell-dock: dock を渡すと枠が dock の中に region として入り、幕と閉じるボタンが無く、Escape で閉じない。dock を渡さなければ幕と閉じるボタンが在り Escape で閉じる", () => {
+    const root = newRoot();
+    const shell = createHudShell(root, () => new Date());
+    const dock = document.createElement("div");
+    root.append(dock);
+    const onClosed = vi.fn();
+    shell.onPanelClosed(onClosed);
+    shell.openPanel("news", [paragraph("ニュースの中身")], null, dock);
+    const frame = dock.querySelector(selectorOf(UI_MARKS.panel));
+    const docked = {
+      inDock: frame instanceof HTMLElement,
+      role: frame?.getAttribute("role") ?? null,
+      docked: frame?.getAttribute("data-docked") ?? null,
+      panel: frame?.getAttribute("data-panel") ?? null,
+      split: frame?.getAttribute("data-split") ?? null,
+      backdrops: root.querySelectorAll(selectorOf(UI_MARKS.panelBackdrop)).length,
+      closeButtons: root.querySelectorAll(selectorOf(UI_MARKS.panelClose)).length,
+    };
+    pressEscape();
+    const afterEscape = shell.openedPanel();
+    shell.openPanel("chat", [paragraph("チャットの中身")], null, dock);
+    const replaced = dock.querySelectorAll(selectorOf(UI_MARKS.panel)).length;
+    shell.closePanel();
+    const afterClose = { frames: root.querySelectorAll(selectorOf(UI_MARKS.panel)).length, opened: shell.openedPanel(), closed: onClosed.mock.calls.length };
+    expect(docked).toEqual({ inDock: true, role: "region", docked: "true", panel: "news", split: "true", backdrops: 0, closeButtons: 0 });
+    expect({ afterEscape, replaced, afterClose }).toEqual({ afterEscape: "news", replaced: 1, afterClose: { frames: 0, opened: null, closed: 1 } });
+    shell.openPanel("news", [paragraph("ニュースの中身")]);
+    const sheet = {
+      role: root.querySelector(selectorOf(UI_MARKS.panel))?.getAttribute("role") ?? null,
+      docked: root.querySelector(selectorOf(UI_MARKS.panel))?.hasAttribute("data-docked") ?? null,
+      backdrops: root.querySelectorAll(selectorOf(UI_MARKS.panelBackdrop)).length,
+      closeButtons: root.querySelectorAll(selectorOf(UI_MARKS.panelClose)).length,
+    };
+    pressEscape();
+    expect({ sheet, afterEscape: shell.openedPanel() }).toEqual({ sheet: { role: "dialog", docked: false, backdrops: 1, closeButtons: 1 }, afterEscape: null });
+  });
+
+  it("th-launcher-esc-ime:IME の変換中の Esc では、メニューもパネルも閉じない", () => {
     const root = newRoot();
     const shell = createHudShell(root, () => new Date());
     const launcher = createLauncher(root, { onSelect: vi.fn(), onOpen: vi.fn() });

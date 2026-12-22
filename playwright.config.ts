@@ -5,8 +5,8 @@ const CI_LAUNCH_ARGS = ['--use-gl=angle', '--use-angle=swiftshader'];
 export default defineConfig({
   testDir: 'tests/e2e',
   outputDir: 'test-results',
-  fullyParallel: false,
-  workers: 1,
+  fullyParallel: true,
+  workers: process.env.CI ? 3 : 4,
   retries: 0,
   timeout: 60_000,
   reporter: 'list',
